@@ -49,6 +49,9 @@
     <string name="OEAppearanceTabTitleStyleTextWithIcons">Names with Icons</string>
     <string name="OEAppearanceTabCounter">Notification Counter</string>
     <string name="OEAppearanceHideAllChats">Hide \"%1$s\" Tab</string>
+    <string name="OEAppearanceLocalPremiumFolderIcons">Allow Premium folder icons</string>
+    <string name="OELocalFolderIconChoose">Choose custom emoji</string>
+    <string name="OELocalFolderIconDeviceOnly">Custom emoji folder icons are visible only on this device.</string>
     <string name="OEAppearanceFoldersInfo">Icons are synchronized with your account.</string>
 
     <!-- App Navigation -->
@@ -157,6 +160,7 @@
     <string name="OEAppearanceNewChatHeaderStyle">Chat Header</string>
     <string name="OEAppearanceNewNavigationBarStyle">Navigation Bar</string>
     <string name="OEAppearanceM3ListItems">List Items</string>
+    <string name="OEAppearanceMd3QrScanner">QR Code &amp; Scanner (MD3)</string>
     <string name="OEAppearanceIosDesign" translatable="false">iOS Design</string>
     <string name="OEAppearanceIosNavigationBarStyle">Navigation Bar</string>
     <string name="OEAppearanceIosChatHeader">iOS Chat Header</string>

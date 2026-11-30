@@ -5,9 +5,13 @@ import static org.telegram.messenger.LocaleController.getString;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -63,6 +67,7 @@ import kotlin.Unit;
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.config.ConfigItem;
 import tw.nekomimi.nekogram.helpers.AppRestartHelper;
+import tw.nekomimi.nekogram.helpers.PopupHelper;
 import tw.nekomimi.nekogram.helpers.TranscribeHelper;
 import tw.nekomimi.nekogram.settings.BaseNekoSettingsActivity;
 import tw.nekomimi.nekogram.ui.PopupBuilder;
@@ -264,9 +269,6 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
     private int actionBarForwardRow = -1;
     private int premiumElementsGroupRow = -1;
     private int premiumEmojiStatusRow = -1;
-    private int premiumEmojiInRepliesRow = -1;
-    private int premiumColorsInRepliesRow = -1;
-    private int premiumWallpapersRow = -1;
     private int premiumVideoAvatarsRow = -1;
     private int premiumStarReactionsRow = -1;
     private int premiumStickerEffectsRow = -1;
@@ -358,6 +360,8 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
     private int geminiApiKeyRow = -1;
     private int openAiCredentialsRow = -1;
     private int voskModelsRow = -1;
+    private int systemSttServiceRow = -1;
+    private List<ResolveInfo> cachedSttServices;
     private int transcribeDividerRow = -1;
 
     private int hidingChatListHeaderRow = -1;
@@ -379,6 +383,7 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
     private int hidingAiDividerRow = -1;
     private int hidingSettingsHeaderRow = -1;
     private int hideSettingsGroupRow = -1;
+    private int hideAccountsSectionRow = -1;
     private int hidePremiumSectionRow = -1;
     private int hideHelpSectionRow = -1;
     private int hidingSettingsDividerRow = -1;
@@ -394,6 +399,12 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
         if (screen == SCREEN_HIDING) {
             AppearanceConfig.ensureLoaded();
         }
+    }
+
+    @Override
+    public void onFragmentDestroy() {
+        DoubleTapCell.SetReactionCell.dismissPopup();
+        super.onFragmentDestroy();
     }
 
     @Override
@@ -722,6 +733,8 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
                 ? addRow("transcribeProviderOpenAI", "TranscribeProviderOpenAI") : -1;
         voskModelsRow = NaConfig.INSTANCE.getTranscribeProvider().Int() == TranscribeHelper.TRANSCRIBE_VOSK
                 ? addRow("voskModels", "VoskModelsShort") : -1;
+        systemSttServiceRow = NaConfig.INSTANCE.getTranscribeProvider().Int() == TranscribeHelper.TRANSCRIBE_SYSTEM
+                ? addRow("systemSttService", "SystemSttService") : -1;
         transcribeDividerRow = addRow();
     }
 
@@ -770,26 +783,23 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
         premiumElementsGroupRow = addRow("premiumElements", "PremiumElements");
         if (premiumElementsExpanded) {
             premiumEmojiStatusRow = addRow();
-            premiumEmojiInRepliesRow = addRow();
-            premiumColorsInRepliesRow = addRow();
-            premiumWallpapersRow = addRow();
             premiumVideoAvatarsRow = addRow();
             premiumStarReactionsRow = addRow();
             premiumStickerEffectsRow = addRow();
             premiumBoostsRow = addRow();
         } else {
-            premiumEmojiStatusRow = premiumEmojiInRepliesRow = premiumColorsInRepliesRow = premiumWallpapersRow = -1;
-            premiumVideoAvatarsRow = premiumStarReactionsRow = premiumStickerEffectsRow = premiumBoostsRow = -1;
+            premiumEmojiStatusRow = premiumVideoAvatarsRow = premiumStarReactionsRow = premiumStickerEffectsRow = premiumBoostsRow = -1;
         }
         hidingAiDividerRow = addRow();
 
         hidingSettingsHeaderRow = addRow("hidingSettingsHeader");
-        hideSettingsGroupRow = addRow("hideSettingsSections", "HidePremiumSection", "HideHelpSection");
+        hideSettingsGroupRow = addRow("hideSettingsSections", "HideAccountsSection", "HidePremiumSection", "HideHelpSection");
         if (hideSettingsExpanded) {
+            hideAccountsSectionRow = addRow("hideAccountsSection", "HideAccountsSection");
             hidePremiumSectionRow = addRow("hidePremiumSection", "HidePremiumSection");
             hideHelpSectionRow = addRow("hideHelpSection", "HideHelpSection");
         } else {
-            hidePremiumSectionRow = hideHelpSectionRow = -1;
+            hideAccountsSectionRow = hidePremiumSectionRow = hideHelpSectionRow = -1;
         }
         hidingSettingsDividerRow = addRow();
     }
@@ -1157,9 +1167,6 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
     private static ConfigItem[] premiumElementItems() {
         return new ConfigItem[]{
                 NaConfig.INSTANCE.getPremiumItemEmojiStatus(),
-                NaConfig.INSTANCE.getPremiumItemEmojiInReplies(),
-                NaConfig.INSTANCE.getPremiumItemCustomColorInReplies(),
-                NaConfig.INSTANCE.getPremiumItemCustomWallpaper(),
                 NaConfig.INSTANCE.getPremiumItemVideoAvatar(),
                 NaConfig.INSTANCE.getPremiumItemStarInReactions(),
                 NaConfig.INSTANCE.getPremiumItemStickerEffects(),
@@ -1254,7 +1261,7 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
     }
 
     private static ConfigItem[] hideSettingsItems() {
-        return new ConfigItem[]{NaConfig.INSTANCE.getHidePremiumSection(), NaConfig.INSTANCE.getHideHelpSection()};
+        return new ConfigItem[]{NaConfig.INSTANCE.getHideAccountsSection(), NaConfig.INSTANCE.getHidePremiumSection(), NaConfig.INSTANCE.getHideHelpSection()};
     }
 
     private void toggleAllHideSettings() {
@@ -1471,8 +1478,67 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
                 getString(R.string.TranscribeProviderWorkersAI),
                 getString(R.string.TranscribeProviderGemini),
                 getString(R.string.TranscribeProviderOpenAI),
-                getString(R.string.TranscribeProviderVosk)
+                getString(R.string.TranscribeProviderVosk),
+                getString(R.string.TranscribeProviderSystem)
         };
+    }
+
+    private List<ResolveInfo> getInstalledSttServices(Context context) {
+        if (cachedSttServices == null) {
+            cachedSttServices = app.exteraless.speech.SystemSttTranscriber.getInstalledServices(context);
+        }
+        return cachedSttServices;
+    }
+
+    private void showSystemSttServiceDialog() {
+        Context context = getParentActivity();
+        if (context == null) return;
+        PackageManager pm = context.getPackageManager();
+        cachedSttServices = null;
+        List<ResolveInfo> services = getInstalledSttServices(context);
+        ArrayList<CharSequence> names = new ArrayList<>();
+        List<String> values = new ArrayList<>();
+
+        names.add(getString(R.string.SystemSttServiceDefault));
+        values.add("");
+
+        String currentService = NaConfig.INSTANCE.getTranscribeProviderSystemService().String();
+        int selectedIndex = 0;
+
+        for (int i = 0; i < services.size(); i++) {
+            ResolveInfo info = services.get(i);
+            String label = info.loadLabel(pm).toString();
+            String comp = new ComponentName(info.serviceInfo.packageName, info.serviceInfo.name).flattenToString();
+            names.add(label);
+            values.add(comp);
+            if (comp.equals(currentService)) {
+                selectedIndex = i + 1;
+            }
+        }
+
+        PopupHelper.show(names, getString(R.string.SystemSttService), selectedIndex, context, which -> {
+            NaConfig.INSTANCE.getTranscribeProviderSystemService().setConfigString(values.get(which));
+            reloadList();
+        }, getResourceProvider());
+    }
+
+    private String getSystemSttServiceLabel() {
+        String current = NaConfig.INSTANCE.getTranscribeProviderSystemService().String();
+        if (TextUtils.isEmpty(current)) {
+            return getString(R.string.SystemSttServiceDefault);
+        }
+        Context context = getParentActivity();
+        if (context != null) {
+            PackageManager pm = context.getPackageManager();
+            List<ResolveInfo> services = getInstalledSttServices(context);
+            for (ResolveInfo info : services) {
+                String comp = new ComponentName(info.serviceInfo.packageName, info.serviceInfo.name).flattenToString();
+                if (comp.equals(current)) {
+                    return info.loadLabel(pm).toString();
+                }
+            }
+        }
+        return current;
     }
 
     private CharSequence[] cameraTypeOptions() {
@@ -1877,6 +1943,9 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
         } else if (position == voskModelsRow) {
             presentFragment(new app.exteraless.speech.VoskSettingsActivity());
             return;
+        } else if (position == systemSttServiceRow) {
+            showSystemSttServiceDialog();
+            return;
         }
 
         if (position == tapToSwitchRecordRow) {
@@ -2028,8 +2097,7 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
             return extendedSettingsGroupRow;
         } else if (position == pauseVideoRow || position == pauseVoiceRow || position == pauseRoundRow) {
             return pauseGroupRow;
-        } else if (position == premiumEmojiStatusRow || position == premiumEmojiInRepliesRow
-                || position == premiumColorsInRepliesRow || position == premiumWallpapersRow
+        } else if (position == premiumEmojiStatusRow
                 || position == premiumVideoAvatarsRow || position == premiumStarReactionsRow
                 || position == premiumStickerEffectsRow || position == premiumBoostsRow) {
             return premiumElementsGroupRow;
@@ -2043,7 +2111,7 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
             return stripTrackingGroupRow;
         } else if (position == hideAiEditorRow || position == hideAiSummaryRow || position == hideAiIvRow) {
             return hideAiGroupRow;
-        } else if (position == hidePremiumSectionRow || position == hideHelpSectionRow) {
+        } else if (position == hideAccountsSectionRow || position == hidePremiumSectionRow || position == hideHelpSectionRow) {
             return hideSettingsGroupRow;
         }
         return -1;
@@ -2181,9 +2249,6 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
         if (position == showTimeHintRow) return NaConfig.INSTANCE.getShowTimeHint();
         if (position == rememberAllRepliesRow) return NekoConfig.rememberAllBackMessages;
         if (position == premiumEmojiStatusRow) return NaConfig.INSTANCE.getPremiumItemEmojiStatus();
-        if (position == premiumEmojiInRepliesRow) return NaConfig.INSTANCE.getPremiumItemEmojiInReplies();
-        if (position == premiumColorsInRepliesRow) return NaConfig.INSTANCE.getPremiumItemCustomColorInReplies();
-        if (position == premiumWallpapersRow) return NaConfig.INSTANCE.getPremiumItemCustomWallpaper();
         if (position == premiumVideoAvatarsRow) return NaConfig.INSTANCE.getPremiumItemVideoAvatar();
         if (position == premiumStarReactionsRow) return NaConfig.INSTANCE.getPremiumItemStarInReactions();
         if (position == premiumStickerEffectsRow) return NaConfig.INSTANCE.getPremiumItemStickerEffects();
@@ -2213,6 +2278,7 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
         if (position == hideAiEditorRow) return AppearanceConfig.hideAiEditor;
         if (position == hideAiSummaryRow) return AppearanceConfig.hideMessageSummary;
         if (position == hideAiIvRow) return AppearanceConfig.hideIvSummary;
+        if (position == hideAccountsSectionRow) return NaConfig.INSTANCE.getHideAccountsSection();
         if (position == hidePremiumSectionRow) return NaConfig.INSTANCE.getHidePremiumSection();
         if (position == hideHelpSectionRow) return NaConfig.INSTANCE.getHideHelpSection();
         return null;
@@ -2741,12 +2807,6 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
                 cell.setText(getString(R.string.OEChatsPauseRound), "", ChatsConfig.pauseOnMinimizeRound.Bool(), false, true);
             } else if (position == premiumEmojiStatusRow) {
                 cell.setText(getString(R.string.PremiumItemEmojiStatus), "", NaConfig.INSTANCE.getPremiumItemEmojiStatus().Bool(), true, true);
-            } else if (position == premiumEmojiInRepliesRow) {
-                cell.setText(getString(R.string.PremiumItemEmojiInReplies), "", NaConfig.INSTANCE.getPremiumItemEmojiInReplies().Bool(), true, true);
-            } else if (position == premiumColorsInRepliesRow) {
-                cell.setText(getString(R.string.PremiumItemCustomColorInReplies), "", NaConfig.INSTANCE.getPremiumItemCustomColorInReplies().Bool(), true, true);
-            } else if (position == premiumWallpapersRow) {
-                cell.setText(getString(R.string.PremiumItemCustomWallpaper), "", NaConfig.INSTANCE.getPremiumItemCustomWallpaper().Bool(), true, true);
             } else if (position == premiumVideoAvatarsRow) {
                 cell.setText(getString(R.string.PremiumItemVideoAvatar), "", NaConfig.INSTANCE.getPremiumItemVideoAvatar().Bool(), true, true);
             } else if (position == premiumStarReactionsRow) {
@@ -2781,6 +2841,8 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
                 cell.setText(getString(R.string.OEAppearanceHideAiSummary), "", AppearanceConfig.hideMessageSummary.Bool(), true, true);
             } else if (position == hideAiIvRow) {
                 cell.setText(getString(R.string.OEAppearanceHideAiIv), "", AppearanceConfig.hideIvSummary.Bool(), true, true);
+            } else if (position == hideAccountsSectionRow) {
+                cell.setText(getString(R.string.SettingsAccounts), "", NaConfig.INSTANCE.getHideAccountsSection().Bool(), true, true);
             } else if (position == hidePremiumSectionRow) {
                 cell.setText(getString(R.string.TelegramPremium), "", NaConfig.INSTANCE.getHidePremiumSection().Bool(), true, true);
             } else if (position == hideHelpSectionRow) {
@@ -3008,11 +3070,13 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
                 cell.setText(getString(R.string.CloudflareCredentials), true);
             } else if (position == geminiApiKeyRow) {
                 cell.setText(getString(R.string.LlmProviderGeminiKey),
-                        openAiCredentialsRow != -1 || voskModelsRow != -1);
+                        openAiCredentialsRow != -1 || voskModelsRow != -1 || systemSttServiceRow != -1);
             } else if (position == openAiCredentialsRow) {
                 cell.setText(getString(R.string.TranscribeProviderOpenAI), false);
             } else if (position == voskModelsRow) {
                 cell.setText(getString(R.string.VoskModelsShort), false);
+            } else if (position == systemSttServiceRow) {
+                cell.setTextAndValue(getString(R.string.SystemSttService), getSystemSttServiceLabel(), false);
             } else if (position == hideStoriesRow) {
                 cell.setTextAndValue(getString(R.string.OEAppearanceStories), storiesOptions()[storiesIndex()], true);
             }
@@ -3119,6 +3183,7 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
                     || position == openLinkConfirmationRow || position == transcribeProviderRow
                     || position == cloudflareCredentialsRow || position == geminiApiKeyRow
                     || position == openAiCredentialsRow || position == voskModelsRow
+                    || position == systemSttServiceRow
                     || position == textStyleRow || position == trackingFilterRow
                     || position == hideStoriesRow;
         }

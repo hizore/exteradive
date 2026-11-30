@@ -58,6 +58,16 @@ object AppearanceConfig {
     val singleCornerRadius =
         addConfig("OEAppearanceSingleCornerRadius", ConfigItem.configTypeBool, false)
 
+    @JvmField
+    val localPremiumFolderIcons =
+        addConfig("OEAppearanceLocalPremiumFolderIcons", ConfigItem.configTypeBool, false)
+
+    @JvmStatic
+    fun localPremiumFolderIcons(): Boolean {
+        ensureLoaded()
+        return localPremiumFolderIcons.Bool()
+    }
+
     // ---- Список чатов ----
 
     /** Мини-аватарки отправителей в списке чатов. */
@@ -280,6 +290,16 @@ object AppearanceConfig {
     fun md3MiniPlayer(): Boolean {
         ensureLoaded()
         return md3MiniPlayer.Bool()
+    }
+
+    @JvmField
+    val md3QrScanner =
+        addConfig("OEAppearanceMd3QrScanner", ConfigItem.configTypeBool, false)
+
+    @JvmStatic
+    fun md3QrScanner(): Boolean {
+        ensureLoaded()
+        return md3QrScanner.Bool()
     }
 
     @JvmField

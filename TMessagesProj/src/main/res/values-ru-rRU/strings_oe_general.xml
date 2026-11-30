@@ -233,4 +233,8 @@
     <string name="OEDiveVoiceBitrateTitle">Качество голосовых сообщений</string>
     <string name="OESendAsRound">Отправить как кружок</string>
     <string name="TypingInChat">печатает в %s</string>
+    <string name="OEQrNotFoundInImage">QR-код на изображении не найден</string>
+    <string name="OEClearIncompleteDownloads">Очистить недокачанные файлы</string>
+    <string name="OEClearIncompleteDownloadsTitle">Очистить недокачанные файлы?</string>
+    <string name="OEClearIncompleteDownloadsMessage">Активные и приостановленные загрузки будут отменены, а недокачанные файлы удалены.</string>
 </resources>
