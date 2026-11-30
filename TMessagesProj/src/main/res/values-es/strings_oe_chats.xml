@@ -110,7 +110,8 @@
     <string name="SaveDeletedInGroups">Guardar eliminados en grupos</string>
     <string name="SaveDeletedInChannels">Guardar eliminados en canales</string>
     <string name="ForwardProtectedAsCopy">Reenviar desde chats protegidos</string>
-    <string name="ForwardProtectedAsCopyInfo">Envía una copia en vez de un reenvío. El archivo debe estar descargado y la copia no lleva autor.</string>
+    <string name="ForwardCopyFrom">Reenviado de</string>
+    <string name="ForwardProtectedAsCopyInfo">La copia muestra la fuente arriba, seguida de los archivos multimedia y del texto como cita. Si hay un enlace disponible, la fuente abre el canal o el perfil.</string>
     <string name="OEChatsLeftButtonActionHint">También puedes cambiarlo manteniendo pulsado el botón en un chat.</string>
     <string name="OEChatsLinksAndConfirmations">Enlaces y confirmaciones</string>
     <string name="OEChatsOpenLinkConfirmation">Confirmar enlaces</string>

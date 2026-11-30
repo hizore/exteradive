@@ -48,6 +48,15 @@ gitlink-записями без `.gitmodules`, CI не используется.
 
 ## Сборка
 
+Оба подписанных APK для установки:
+
+```powershell
+.\Tools\build-release-apks.ps1
+```
+
+Скрипт проверяет подпись DiveLite, пакет, ABI и совпадение версии и кода приложения в обоих APK, затем обновляет файлы в `APK/`.
+Для контрольной сборки одного ABI без публикации:
+
 ```powershell
 $env:NATIVE_TARGET = "arm64-v8a"
 java -cp "gradle\wrapper\gradle-wrapper.jar" org.gradle.wrapper.GradleWrapperMain `
@@ -57,8 +66,7 @@ java -cp "gradle\wrapper\gradle-wrapper.jar" org.gradle.wrapper.GradleWrapperMai
 $env:NATIVE_TARGET = "armeabi-v7a"  # повторить команду выше
 ```
 
-После сборки каждого ABI скопируй `TMessagesProj/build/outputs/apk/release/exteradive-<abi>.apk`
-в `APK/` под тем же именем.
+Контрольный файл находится в `TMessagesProj/build/outputs/apk/release/exteradive-<abi>.apk`.
 
 `build.gradle` поддерживает локальные env-переменные: `BUILD_TIMESTAMP`,
 `COMMIT_ID`, `KEYSTORE_PASS`, `ALIAS_NAME`, `ALIAS_PASS`, `TELEGRAM_APP_ID`,

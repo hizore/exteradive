@@ -58,6 +58,8 @@ public class PlayerMiniView extends FrameLayout implements NotificationCenter.No
 
     public static final int HEIGHT_DP = 64;
     private static final int COMPACT_HEIGHT_DP = 52;
+    private static final int BUTTON_HEIGHT_DP = 48;
+    private static final int SIDE_BUTTON_WIDTH_DP = 44;
     private static final ArrayList<PlayerMiniView> attachedViews = new ArrayList<>();
 
     private final BaseFragment fragment;
@@ -216,11 +218,11 @@ public class PlayerMiniView extends FrameLayout implements NotificationCenter.No
                 }
             });
         }
-        card.addView(playButton, LayoutHelper.createLinear(48, 48));
+        card.addView(playButton, LayoutHelper.createLinear(BUTTON_HEIGHT_DP, BUTTON_HEIGHT_DP));
 
         nextButton = addButton(context, nextIcon, R.string.Next, () -> skip(true));
         voiceSpeedButton = new VoiceSpeedButton(context, fragment, resourcesProvider);
-        card.addView(voiceSpeedButton, LayoutHelper.createLinear(44, 48));
+        card.addView(voiceSpeedButton, LayoutHelper.createLinear(VoiceSpeedButton.WIDTH_DP, BUTTON_HEIGHT_DP));
         closeButton = addButton(context, closeIcon, R.string.AccDescrClosePlayer, Md3Player::closePlayer);
 
         linePaint.setStyle(Paint.Style.STROKE);
@@ -240,7 +242,7 @@ public class PlayerMiniView extends FrameLayout implements NotificationCenter.No
         if (!preview) {
             button.setOnClickListener(v -> action.run());
         }
-        card.addView(button, LayoutHelper.createLinear(44, 48));
+        card.addView(button, LayoutHelper.createLinear(SIDE_BUTTON_WIDTH_DP, BUTTON_HEIGHT_DP));
         return button;
     }
 
@@ -287,8 +289,8 @@ public class PlayerMiniView extends FrameLayout implements NotificationCenter.No
 
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, compact ? 14 : 15);
         bindTexts();
-        updateTransportButtons();
         closeButton.setVisibility(PlayerStyle.miniClose() ? VISIBLE : GONE);
+        updateTransportButtons();
         progressStyle = PlayerStyle.miniProgress();
         playButton.setRingVisible(progressStyle == PlayerStyle.MINI_PROGRESS_RING);
         card.invalidate();
@@ -877,6 +879,21 @@ public class PlayerMiniView extends FrameLayout implements NotificationCenter.No
         boolean hasNext = !spoken || !MediaController.getInstance().hasNoNextVoiceOrRoundVideoMessage();
         nextButton.setEnabled(hasNext);
         nextButton.setAlpha(hasNext ? 1f : .38f);
+        // Round videos can keep their skip buttons without putting one between pause and speed.
+        final int playIndex = card.indexOfChild(playButton);
+        final boolean nextBeforePlay = card.indexOfChild(nextButton) < playIndex;
+        if (nextBeforePlay != spoken) {
+            final LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) nextButton.getLayoutParams();
+            card.removeView(nextButton);
+            card.addView(nextButton, playIndex, params);
+        }
+        // Center the visible pill between the disc edge and the close glyph, not their hit boxes.
+        final int playWidth = dp(BUTTON_HEIGHT_DP);
+        final float playInset = playWidth / 2f - RingPlayButton.discRadius(playWidth, playWidth);
+        // CLOSE spans 6..18 in the 24-unit viewport, plus a 1-unit stroke cap on each side.
+        final float closeInset = dp(SIDE_BUTTON_WIDTH_DP) / 2f - closeIcon.getIntrinsicWidth() * (7f / 24f);
+        voiceSpeedButton.setOpticalShift(spoken && closeButton.getVisibility() == VISIBLE
+                ? Math.round((closeInset - playInset) / 2f) : 0);
         voiceSpeedButton.showForVoice(spoken);
         if (!preview) card.setContentDescription(getString(spoken ? R.string.ShowInChat : R.string.OEPlayerOpen));
     }
@@ -934,7 +951,6 @@ public class PlayerMiniView extends FrameLayout implements NotificationCenter.No
         prevButton.setBackground(Theme.createSelectorDrawable(ripple, Theme.RIPPLE_MASK_CIRCLE_20DP));
         nextButton.setBackground(Theme.createSelectorDrawable(ripple, Theme.RIPPLE_MASK_CIRCLE_20DP));
         closeButton.setBackground(Theme.createSelectorDrawable(ripple, Theme.RIPPLE_MASK_CIRCLE_20DP));
-        playButton.setForeground(Theme.createSelectorDrawable(ColorUtils.setAlphaComponent(c.onPrimary, 0x24), Theme.RIPPLE_MASK_CIRCLE_20DP));
         playButton.setPalette(c);
         card.setForeground(Theme.createSelectorDrawable(ripple, Theme.RIPPLE_MASK_ALL));
         card.invalidate();

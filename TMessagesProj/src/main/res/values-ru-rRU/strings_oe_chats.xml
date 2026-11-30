@@ -121,7 +121,8 @@
     <string name="SaveDeletedInGroups">Сохранять удалённые в группах</string>
     <string name="SaveDeletedInChannels">Сохранять удалённые в каналах</string>
     <string name="ForwardProtectedAsCopy">Пересылка из защищённых чатов</string>
-    <string name="ForwardProtectedAsCopyInfo">Отправляет копию вместо пересылки. Медиа должно быть уже загружено, автор в копии не указывается.</string>
+    <string name="ForwardCopyFrom">Переслано от</string>
+    <string name="ForwardProtectedAsCopyInfo">Вверху копии — название канала или имя автора со ссылкой, если она доступна. Ниже — медиа и текст сообщения в виде цитаты.</string>
     <string name="OEChatsLeftButtonActionHint">Это же действие можно сменить, зажав саму кнопку в чате.</string>
     <string name="OEChatsLinksAndConfirmations">Ссылки и подтверждения</string>
     <string name="OEChatsOpenLinkConfirmation">Подтверждение ссылок</string>

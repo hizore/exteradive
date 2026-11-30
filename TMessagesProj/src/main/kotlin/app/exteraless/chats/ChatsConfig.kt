@@ -146,9 +146,9 @@ object ChatsConfig {
     @JvmStatic
     fun flashIntensity(): Float = flashIntensity.Int() / 100f
 
-    /** Скрепка при наборе остаётся скрепкой, а не «тремя точками» с меню. */
+    /** Оставлять скрепку в поле ввода рядом с набранным текстом. */
     @JvmField
-    val keepAttachButton = addConfig("OEChatsKeepAttachButton", ConfigItem.configTypeBool, false)
+    val keepAttachButton = addConfig("OEChatsKeepAttachButton", ConfigItem.configTypeBool, true)
 
     /** Скрыть плитку камеры в шторке вложений. */
     @JvmField

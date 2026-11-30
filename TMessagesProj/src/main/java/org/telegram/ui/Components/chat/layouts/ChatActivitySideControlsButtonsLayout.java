@@ -68,6 +68,7 @@ public class ChatActivitySideControlsButtonsLayout extends FrameLayout implement
 
     private ButtonOnClickListener onClickListener;
     private ButtonOnLongClickListener onLongClickListener;
+    private OnTouchListener attachButtonOnTouchListener;
 
     public ChatActivitySideControlsButtonsLayout(@NonNull Context context,
                                             Theme.ResourcesProvider resourcesProvider,
@@ -90,6 +91,12 @@ public class ChatActivitySideControlsButtonsLayout extends FrameLayout implement
 
     public void setOnLongClickListener(ButtonOnLongClickListener onLongClickListener) {
         this.onLongClickListener = onLongClickListener;
+    }
+
+    public void setAttachButtonOnTouchListener(OnTouchListener listener) {
+        attachButtonOnTouchListener = listener;
+        final ButtonHolder holder = buttonHolders[BUTTON_ATTACH];
+        if (holder != null) holder.button.setOnTouchListener(listener);
     }
 
     public boolean getButtonLocationInWindow(final int buttonId, int[] loc) {
@@ -241,6 +248,7 @@ public class ChatActivitySideControlsButtonsLayout extends FrameLayout implement
             button.setPivotY(dp(size / 2f + 8));
             button.setVisibility(GONE);
             button.setContentDescription(buttonDescriptions[buttonId]);
+            if (buttonId == BUTTON_ATTACH) button.setOnTouchListener(attachButtonOnTouchListener);
             button.setOnClickListener(v -> {
                 if (onClickListener != null) {
                     onClickListener.onClick(buttonId, v);

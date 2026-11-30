@@ -11,6 +11,7 @@ package org.telegram.messenger;
 import android.annotation.TargetApi;
 import android.app.ActivityManager;
 import android.content.BroadcastReceiver;
+import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -29,11 +30,13 @@ import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.AsyncTask;
 import android.os.Build;
+import android.os.CancellationSignal;
 import android.os.Environment;
 import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.util.Pair;
+import android.util.Size;
 import android.util.SparseArray;
 
 import androidx.annotation.Nullable;
@@ -67,6 +70,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.InterruptedIOException;
@@ -884,6 +888,57 @@ public class ImageLoader {
         }
     }
 
+    /** Decode just the requested tile, using the system thumbnail cache. A miss falls through to
+     * the normal file/video decoder for a visible receiver; a speculative miss costs nothing more. */
+    public static BitmapDrawable decodeGalleryThumb(ImageLocation location, CancellationSignal signal) {
+        int px = location.galleryThumbSize;
+        if (px <= 0 || signal.isCanceled()) return null;
+        Context context = ApplicationLoader.applicationContext;
+        boolean video = location.galleryVideo;
+        long id = location.galleryMediaId;
+        try {
+            Bitmap image;
+            if (Build.VERSION.SDK_INT >= 29) {
+                Uri uri = ContentUris.withAppendedId(video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
+                image = context.getContentResolver().loadThumbnail(uri, new Size(px, px), signal);
+            } else {
+                image = video ? MediaStore.Video.Thumbnails.getThumbnail(context.getContentResolver(), id, MediaStore.Video.Thumbnails.MINI_KIND, null)
+                        : MediaStore.Images.Thumbnails.getThumbnail(context.getContentResolver(), id, MediaStore.Images.Thumbnails.MINI_KIND, null);
+            }
+            if (image == null) return null;
+            if (signal.isCanceled()) {
+                image.recycle();
+                return null;
+            }
+            // Preserve aspect ratio: other receivers share the same unfiltered path key. Limit
+            // bytes, even for panoramas or old providers that ignore the requested size.
+            int w = image.getWidth(), h = image.getHeight();
+            double scale = Math.min(1.0, px / Math.sqrt((double) w * h));
+            Bitmap tile = image;
+            if (scale < 1.0) {
+                tile = Bitmap.createScaledBitmap(image, Math.max(1, (int) (w * scale)), Math.max(1, (int) (h * scale)), true);
+                if (image != tile) image.recycle();
+            }
+            // loadThumbnail applies EXIF (including mirroring). Prevent a second rotation by the cell.
+            return Build.VERSION.SDK_INT >= 29 ? new ExtendedBitmapDrawable(tile, 0, 0) : new BitmapDrawable(context.getResources(), tile);
+        } catch (IOException | RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    // UI thread. Spare common-cache space only: warming must not evict chat images or touch the avatar/sticker caches.
+    public int galleryWarmupBudget() {
+        return Math.min(16 * 1024 * 1024, Math.min(memCache.maxSize() / 3, memCache.maxSize() - memCache.size()));
+    }
+
+    public boolean cacheGalleryThumb(String key, BitmapDrawable drawable) {
+        if (getFromMemCache(key) == null && sizeOfBitmapDrawable(drawable) <= galleryWarmupBudget()) {
+            memCache.put(key, drawable);
+            return true;
+        }
+        return false;
+    }
+
     private class CacheOutTask implements Runnable {
         private Thread runningThread;
         private final Object sync = new Object();
@@ -892,6 +947,7 @@ public class ImageLoader {
 
         private CacheImage cacheImage;
         private boolean isCancelled;
+        private CancellationSignal galleryDecode;
 
         public CacheOutTask(CacheImage image) {
             cacheImage = image;
@@ -1247,6 +1303,26 @@ public class ImageLoader {
                         canDeleteFile = false;
                     } else if (!location.startsWith("http")) {
                         canDeleteFile = false;
+                    }
+                }
+
+                if (cacheImage.imageLocation != null && cacheImage.imageLocation.galleryThumbSize > 0 && cacheImage.filter == null) {
+                    CancellationSignal signal = new CancellationSignal();
+                    synchronized (sync) {
+                        if (isCancelled) return;
+                        galleryDecode = signal;
+                    }
+                    BitmapDrawable tile = decodeGalleryThumb(cacheImage.imageLocation, signal);
+                    synchronized (sync) {
+                        galleryDecode = null;
+                        if (isCancelled) {
+                            if (tile != null) tile.getBitmap().recycle();
+                            return;
+                        }
+                    }
+                    if (tile != null) {
+                        onPostExecute(tile);
+                        return;
                     }
                 }
 
@@ -1805,6 +1881,7 @@ public class ImageLoader {
             synchronized (sync) {
                 try {
                     isCancelled = true;
+                    if (galleryDecode != null) galleryDecode.cancel();
                     if (runningThread != null) {
                         runningThread.interrupt();
                     }

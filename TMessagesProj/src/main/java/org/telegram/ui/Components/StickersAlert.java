@@ -117,6 +117,7 @@ import xyz.nextalone.nagram.NaConfig;
 import xyz.nextalone.nagram.helper.StickerSetHelper;
 
 import app.exteraless.chats.UserLookup;
+import app.exteraless.appearance.GlassMenuHelper;
 
 public class StickersAlert extends BottomSheet implements NotificationCenter.NotificationCenterDelegate {
 
@@ -1026,7 +1027,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         });
         stickersOnItemClickListener = (view, position) -> {
             if (view instanceof AddStickerBtnView) {
-                StickersDialogs.showAddStickerDialog(stickerSet, view, parentFragment, resourcesProvider);
+                StickersDialogs.showAddStickerDialog(stickerSet, view, parentFragment, this);
                 return;
             }
             if (isEditModeEnabled) {
@@ -1085,7 +1086,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
                     stickerEmojiTextView.setText(Emoji.replaceEmoji(MediaDataController.getInstance(currentAccount).getEmojiForSticker(selectedSticker.id), stickerEmojiTextView.getPaint().getFontMetricsInt(), false));
                 }
 
-                if ((stickerSet == null || stickerSet.set == null || !stickerSet.set.emojis) && !ContentPreviewViewer.getInstance().showMenuFor(view)) {
+                if ((stickerSet == null || stickerSet.set == null || !stickerSet.set.emojis) && !ContentPreviewViewer.getInstance().showMenuFor(view, resourcesProvider)) {
                     TLRPC.PhotoSize thumb = FileLoader.getClosestPhotoSizeWithSize(selectedSticker.thumbs, 90);
                     stickerImageView.getImageReceiver().setImage(ImageLocation.getForDocument(selectedSticker), null, ImageLocation.getForDocument(thumb, selectedSticker), null, "webp", stickerSet, 1);
                     FrameLayout.LayoutParams layoutParams = (FrameLayout.LayoutParams) stickerPreviewLayout.getLayoutParams();
@@ -1128,6 +1129,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         containerView.addView(titleTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 50, Gravity.LEFT | Gravity.TOP, 0, 0, 40, 0));
 
         optionsButton = new ActionBarMenuItem(context, null, 0, getThemedColor(Theme.key_sheet_other), resourcesProvider);
+        GlassMenuHelper.styleSheetMenu(optionsButton, this);
         optionsButton.setLongClickEnabled(false);
         optionsButton.setSubMenuOpenSide(2);
         optionsButton.setIcon(R.drawable.ic_ab_other);
@@ -1257,12 +1259,12 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
                 moreDeleteOptions.setFitItems(true);
                 ActionBarMenuSubItem backItem = ActionBarMenuItem.addItem(moreDeleteOptions, R.drawable.msg_arrow_back, getString(R.string.Back), false, resourcesProvider);
                 backItem.setOnClickListener(view -> optionsButton.getPopupLayout().getSwipeBack().closeForeground());
-                ActionBarMenuItem.addColoredGap(moreDeleteOptions, resourcesProvider);
+                moreDeleteOptions.addView(new ActionBarPopupWindow.GapView(getContext(), resourcesProvider), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
                 ActionBarMenuSubItem deleteForeverItem = ActionBarMenuItem.addItem(moreDeleteOptions, 0, getString(R.string.StickersDeleteForEveryone), false, resourcesProvider);
-                int redColor = getThemedColor(Theme.key_text_RedBold);
                 deleteForeverItem.setColorKeys(Theme.key_text_RedBold, Theme.key_text_RedBold);
                 deleteForeverItem.setSelectorColorKey(Theme.key_text_RedBold, .1f);
                 ActionBarMenuSubItem deleteForMe = ActionBarMenuItem.addItem(moreDeleteOptions, 0, getString(R.string.StickersRemoveForMe), false, resourcesProvider);
+                moreDeleteOptions.updateRadialSelectors();
                 deleteForMe.setOnClickListener(v -> {
                     optionsButton.closeSubMenu();
                     dismiss();
@@ -1277,7 +1279,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
                 });
                 deleteItem = optionsButton.addSwipeBackItem(R.drawable.msg_delete, null, getString(R.string.Delete), moreDeleteOptions);
             }
-            ActionBarMenuItem.addColoredGap(optionsButton.getPopupLayout(), resourcesProvider);
+            optionsButton.addColoredGap();
             View stickersBotBtn = new MessageContainsEmojiButton(currentAccount, getContext(), resourcesProvider, new ArrayList<>(), MessageContainsEmojiButton.STICKERS_BOT_TYPE);
             stickersBotBtn.setOnClickListener(v -> {
                 optionsButton.closeSubMenu();
@@ -2387,7 +2389,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
                     cell.setSticker(stickerSet.documents.get(position), null, stickerSet, null, showEmoji, isEditModeEnabled);
                     cell.editModeIcon.setOnClickListener(v -> {
                         ContentPreviewViewer.getInstance().setDelegate(previewDelegate);
-                        ContentPreviewViewer.getInstance().showMenuFor(cell);
+                        ContentPreviewViewer.getInstance().showMenuFor(cell, resourcesProvider);
                     });
                 }
             }

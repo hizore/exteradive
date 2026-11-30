@@ -331,7 +331,7 @@ public class ScrimOptions extends Dialog {
             withoutView.setVisibility(View.INVISIBLE);
         }
 
-        makeGlobalBlurBitmaps((bitmapBg, bitmapOptions) -> {
+        makeGlobalBlurBitmaps(null, (bitmapBg, bitmapOptions) -> {
             if (withoutView != null) {
                 withoutView.setVisibility(View.VISIBLE);
             }
@@ -343,37 +343,28 @@ public class ScrimOptions extends Dialog {
 
             iBlur3SourceBitmap.setBitmap(bitmapOptions);
             checkBitmapMatrix();
+        }, () -> {
+            if (withoutView != null) withoutView.setVisibility(View.VISIBLE);
         });
     }
 
+    public static final int GLOBAL_BLUR_DOWNSCALE = 15;
+
     public static void makeGlobalBlurBitmaps(Utilities.Callback2<Bitmap, Bitmap> bitmaps) {
-        AndroidUtilities.makeGlobalBlurBitmap(bitmap -> {
-            final ColorMatrix colorMatrixBg = new ColorMatrix();
-            AndroidUtilities.adjustSaturationColorMatrix(colorMatrixBg, Theme.isCurrentThemeDark() ? .04f : +.25f);
-            AndroidUtilities.adjustBrightnessColorMatrix(colorMatrixBg, Theme.isCurrentThemeDark() ? -.04f : -.07f);
-            final Bitmap bitmapBg = AndroidUtilities.applyColorMatrix(bitmap, colorMatrixBg);
-            bitmapBg.setHasAlpha(false);
-
-            final ColorMatrix colorMatrixOptions = new ColorMatrix();
-            colorMatrixOptions.setSaturation(Theme.isCurrentThemeDark() ? 2 : 3);
-            if (!Theme.isCurrentThemeDark()) {
-                AndroidUtilities.adjustBrightnessColorMatrix(colorMatrixOptions, Theme.isCurrentThemeDark() ? -.2f : -.07f);
-            }
-            final Bitmap bitmapOptions = AndroidUtilities.applyColorMatrix(bitmap, colorMatrixOptions);
-            bitmapOptions.setHasAlpha(false);
-
-            bitmap.recycle();
-            bitmaps.run(bitmapBg, bitmapOptions);
-        }, 15);
+        makeGlobalBlurBitmaps(null, bitmaps, null);
     }
 
     public static void makeGlobalBlurBitmaps(View cutToContainer, Utilities.Callback2<Bitmap, Bitmap> bitmaps) {
-        if (cutToContainer == null) {
-            makeGlobalBlurBitmaps(bitmaps);
-            return;
-        }
+        makeGlobalBlurBitmaps(cutToContainer, bitmaps, null);
+    }
+
+    public static void makeGlobalBlurBitmaps(View cutToContainer, Utilities.Callback2<Bitmap, Bitmap> bitmaps, Runnable onUnavailable) {
         AndroidUtilities.makeGlobalBlurBitmap(bitmap -> {
-            if (cutToContainer.getWidth() > 0 && cutToContainer.getHeight() > 0) {
+            if (bitmap == null) {
+                if (onUnavailable != null) onUnavailable.run();
+                return;
+            }
+            if (cutToContainer != null && cutToContainer.getWidth() > 0 && cutToContainer.getHeight() > 0) {
                 int[] pos = new int[2];
                 cutToContainer.getLocationOnScreen(pos);
                 final int x = Utilities.clamp((int) ((float) pos[0] / AndroidUtilities.displaySize.x * bitmap.getWidth()), bitmap.getWidth(), 0);
@@ -393,13 +384,15 @@ public class ScrimOptions extends Dialog {
 
             final ColorMatrix colorMatrixOptions = new ColorMatrix();
             colorMatrixOptions.setSaturation(Theme.isCurrentThemeDark() ? 2 : 3);
-            AndroidUtilities.adjustBrightnessColorMatrix(colorMatrixOptions, Theme.isCurrentThemeDark() ? -.2f : -.07f);
+            if (cutToContainer != null || !Theme.isCurrentThemeDark()) {
+                AndroidUtilities.adjustBrightnessColorMatrix(colorMatrixOptions, Theme.isCurrentThemeDark() ? -.2f : -.07f);
+            }
             final Bitmap bitmapOptions = AndroidUtilities.applyColorMatrix(bitmap, colorMatrixOptions);
             bitmapOptions.setHasAlpha(false);
 
             bitmap.recycle();
             bitmaps.run(bitmapBg, bitmapOptions);
-        }, 15);
+        }, GLOBAL_BLUR_DOWNSCALE);
     }
 
     private void checkBitmapMatrix() {

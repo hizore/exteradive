@@ -1,6 +1,7 @@
 package org.telegram.ui.Components;
 
 import app.exteraless.utils.AppUtils;
+import app.exteraless.player.PlayerColors;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.Utilities.swapItems;
@@ -1447,7 +1448,13 @@ public class ViewPagerFixed extends FrameLayout {
                     unreadOtherKey = Theme.key_chats_tabUnreadActiveBackground;
                 }
 
-                if (selectorType == 9) {
+                if (chipColors != null) {
+                    float selected = currentTab.id == id1 ? 1f : 0f;
+                    if (id1 != id2 && (animatingIndicator || manualScrollingToId != -1)) {
+                        selected = currentTab.id == id1 ? animatingIndicatorProgress : currentTab.id == id2 ? 1f - animatingIndicatorProgress : 0f;
+                    }
+                    drawMaterialChip(canvas, selected, currentTab.id == chipActionId);
+                } else if (selectorType == 9) {
                     textPaint.setColor(Theme.getColor(unactiveTextColorKey, resourcesProvider));
                 } else if ((animatingIndicator || manualScrollingToId != -1) && (currentTab.id == id1 || currentTab.id == id2)) {
                     textPaint.setColor(ColorUtils.blendARGB(Theme.getColor(otherKey, resourcesProvider), Theme.getColor(key, resourcesProvider), animatingIndicatorProgress));
@@ -1540,6 +1547,27 @@ public class ViewPagerFixed extends FrameLayout {
                 canvas.restore();
             }
 
+            private void drawMaterialChip(Canvas canvas, float selected, boolean action) {
+                int ink = action ? chipColors.onSecondaryContainer : ColorUtils.blendARGB(chipColors.onSurfaceVariant, chipColors.onPrimaryContainer, selected);
+                int fill = action ? chipColors.secondaryContainer : ColorUtils.blendARGB(chipColors.surfaceLow, chipColors.primaryContainer, selected);
+                int outline = action ? chipColors.outlineVariant : ColorUtils.blendARGB(chipColors.outlineVariant, chipColors.primary, selected);
+                float radius = dp(action ? 18 : 10 + 8 * selected);
+                float cy = getHeight() / 2f, half = Math.min(dp(18), cy - dp(1));
+                chipPaint.setStyle(Paint.Style.FILL);
+                chipPaint.setColor(isPressed() || isFocused() ? ColorUtils.blendARGB(fill, ink, .12f) : fill);
+                canvas.drawRoundRect(dp(2), cy - half, getWidth() - dp(2), cy + half, radius, radius, chipPaint);
+                chipPaint.setStyle(Paint.Style.STROKE);
+                chipPaint.setStrokeWidth(dp(1));
+                chipPaint.setColor(outline);
+                canvas.drawRoundRect(dp(2), cy - half, getWidth() - dp(2), cy + half, radius, radius, chipPaint);
+                textPaint.setColor(ink);
+            }
+
+            @Override protected void drawableStateChanged() {
+                super.drawableStateChanged();
+                if (chipColors != null) invalidate();
+            }
+
             @Override
             public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(info);
@@ -1551,6 +1579,16 @@ public class ViewPagerFixed extends FrameLayout {
         private final TextPaint textCounterPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final Paint deletePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final Paint counterPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint chipPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private PlayerColors chipColors;
+        private int chipActionId;
+
+        public void setMaterialChips(PlayerColors palette, int actionId) {
+            chipColors = palette;
+            chipActionId = actionId;
+            listView.invalidateViews();
+            invalidate();
+        }
 
         private final ArrayList<Tab> tabs = new ArrayList<>();
 
@@ -1709,6 +1747,7 @@ public class ViewPagerFixed extends FrameLayout {
 
                 @Override
                 protected boolean canHighlightChildAt(View child, float x, float y) {
+                    if (chipColors != null) return false; // the chip draws its own shaped state layer
                     if (isEditing) {
                         TabView tabView = (TabView) child;
                         int side = dp(6);
@@ -2056,7 +2095,7 @@ public class ViewPagerFixed extends FrameLayout {
         @Override
         protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
             boolean result = super.drawChild(canvas, child, drawingTime);
-            if (child == listView) {
+            if (child == listView && chipColors == null) {
                 final int height = getMeasuredHeight();
                 boolean invalidate = false;
                 if (isInHiddenMode && hideProgress != 1f) {

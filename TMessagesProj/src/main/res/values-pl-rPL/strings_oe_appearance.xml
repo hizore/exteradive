@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="OEAppearanceTitle">Wygląd</string>
+    <string name="OEGradientColor">Kolor gradientu</string>
+    <string name="OEProfileGradient">Gradient profilu</string>
+    <string name="OESettingsGradient">Gradient ustawień</string>
+    <string name="OEGradientCustom">Wybierz własny kolor</string>
+    <string name="OEGradient">Gradient</string>
+    <string name="OEGradientPoint">Punkt %1$d</string>
+    <string name="OEGradientMove">Przeciągnij punkt, aby go przesunąć. Poniżej wybierz jego kolor.</string>
+    <string name="OEGradientAddPoint">Dodaj punkt</string>
+    <string name="OEGradientRemovePoint">Usuń wybrany punkt</string>
     <string name="OEAppearanceAvatarCorners">Zaokrąglenie awatarów</string>
     <string name="OEAppearanceAvatarCornersLeft">Kwadrat</string>
     <string name="OEAppearanceAvatarCornersRight">Koło</string>

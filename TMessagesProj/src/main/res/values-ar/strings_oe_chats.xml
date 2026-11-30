@@ -112,7 +112,8 @@
     <string name="SaveDeletedInGroups">حفظ المحذوف في المجموعات</string>
     <string name="SaveDeletedInChannels">حفظ المحذوف في القنوات</string>
     <string name="ForwardProtectedAsCopy">إعادة التوجيه من المحادثات المحمية</string>
-    <string name="ForwardProtectedAsCopyInfo">يرسل نسخة بدلًا من إعادة التوجيه. يجب أن تكون الوسائط منزّلة مسبقًا، ولا تحمل النسخة اسم المؤلف.</string>
+    <string name="ForwardCopyFrom">مُعاد توجيهها من</string>
+    <string name="ForwardProtectedAsCopyInfo">يظهر المصدر أعلى النسخة، وتحته الوسائط ثم نص الرسالة كاقتباس. يفتح اسم المصدر القناة أو الملف الشخصي إذا كان الرابط متاحًا.</string>
     <string name="OEChatsLeftButtonActionHint">يمكنك أيضًا تغيير ذلك بالضغط المطول على الزر الأيسر في المحادثة.</string>
     <string name="OEChatsLinksAndConfirmations">الروابط والتأكيدات</string>
     <string name="OEChatsOpenLinkConfirmation">تأكيد فتح الروابط</string>

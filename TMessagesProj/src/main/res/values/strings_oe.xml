@@ -16,6 +16,9 @@
     <string name="OpenExteraOther">Other</string>
 
     <string name="OpenExteraLinks">Links</string>
+    <string name="OpenExteraIconAuthor">Icon designer</string>
+    <string name="OpenExteraChannelManagement">Channel management</string>
+    <string name="OpenExteraGroupManagement">Group management</string>
     <string name="OpenExteraSource">Source Code</string>
     <string name="QrTitleLink">Link</string>
     <string name="QrTitleWifi">Wi-Fi network</string>

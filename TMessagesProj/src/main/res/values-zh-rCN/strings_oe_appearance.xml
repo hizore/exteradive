@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="OEAppearanceTitle">外观</string>
+    <string name="OEGradientColor">渐变颜色</string>
+    <string name="OEProfileGradient">个人资料渐变</string>
+    <string name="OESettingsGradient">设置页渐变</string>
+    <string name="OEGradientCustom">选择自定义颜色</string>
+    <string name="OEGradient">渐变</string>
+    <string name="OEGradientPoint">控制点 %1$d</string>
+    <string name="OEGradientMove">拖动控制点可调整位置，在下方可选择该点的颜色。</string>
+    <string name="OEGradientAddPoint">添加控制点</string>
+    <string name="OEGradientRemovePoint">移除选中的控制点</string>
     <string name="OEAppearanceAvatarCorners">头像圆角</string>
     <string name="OEAppearanceAvatarCornersLeft">方形</string>
     <string name="OEAppearanceAvatarCornersRight">圆形</string>

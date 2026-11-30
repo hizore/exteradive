@@ -5,12 +5,16 @@ import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 
 import androidx.core.graphics.ColorUtils;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.ReactionsContainerLayout;
 import org.telegram.ui.Components.ScrimOptions;
@@ -22,6 +26,8 @@ import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundPro
 import org.telegram.utils.glass.source.GlassSourceBitmap;
 import org.telegram.ui.Components.blur3.utils.Blur3Utils;
 
+import xyz.nextalone.nagram.NaConfig;
+
 /**
  * Матовое стекло под меню сообщения и панелью реакций.
  *
@@ -32,6 +38,8 @@ import org.telegram.ui.Components.blur3.utils.Blur3Utils;
  * должен оставить обычный popup, поведение при этом ровно прежнее.
  */
 public abstract class GlassMenuHelper {
+
+    public static final int MENU_RADIUS_DP = 12;
 
     private GlassMenuHelper() {
     }
@@ -88,22 +96,84 @@ public abstract class GlassMenuHelper {
         return frostPanel(host, baseColor, radiusDp, 1f);
     }
 
-    /** One surface for both the main actions and the swipe-back page. */
-    public static SnapshotFrostDrawable applyFrostMenu(ActionBarPopupWindow.ActionBarPopupWindowLayout popup, int tint) {
-        SnapshotFrostDrawable frost = frostPanel(popup, tint, 12);
-        popup.setHideOwnBackgroundDrawable(true);
-        popup.setBackground(null);
+    public static SnapshotFrostDrawable menuSurface(View host, int tint) {
+        return frostPanel(host, tint, MENU_RADIUS_DP);
+    }
+
+    private static SnapshotFrostDrawable localMenuSurface(View host, Theme.ResourcesProvider resources) {
+        return frostPanel(host, Theme.getColor(Theme.key_chat_inBubble, resources), MENU_RADIUS_DP, 1f, resources).setBitmap(null);
+    }
+
+    private static void captureMenuSurface(SnapshotFrostDrawable surface, Window window) {
+        if (NaConfig.INSTANCE.getBlurMessageMenu().Bool()) surface.captureWindow(window, 6, 1f);
+    }
+
+    private static Window fragmentWindow(BaseFragment fragment) {
+        return fragment.getParentActivity() == null ? null : fragment.getParentActivity().getWindow();
+    }
+
+    private static Window sheetWindow(BottomSheet sheet) {
+        return sheet.attachedFragment == null ? sheet.getWindow() : fragmentWindow(sheet.attachedFragment);
+    }
+
+    /** Resolve the theme and capture the screen behind this particular opening (including PopupWindow fallback). */
+    public static void styleHeaderMenu(ActionBarMenuItem item, BaseFragment fragment) {
+        item.setSubMenuFrostFactory(owner -> {
+            SnapshotFrostDrawable surface = localMenuSurface(owner, fragment.getResourceProvider());
+            captureMenuSurface(surface, fragmentWindow(fragment));
+            return surface;
+        });
+    }
+
+    public static void styleSheetMenu(ActionBarMenuItem item, BottomSheet sheet) {
+        item.setSubMenuFrostFactory(owner -> {
+            SnapshotFrostDrawable surface = localMenuSurface(owner, sheet.getResourcesProvider());
+            captureMenuSurface(surface, sheetWindow(sheet));
+            return surface;
+        });
+    }
+
+    /** Install after populating the menu, keeping the nine-patch insets and the action-specific selectors. */
+    public static SnapshotFrostDrawable stylePopupMenu(ActionBarPopupWindow.ActionBarPopupWindowLayout popup, Theme.ResourcesProvider resources) {
+        SnapshotFrostDrawable surface = localMenuSurface(popup, resources);
+        setMenuSurface(popup, surface);
+        applyToGaps(popup, 0);
+        popup.updateRadialSelectors();
+        return surface;
+    }
+
+    public static void stylePopupMenu(ActionBarPopupWindow.ActionBarPopupWindowLayout popup, BottomSheet sheet) {
+        captureMenuSurface(stylePopupMenu(popup, sheet.getResourcesProvider()), sheetWindow(sheet));
+    }
+
+    public static void stylePopupMenu(ActionBarPopupWindow.ActionBarPopupWindowLayout popup, BaseFragment fragment) {
+        captureMenuSurface(stylePopupMenu(popup, fragment.getResourceProvider()), fragmentWindow(fragment));
+    }
+
+    /** A single surface follows the visible page. Reused menus can restore their original background on dismiss. */
+    public static void setMenuSurface(ActionBarPopupWindow.ActionBarPopupWindowLayout popup, SnapshotFrostDrawable frost) {
+        popup.setHideOwnBackgroundDrawable(frost != null);
         popup.setFrostBackground(frost);
         if (popup.getSwipeBack() != null) {
-            popup.getSwipeBack().setForegroundOnGlass(true);
+            popup.getSwipeBack().setForegroundOnGlass(frost != null);
         }
+    }
+
+    public static SnapshotFrostDrawable applyFrostMenu(ActionBarPopupWindow.ActionBarPopupWindowLayout popup, int tint) {
+        SnapshotFrostDrawable frost = menuSurface(popup, tint);
+        popup.setBackground(null);
+        setMenuSurface(popup, frost);
         return frost;
     }
 
     public static SnapshotFrostDrawable frostPanel(View host, int baseColor, float radiusDp, float opacity) {
-        final boolean dark = Theme.isCurrentThemeDark();
+        return frostPanel(host, baseColor, radiusDp, opacity, null);
+    }
+
+    private static SnapshotFrostDrawable frostPanel(View host, int baseColor, float radiusDp, float opacity, Theme.ResourcesProvider resources) {
+        final boolean dark = resources == null ? Theme.isCurrentThemeDark() : resources.isDark();
         final int flat = ColorUtils.compositeColors(baseColor,
-            Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground));
+            Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, resources));
         float factor = Math.max(0f, Math.min(1f, opacity));
         final int tint = Theme.multAlpha(flat, (dark ? 0.9f : 0.87f) * factor);
         return new SnapshotFrostDrawable(host)

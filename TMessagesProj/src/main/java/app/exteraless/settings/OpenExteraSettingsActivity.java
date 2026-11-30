@@ -37,6 +37,7 @@ public class OpenExteraSettingsActivity extends BaseNekoSettingsActivity {
     private int linksHeaderRow;
     private int exteralessLinkRow;
     private int exteradiveLinkRow;
+    private int iconAuthorRow;
     private int linksInfoRow;
 
     @Override
@@ -54,6 +55,7 @@ public class OpenExteraSettingsActivity extends BaseNekoSettingsActivity {
         linksHeaderRow = addRow("linksHeader");
         exteralessLinkRow = addRow("exteralessLink");
         exteradiveLinkRow = addRow("exteradiveLink");
+        iconAuthorRow = addRow("iconAuthor");
         linksInfoRow = addRow();
     }
 
@@ -165,6 +167,8 @@ public class OpenExteraSettingsActivity extends BaseNekoSettingsActivity {
             presentFragment(new OpenExteraOtherActivity());
         } else if (position == exteralessLinkRow || position == exteradiveLinkRow) {
             getMessagesController().openByUserName(position == exteralessLinkRow ? "exteraless" : "exteradive", this, 1);
+        } else if (position == iconAuthorRow) {
+            getMessagesController().openByUserName("huecoder", this, 0);
         }
     }
 
@@ -213,7 +217,9 @@ public class OpenExteraSettingsActivity extends BaseNekoSettingsActivity {
                         cell.setTextAndIcon(getString(R.string.OpenExteraOther), R.drawable.msg_fave, false);
                     } else if (position == exteralessLinkRow || position == exteradiveLinkRow) {
                         cell.setTextAndIcon(position == exteralessLinkRow ? "exteraless" : "exteradive",
-                                R.drawable.msg_link, position == exteralessLinkRow);
+                                R.drawable.msg_link, true);
+                    } else if (position == iconAuthorRow) {
+                        cell.setTextAndValueAndIcon(getString(R.string.OpenExteraIconAuthor), "@huecoder", R.drawable.msg_theme, false);
                     }
                     // ВАЖНО: только после setTextAndIcon* — они сбрасывают imageLeft в 16dp.
                     // Метрики сняты с 12.9.0 (420 dpi): иконка 88px от края экрана, текст 219px,

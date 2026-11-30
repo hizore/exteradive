@@ -72,6 +72,40 @@ public final class JankProfiler {
         return instance != null;
     }
 
+    // One entry per opening, including abandoned opens (no grid time). No media identifiers.
+    public static final class AttachTrace {
+        private final long tap;
+        private volatile long firstFrame = -1, fullGrid = -1;
+        private volatile int visible;
+
+        private AttachTrace(long tap) {
+            this.tap = tap;
+        }
+
+        public void drawn(int cells, boolean ready) {
+            long elapsed = SystemClock.uptimeMillis() - tap;
+            if (firstFrame < 0) firstFrame = elapsed;
+            if (ready && fullGrid < 0) {
+                visible = cells;
+                fullGrid = elapsed;
+            }
+        }
+
+        public boolean finished() {
+            return fullGrid >= 0;
+        }
+    }
+
+    public static AttachTrace beginAttach(long tap) {
+        if (!BuildConfig.DEBUG_TOOLS || instance == null) return null;
+        AttachTrace trace = new AttachTrace(tap);
+        synchronized (instance.attachOpens) {
+            if (instance.attachOpens.size() == 64) instance.attachOpens.remove(0);
+            instance.attachOpens.add(trace);
+        }
+        return trace;
+    }
+
     public static void start(Activity activity) {
         if (instance != null) {
             return;
@@ -168,6 +202,7 @@ public final class JankProfiler {
     private final HashMap<String, SlowStats> slowByScreen = new HashMap<>();
     private final PriorityQueue<SlowEntry> slowest = new PriorityQueue<>((a, b) -> Long.compare(a.durationNs, b.durationNs));
     private final Object frameLock = new Object();
+    private final ArrayList<AttachTrace> attachOpens = new ArrayList<>();
     private final FrameStats frameTotals = new FrameStats();
     private final HashMap<String, FrameStats> frameByScreen = new HashMap<>();
     private final HashSet<Window> windows = new HashSet<>();
@@ -657,6 +692,14 @@ public final class JankProfiler {
             screens.sort((a, b) -> Long.compare(b.getValue().janky, a.getValue().janky));
             for (Map.Entry<String, FrameStats> entry : screens) {
                 appendFrameLine(out, entry.getKey(), entry.getValue());
+            }
+        }
+
+        synchronized (attachOpens) {
+            out.append("\n== attachment picker (ms from tap; -1 = not drawn) ==\n");
+            for (AttachTrace trace : attachOpens) {
+                out.append("first frame: ").append(trace.firstFrame).append(", full grid: ")
+                        .append(trace.fullGrid).append(", visible thumbnails: ").append(trace.visible).append('\n');
             }
         }
 

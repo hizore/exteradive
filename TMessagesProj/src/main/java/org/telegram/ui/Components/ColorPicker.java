@@ -53,6 +53,8 @@ import java.util.List;
 public class ColorPicker extends FrameLayout implements Theme.Colorable {
 
     private final ColorPickerDelegate delegate;
+    private final boolean preciseSpectrum;
+    private static final int SPECTRUM_TOP_DP = 45;
 
     private Paint colorWheelPaint;
     private Paint valueSliderPaint;
@@ -207,8 +209,22 @@ public class ColorPicker extends FrameLayout implements Theme.Colorable {
     }
 
     public ColorPicker(Context context, boolean hasMenu, ColorPickerDelegate colorPickerDelegate) {
+        this(context, hasMenu, colorPickerDelegate, null, false);
+    }
+
+    /** Single-color editor: the spectrum and the small handle use the very same HSV coordinates. */
+    public static ColorPicker singleColorSpectrum(Context context, Theme.ResourcesProvider provider, ColorPickerDelegate delegate) {
+        ColorPicker picker = new ColorPicker(context, false, delegate, provider, true);
+        picker.setType(0, false, 1, 1, false, 0, false);
+        picker.resetButton.setVisibility(GONE);
+        return picker;
+    }
+
+    private ColorPicker(Context context, boolean hasMenu, ColorPickerDelegate colorPickerDelegate, Theme.ResourcesProvider provider, boolean preciseSpectrum) {
         super(context);
 
+        resourcesProvider = provider;
+        this.preciseSpectrum = preciseSpectrum;
         delegate = colorPickerDelegate;
         colorEditText = new EditTextBoldCursor[2];
 
@@ -234,17 +250,27 @@ public class ColorPicker extends FrameLayout implements Theme.Colorable {
                 paint.setColor(getThemedColor(Theme.key_dialogBackgroundGray));
                 int left = colorEditText[0].getLeft() - AndroidUtilities.dp(13);
                 int width = (int) (AndroidUtilities.dp(91) + (clearButton.getVisibility() == VISIBLE ? AndroidUtilities.dp(25) * clearButton.getAlpha() : 0));
-                rect.set(left, AndroidUtilities.dp(5), left + width, AndroidUtilities.dp(5 + 32));
+                float top = preciseSpectrum ? (getHeight() - AndroidUtilities.dp(32)) / 2f : AndroidUtilities.dp(5);
+                rect.set(left, top, left + width, top + AndroidUtilities.dp(32));
                 canvas.drawRoundRect(rect, AndroidUtilities.dp(16), AndroidUtilities.dp(16), paint);
             }
         };
         linearLayout.setOrientation(LinearLayout.HORIZONTAL);
-        addView(linearLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 54, Gravity.LEFT | Gravity.TOP, 27, -6, 17, 0));
+        if (preciseSpectrum) {
+            linearLayout.setGravity(Gravity.CENTER);
+            linearLayout.setBaselineAligned(false);
+            linearLayout.setLayoutDirection(LAYOUT_DIRECTION_LTR); // keep the # next to its HEX digits
+            addView(linearLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, SPECTRUM_TOP_DP, Gravity.TOP));
+        } else {
+            addView(linearLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 54, Gravity.LEFT | Gravity.TOP, 27, -6, 17, 0));
+        }
         linearLayout.setWillNotDraw(false);
 
         radioContainer = new FrameLayout(context);
         radioContainer.setClipChildren(false);
-        addView(radioContainer, LayoutHelper.createFrame(174, 30, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 72, 1, 0, 0));
+        if (!preciseSpectrum) {
+            addView(radioContainer, LayoutHelper.createFrame(174, 30, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 72, 1, 0, 0));
+        }
 
         for (int a = 0; a < 4; a++) {
             radioButton[a] = new RadioButton(context);
@@ -298,6 +324,7 @@ public class ColorPicker extends FrameLayout implements Theme.Colorable {
                         if (getAlpha() != 1.0f) {
                             return false;
                         }
+                        if (preciseSpectrum) return super.onTouchEvent(event);
                         if (!isFocused()) {
                             requestFocus();
                             return false;
@@ -321,7 +348,11 @@ public class ColorPicker extends FrameLayout implements Theme.Colorable {
                     }
                 };
                 colorEditText[a].setBackgroundDrawable(null);
-                colorEditText[a].setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
+                InputFilter maxHexLength = new InputFilter.LengthFilter(6);
+                colorEditText[a].setFilters(preciseSpectrum ? new InputFilter[]{
+                        (src, start, end, dest, dstart, dend) -> start < end && src.charAt(start) == '#' ? src.subSequence(start + 1, end) : null,
+                        maxHexLength
+                } : new InputFilter[]{maxHexLength});
                 colorEditText[a].setHint("8BC6ED");
                 colorEditText[a].setPadding(0, AndroidUtilities.dp(5), 0, AndroidUtilities.dp(16));
                 linearLayout.addView(colorEditText[a], LayoutHelper.createLinear(71, LayoutHelper.MATCH_PARENT, 0, 0, 0, 0));
@@ -383,15 +414,26 @@ public class ColorPicker extends FrameLayout implements Theme.Colorable {
             colorEditText[a].setCursorWidth(1.5f);
             colorEditText[a].setSingleLine(true);
             colorEditText[a].setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+            if (preciseSpectrum) {
+                colorEditText[a].setPadding(0, 0, 0, 0);
+                colorEditText[a].setIncludeFontPadding(false);
+            }
             colorEditText[a].setHeaderHintColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueHeader)); // re-applied in updateColors()
             colorEditText[a].setTransformHintToHeader(true);
             colorEditText[a].setInputType(EditorInfo.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             colorEditText[a].setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-            if (a == 1) {
+            if (a == 1 && preciseSpectrum) {
+                colorEditText[a].setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                colorEditText[a].setContentDescription(LocaleController.getString(R.string.PaintPaletteSlidersHexColor));
+            } else if (a == 1) {
                 colorEditText[a].requestFocus();
             } else if (a == 2 || a == 3) {
                 colorEditText[a].setVisibility(GONE);
             }
+        }
+
+        if (preciseSpectrum) {
+            linearLayout.addView(radioContainer, LayoutHelper.createLinear(30, 30, Gravity.CENTER_VERTICAL, 12, 0, 0, 0));
         }
 
         addButton = new ImageView(getContext());
@@ -706,9 +748,13 @@ public class ColorPicker extends FrameLayout implements Theme.Colorable {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        int top = AndroidUtilities.dp(45);
+        int top = AndroidUtilities.dp(SPECTRUM_TOP_DP);
         canvas.drawBitmap(colorWheelBitmap, 0, top, null);
         int y = top + colorWheelBitmap.getHeight();
+        if (preciseSpectrum) {
+            circlePaint.setColor(Color.argb(Math.round(255 * (1f - getBrightness())), 0, 0, 0));
+            canvas.drawRect(0, top, getMeasuredWidth(), y, circlePaint);
+        }
         canvas.drawRect(0, top, getMeasuredWidth(), top + 1, linePaint);
         canvas.drawRect(0, y - 1, getMeasuredWidth(), y, linePaint);
 
@@ -718,7 +764,7 @@ public class ColorPicker extends FrameLayout implements Theme.Colorable {
 
         int colorPointX = (int) (colorHSV[0] * getMeasuredWidth() / 360);
         int colorPointY = (int) (top + (colorWheelBitmap.getHeight() * (1.0f - colorHSV[1])));
-        if (!circlePressed) {
+        if (!circlePressed && !preciseSpectrum) {
             int minD = AndroidUtilities.dp(16);
             float progress = CubicBezierInterpolator.EASE_OUT.getInterpolation(pressedMoveProgress);
             if (colorPointX < minD) {
@@ -732,7 +778,7 @@ public class ColorPicker extends FrameLayout implements Theme.Colorable {
                 colorPointY -= progress * (colorPointY - (top+ colorWheelBitmap.getHeight() - minD));
             }
         }
-        drawPointerArrow(canvas, colorPointX, colorPointY, Color.HSVToColor(hsvTemp), false);
+        drawPointerArrow(canvas, colorPointX, colorPointY, preciseSpectrum ? getColor() : Color.HSVToColor(hsvTemp), preciseSpectrum);
 
         sliderRect.set(AndroidUtilities.dp(22), y + AndroidUtilities.dp(26), getMeasuredWidth() - AndroidUtilities.dp(22), y + AndroidUtilities.dp(26 + 8));
         if (colorGradient == null) {
@@ -748,7 +794,7 @@ public class ColorPicker extends FrameLayout implements Theme.Colorable {
         float value = minHsvBrightness == maxHsvBrightness ? 0.5f : (getBrightness() - minHsvBrightness) / (maxHsvBrightness - minHsvBrightness);
         drawPointerArrow(canvas, (int) (sliderRect.left + (1.0f - value) * sliderRect.width()), (int) sliderRect.centerY(), getColor(), true);
 
-        if (!circlePressed && pressedMoveProgress < 1.0f) {
+        if (!preciseSpectrum && !circlePressed && pressedMoveProgress < 1.0f) {
             long newTime = SystemClock.elapsedRealtime();
             long dt = newTime - lastUpdateTime;
             lastUpdateTime = newTime;
@@ -792,12 +838,19 @@ public class ColorPicker extends FrameLayout implements Theme.Colorable {
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
 
         LinearGradient gradientShader = new LinearGradient(0, 0, width, 0, new int[]{Color.RED, Color.YELLOW, Color.GREEN, Color.CYAN, Color.BLUE, Color.MAGENTA, Color.RED}, null, Shader.TileMode.CLAMP);
+        Canvas canvas = new Canvas(bitmap);
+        if (preciseSpectrum) {
+            colorWheelPaint.setShader(gradientShader);
+            canvas.drawRect(0, 0, width, height, colorWheelPaint);
+            colorWheelPaint.setShader(new LinearGradient(0, 0, 0, height, 0x00ffffff, Color.WHITE, Shader.TileMode.CLAMP));
+            canvas.drawRect(0, 0, width, height, colorWheelPaint);
+            return bitmap;
+        }
         LinearGradient alphaShader = new LinearGradient(0, (height / 3), 0, height, new int[]{Color.WHITE, Color.TRANSPARENT}, null, Shader.TileMode.CLAMP);
         ComposeShader composeShader = new ComposeShader(alphaShader, gradientShader, PorterDuff.Mode.MULTIPLY);
 
         colorWheelPaint.setShader(composeShader);
 
-        Canvas canvas = new Canvas(bitmap);
         canvas.drawRect(0, 0, width, height, colorWheelPaint);
 
         return bitmap;
@@ -811,7 +864,7 @@ public class ColorPicker extends FrameLayout implements Theme.Colorable {
             case MotionEvent.ACTION_MOVE:
                 int x = (int) event.getX();
                 int y = (int) event.getY();
-                int top = AndroidUtilities.dp(45);
+                int top = AndroidUtilities.dp(SPECTRUM_TOP_DP);
                 if (circlePressed || !colorPressed && y >= top && y <= top + colorWheelBitmap.getHeight()) {
                     if (!circlePressed) {
                         getParent().requestDisallowInterceptTouchEvent(true);
@@ -860,6 +913,7 @@ public class ColorPicker extends FrameLayout implements Theme.Colorable {
                     invalidate();
                 }
                 return true;
+            case MotionEvent.ACTION_CANCEL:
             case MotionEvent.ACTION_UP:
                 colorPressed = false;
                 circlePressed = false;

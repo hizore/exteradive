@@ -14,7 +14,6 @@ import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
-import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
 import android.text.Editable;
 import android.text.Selection;
@@ -35,12 +34,10 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
-import androidx.core.content.ContextCompat;
 import androidx.core.math.MathUtils;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -90,6 +87,7 @@ import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.utils.ProxyUtil;
 
 import app.exteraless.chats.UserLookup;
+import app.exteraless.appearance.GlassMenuHelper;
 
 public class EmojiPacksAlert extends BottomSheet implements NotificationCenter.NotificationCenterDelegate {
 
@@ -431,7 +429,7 @@ public class EmojiPacksAlert extends BottomSheet implements NotificationCenter.N
                     return false;
                 }
 
-                ActionBarMenuSubItem copyButton = new ActionBarMenuSubItem(getContext(), true, true);
+                ActionBarMenuSubItem copyButton = new ActionBarMenuSubItem(getContext(), true, true, resourcesProvider);
                 copyButton.setItemHeight(48);
                 copyButton.setPadding(AndroidUtilities.dp(26), 0, AndroidUtilities.dp(26), 0);
                 copyButton.setText(LocaleController.getString(R.string.Copy));
@@ -451,11 +449,9 @@ public class EmojiPacksAlert extends BottomSheet implements NotificationCenter.N
                     }
                 });
 
-                LinearLayout layout = new LinearLayout(context);
-                Drawable shadowDrawable2 = ContextCompat.getDrawable(getContext(), R.drawable.popup_fixed_alert).mutate();
-                ThemeBind.drawableColorFilter(layout, shadowDrawable2, Theme.key_actionBarDefaultSubmenuBackground, resourcesProvider, PorterDuff.Mode.MULTIPLY);
-                layout.setBackground(shadowDrawable2);
+                ActionBarPopupWindow.ActionBarPopupWindowLayout layout = new ActionBarPopupWindow.ActionBarPopupWindowLayout(context, R.drawable.popup_fixed_alert4, resourcesProvider);
                 layout.addView(copyButton);
+                GlassMenuHelper.stylePopupMenu(layout, this);
 
                 popupWindow = new ActionBarPopupWindow(layout, LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT);
                 popupWindow.setClippingEnabled(true);
@@ -1772,6 +1768,7 @@ public class EmojiPacksAlert extends BottomSheet implements NotificationCenter.N
 
             if (single) {
                 optionsButton = new ActionBarMenuItem(context, null, 0, getThemedColor(Theme.key_sheet_other), resourcesProvider);
+                GlassMenuHelper.styleSheetMenu(optionsButton, EmojiPacksAlert.this);
                 optionsButton.setLongClickEnabled(false);
                 optionsButton.setSubMenuOpenSide(2);
                 optionsButton.setIcon(R.drawable.ic_ab_other);

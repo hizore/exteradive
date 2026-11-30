@@ -115,6 +115,8 @@ import org.telegram.ui.Stories.DarkThemeResourceProvider;
 import java.util.ArrayList;
 import java.util.List;
 
+import app.exteraless.appearance.GlassMenuHelper;
+import app.exteraless.appearance.SnapshotFrostDrawable;
 import me.vkryl.core.reference.ReferenceList;
 
 import tw.nekomimi.nekogram.NekoConfig;
@@ -418,8 +420,6 @@ public class ContentPreviewViewer {
             ItemOptions swb = ItemOptions.swipeback(previewMenu, resourcesProvider);
             final int foregroundIndex = previewMenu.addViewToSwipeBack(swb.getLinearLayout());
 
-            swb.setGapBackgroundColor(Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, resourcesProvider), 0.06f));
-            swb.setBlurBackgroundForSwipeback(scrimBlur3Factory, BlurredBackgroundProviderImpl.scrimMenuBackground(resourcesProvider), true);
             swb.add(R.drawable.ic_ab_back, getString(R.string.Back), () -> previewMenu.getSwipeBack().closeForeground());
             swb.addGap();
 
@@ -451,7 +451,6 @@ public class ContentPreviewViewer {
 
             ActionBarPopupWindow.GapView gap = new ActionBarPopupWindow.GapView(previewMenu.getContext(), resourcesProvider);
             gap.setTag(R.id.fit_width_tag, 1);
-            ThemeBind.backgroundColor(gap, ThemeBind.multAlpha(Theme.key_actionBarDefaultSubmenuItem, 0.06f), resourcesProvider);
             gap.setLayoutParams(LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
             previewMenu.addView(gap);
         }
@@ -476,12 +475,16 @@ public class ContentPreviewViewer {
         if (!showFullVotersList && (addVote || addUnvote)) {
             ActionBarPopupWindow.GapView gap = new ActionBarPopupWindow.GapView(previewMenu.getContext(), resourcesProvider);
             gap.setTag(R.id.fit_width_tag, 1);
-            ThemeBind.backgroundColor(gap, ThemeBind.multAlpha(Theme.key_actionBarDefaultSubmenuItem, 0.06f), resourcesProvider);
             gap.setLayoutParams(LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
             previewMenu.addView(gap);
         }
 
         return showFullVotersList || addVote || addUnvote;
+    }
+
+    private void styleStickerMenu(ActionBarPopupWindow.ActionBarPopupWindowLayout menu) {
+        SnapshotFrostDrawable surface = GlassMenuHelper.stylePopupMenu(menu, resourcesProvider);
+        if (NaConfig.INSTANCE.getBlurMessageMenu().Bool()) prepareBlurBitmap(surface);
     }
 
     private final Runnable showSheetRunnable = new Runnable() {
@@ -491,12 +494,17 @@ public class ContentPreviewViewer {
                 return;
             }
             closeOnDismiss = true;
-
+            blurUnavailable = false;
+            final boolean stickerMenu = currentContentType == CONTENT_TYPE_STICKER || currentContentType == CONTENT_TYPE_CUSTOM_STIKER || currentContentType == CONTENT_TYPE_EMOJI;
 
             if (delegate != null) {
                 ItemOptions io = delegate.getCustomItemOptions(containerView, containerView);
                 if (io != null) {
-                    io.setBlurBackground(scrimBlur3Factory, BlurredBackgroundProviderImpl.scrimMenuBackground(resourcesProvider), true);
+                    if (stickerMenu && io.getLayout() instanceof ActionBarPopupWindow.ActionBarPopupWindowLayout menu) {
+                        styleStickerMenu(menu);
+                    } else {
+                        io.setBlurBackground(scrimBlur3Factory, BlurredBackgroundProviderImpl.scrimMenuBackground(resourcesProvider), true);
+                    }
                     io.setDrawScrim(false);
                     io.setupSelectors();
                     io.setOnDismiss(() -> dismissPopupWindow());
@@ -563,11 +571,13 @@ public class ContentPreviewViewer {
                 flags |= ActionBarPopupWindow.ActionBarPopupWindowLayout.FLAG_USE_SWIPEBACK;
             }
             ActionBarPopupWindow.ActionBarPopupWindowLayout previewMenu = new ActionBarPopupWindow.ActionBarPopupWindowLayout(containerView.getContext(), R.drawable.popup_fixed_alert4, resourcesProvider, flags);
-            previewMenu.setBackground(scrimBlur3Factory.create(previewMenu, true)
-                .setColorProvider(BlurredBackgroundProviderImpl.scrimMenuBackground(resourcesProvider))
-                .setRadius(dp(12))
-                .setPadding(dp(8))
-                .setHasPadding(true));
+            if (!stickerMenu) {
+                previewMenu.setBackground(scrimBlur3Factory.create(previewMenu, true)
+                    .setColorProvider(BlurredBackgroundProviderImpl.scrimMenuBackground(resourcesProvider))
+                    .setRadius(dp(12))
+                    .setPadding(dp(8))
+                    .setHasPadding(true));
+            }
 
             if (currentContentType == CONTENT_TYPE_CUSTOM_STIKER) {
                 ArrayList<CharSequence> items = new ArrayList<>();
@@ -605,7 +615,6 @@ public class ContentPreviewViewer {
 
                 FrameLayout backContainer = new FrameLayout(containerView.getContext());
                 LinearLayout linearLayout = new LinearLayout(containerView.getContext());
-                ThemeBind.backgroundColor(linearLayout, Theme.key_actionBarDefaultSubmenuBackground, ContentPreviewViewer.this.resourcesProvider);
                 linearLayout.setOrientation(LinearLayout.VERTICAL);
                 RecyclerListView listView = createMyStickerPacksListView();
                 listView.setOnItemClickListener((view, position) -> {
@@ -684,6 +693,7 @@ public class ContentPreviewViewer {
                 linearLayout.addView(listView, new LinearLayout.LayoutParams(previewMenu.getMeasuredWidth() - dp(16), (int) (previewMenu.getMeasuredHeight() * 1.5f)));
                 previewMenu.addViewToSwipeBack(linearLayout);
                 backContainer.setOnClickListener(view -> previewMenu.getSwipeBack().closeForeground());
+                styleStickerMenu(previewMenu);
 
 //                popupWindow = new ActionBarPopupWindow(previewMenu, LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT) {
 //                    @Override
@@ -885,6 +895,7 @@ public class ContentPreviewViewer {
                         item.setSelectorColorKey(Theme.key_text_RedBold, .1f);
                     }
                 }
+                styleStickerMenu(previewMenu);
                 popupWindow = new ActionBarPopupWindow(previewMenu, LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT) {
                     @Override
                     public void dismiss() {
@@ -1020,6 +1031,7 @@ public class ContentPreviewViewer {
                     item.setTag(i);
                     item.setOnClickListener(onItemClickListener);
                 }
+                styleStickerMenu(previewMenu);
                 popupWindow = new ActionBarPopupWindow(previewMenu, LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT) {
                     @Override
                     public void dismiss() {
@@ -2093,7 +2105,7 @@ public class ContentPreviewViewer {
         }
 
         if (menuVisible && blurrBitmap == null) {
-            prepareBlurBitmap();
+            prepareBlurBitmap(null);
         }
 
         if (blurrBitmap != null) {
@@ -2253,21 +2265,25 @@ public class ContentPreviewViewer {
         return Theme.getColor(key, resourcesProvider);
     }
 
-    private boolean preparingBitmap;
+    private boolean preparingBitmap, blurUnavailable;
 
-    private void prepareBlurBitmap() {
-        if (parentActivity == null || preparingBitmap) {
+    private void prepareBlurBitmap(SnapshotFrostDrawable menuSurface) {
+        if (blurrBitmap != null) {
+            if (menuSurface != null) menuSurface.setScreenBitmap(scrimBlur3SourceBitmap.getBitmap(), ScrimOptions.GLOBAL_BLUR_DOWNSCALE);
+            return;
+        }
+        if (parentActivity == null || preparingBitmap || blurUnavailable) {
             return;
         }
         preparingBitmap = true;
         centerImage.setVisible(false, false);
-        ScrimOptions.makeGlobalBlurBitmaps((bitmapBg, bitmapOptions) -> {
+        ScrimOptions.makeGlobalBlurBitmaps(null, (bitmapBg, bitmapOptions) -> {
             centerImage.setVisible(true, false);
             blurrBitmap = bitmapBg;
             BitmapShader bitmapShader = new BitmapShader(bitmapBg, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
 
             Matrix m = new Matrix();
-            m.setScale(15, 15);
+            m.setScale(ScrimOptions.GLOBAL_BLUR_DOWNSCALE, ScrimOptions.GLOBAL_BLUR_DOWNSCALE);
             bitmapShader.setLocalMatrix(m);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 bitmapShader.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
@@ -2276,16 +2292,21 @@ public class ContentPreviewViewer {
             paint.setShader(bitmapShader);
 
             scrimBlur3SourceBitmap.setBitmap(bitmapOptions);
+            if (menuSurface != null) menuSurface.setScreenBitmap(bitmapOptions, ScrimOptions.GLOBAL_BLUR_DOWNSCALE);
             Blur3Utils.checkBitmapSourceMatrixScale(scrimBlur3SourceBitmap, windowView);
             scrimBlur3Factory.invalidateAllLinkedViews();
             preparingBitmap = false;
             if (containerView != null) {
                 containerView.invalidate();
             }
+        }, () -> {
+            blurUnavailable = true;
+            preparingBitmap = false;
+            centerImage.setVisible(true, true);
         });
     }
 
-    public boolean showMenuFor(View view) {
+    public boolean showMenuFor(View view, Theme.ResourcesProvider resourcesProvider) {
         if (view instanceof StickerEmojiCell) {
             Activity activity = AndroidUtilities.findActivity(view.getContext());
             if (activity == null) {

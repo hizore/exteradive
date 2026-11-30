@@ -48,6 +48,8 @@ import androidx.core.graphics.ColorUtils;
 import androidx.core.math.MathUtils;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildConfig;
+import org.telegram.messenger.ExtendedBitmapDrawable;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.ImageReceiver;
@@ -552,20 +554,7 @@ public class PhotoAttachPhotoCell extends FrameLayout {
             ((LayoutParams) videoTextView.getLayoutParams()).leftMargin = dp(0);
             videoTextView.setText(getString(R.string.ShortStandardQuality));
         }
-        if (photoEntry.coverPath != null) {
-            imageView.setImage(photoEntry.coverPath, null, Theme.chat_attachEmptyDrawable);
-        } else if (photoEntry.thumbPath != null) {
-            imageView.setImage(photoEntry.thumbPath, null, Theme.chat_attachEmptyDrawable);
-        } else if (photoEntry.path != null) {
-            if (photoEntry.isVideo && !photoEntry.isLivePhoto()) {
-                imageView.setImage("vthumb://" + photoEntry.imageId + ":" + photoEntry.path, null, Theme.chat_attachEmptyDrawable);
-            } else {
-                imageView.setOrientation(photoEntry.orientation, photoEntry.invert, true);
-                imageView.setImage("thumb://" + photoEntry.imageId + ":" + photoEntry.path, null, Theme.chat_attachEmptyDrawable);
-            }
-        } else {
-            imageView.setImageDrawable(Theme.chat_attachEmptyDrawable);
-        }
+        bindThumbnail(photoEntry);
         boolean showing = needCheckShow && PhotoViewer.isShowingImage(photoEntry.path);
         imageView.getImageReceiver().setVisible(!showing, true);
         checkBox.setAlpha(showing ? 0.0f : 1.0f);
@@ -574,6 +563,31 @@ public class PhotoAttachPhotoCell extends FrameLayout {
         setHasSpoiler(entry.hasSpoiler);
         setHighQuality(entry.isHighQuality() && isChecked());
         setStarsPrice(entry.starsAmount, selectedMultiple);
+    }
+
+    public void bindThumbnail(MediaController.PhotoEntry photoEntry) {
+        if (photoEntry.coverPath != null) {
+            imageView.setOrientation(0, true);
+            imageView.setImage(photoEntry.coverPath, null, Theme.chat_attachEmptyDrawable);
+        } else if (photoEntry.thumbPath != null) {
+            imageView.setOrientation(0, true);
+            imageView.setImage(photoEntry.thumbPath, null, Theme.chat_attachEmptyDrawable);
+        } else if (photoEntry.path != null) {
+            ImageLocation location = ImageLocation.getForGalleryThumb(photoEntry, itemSize);
+            boolean video = photoEntry.isVideo && !photoEntry.isLivePhoto();
+            imageView.setOrientation(video ? 0 : photoEntry.orientation, video ? 0 : photoEntry.invert, true);
+            imageView.setImage(location, null, Theme.chat_attachEmptyDrawable, null);
+            // A rebind to the same key need not call setImageBitmapByKey() a second time.
+            if (imageView.getImageReceiver().getImageDrawable() instanceof ExtendedBitmapDrawable) {
+                ExtendedBitmapDrawable image = (ExtendedBitmapDrawable) imageView.getImageReceiver().getImageDrawable();
+                imageView.setOrientation(image.getOrientation(), image.getInvert(), true);
+            }
+            if (BuildConfig.DEBUG_TOOLS && imageView.isAttachedToWindow() && !location.getKey(null, null, false).equals(imageView.getImageReceiver().getImageKey())) {
+                org.telegram.messenger.FileLog.e("Attachment thumbnail cache key mismatch");
+            }
+        } else {
+            imageView.setImageDrawable(Theme.chat_attachEmptyDrawable);
+        }
     }
 
     public void setPhotoEntry(MediaController.SearchImage searchImage, boolean needCheckShow, boolean last) {

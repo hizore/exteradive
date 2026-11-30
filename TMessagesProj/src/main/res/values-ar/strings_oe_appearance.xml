@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="OEAppearanceTitle">المظهر</string>
+    <string name="OEGradientColor">لون التدرج</string>
+    <string name="OEProfileGradient">تدرج الملف الشخصي</string>
+    <string name="OESettingsGradient">تدرج الإعدادات</string>
+    <string name="OEGradientCustom">اختيار لون مخصص</string>
+    <string name="OEGradient">تدرج</string>
+    <string name="OEGradientPoint">النقطة %1$d</string>
+    <string name="OEGradientMove">اسحب النقطة لتحريكها، واختر لونها أدناه.</string>
+    <string name="OEGradientAddPoint">إضافة نقطة</string>
+    <string name="OEGradientRemovePoint">إزالة النقطة المحددة</string>
     <string name="OEAppearanceAvatarCorners">زوايا الصورة الرمزية</string>
     <string name="OEAppearanceAvatarCornersLeft">مربعة</string>
     <string name="OEAppearanceAvatarCornersRight">دائرية</string>

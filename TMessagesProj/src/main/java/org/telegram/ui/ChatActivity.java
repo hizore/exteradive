@@ -8,8 +8,11 @@
 
 package org.telegram.ui;
 
+import app.exteraless.attach.AttachWarmup;
+import app.exteraless.attach.EditorMediaCache;
 import app.exteraless.chats.DeletedReplyQuote;
 import app.exteraless.chats.LinkedCustomEmoji;
+import app.exteraless.debug.JankProfiler;
 import app.exteraless.OpenExteraConfig;
 import app.exteraless.feed.FeedChannelAvatarMenu;
 import app.exteraless.feed.FeedChatIntegration;
@@ -427,6 +430,8 @@ import tw.nekomimi.nekogram.filters.AyuFilter;
 import tw.nekomimi.nekogram.filters.ReactionFilter;
 import tw.nekomimi.nekogram.filters.RegexFilterEditActivity;
 import tw.nekomimi.nekogram.helpers.ChatsHelper;
+import tw.nekomimi.nekogram.helpers.AttributedForward;
+import tw.nekomimi.nekogram.helpers.ForwardSourceNavigator;
 import tw.nekomimi.nekogram.helpers.MessageHelper;
 import tw.nekomimi.nekogram.helpers.TranscribeHelper;
 import tw.nekomimi.nekogram.helpers.remote.EmojiHelper;
@@ -710,6 +715,9 @@ public class ChatActivity extends BaseFragment implements
     private MentionsContainerView mentionContainer;
     private AnimatorSet mentionListAnimation;
     public ChatAttachAlert chatAttachAlert;
+    private final AttachWarmup attachWarmup = new AttachWarmup(this);
+    private ChatAttachAlert speculativeAttachSheet;
+    private long attachDownTime;
     @Nullable
     private FrameLayout topChatPanelView;
     @Nullable
@@ -1596,7 +1604,7 @@ public class ChatActivity extends BaseFragment implements
 
     public void showHeaderItem(boolean show) {
         if (show) {
-            if (chatActivityEnterView.hasText() && TextUtils.isEmpty(chatActivityEnterView.getSlowModeTimer()) && !isSidebarAttach()) {
+            if (chatActivityEnterView.hasText() && !chatActivityEnterView.keepsAttachButtonWithText() && TextUtils.isEmpty(chatActivityEnterView.getSlowModeTimer()) && !isSidebarAttach()) {
                 if (attachItem != null) {
                     attachItem.setVisibility(View.VISIBLE);
                 }
@@ -2447,7 +2455,7 @@ public class ChatActivity extends BaseFragment implements
                     scheduledMessagesCount++;
                 }
                 if (messagePreviewParams != null && messagePreviewParams.forwardMessages != null && !messagePreviewParams.forwardMessages.messages.isEmpty()) {
-                    scheduledMessagesCount += messagePreviewParams.forwardMessages.messages.size();
+                    scheduledMessagesCount += getForwardPreviewSendCount();
                 }
                 updateScheduledInterface(false);
             }
@@ -2655,7 +2663,7 @@ public class ChatActivity extends BaseFragment implements
                 return;
             }
             if (TextUtils.isEmpty(chatActivityEnterView.getSlowModeTimer())) {
-                boolean showAttachItem = !isTitleCentered();
+                boolean showAttachItem = !isTitleCentered() && !chatActivityEnterView.keepsAttachButtonWithText();
                 if (headerItem != null) {
                     headerItem.setVisibility(showAttachItem ? View.GONE : View.VISIBLE);
                 }
@@ -2746,6 +2754,11 @@ public class ChatActivity extends BaseFragment implements
             }
             allowContextBotPanelSecond = !opened;
 //                checkContextBotPanel();
+        }
+
+        @Override
+        public void onAttachTouchDown(long time) {
+            ChatActivity.this.onAttachTouchDown(time);
         }
 
         @Override
@@ -2987,7 +3000,9 @@ public class ChatActivity extends BaseFragment implements
      * of the simple headers, on frosted glass crossfaded from the glass of the buttons.
      */
     private void setupHeaderMenuOverlay(ViewGroup parentView) {
-        if (headerItem == null || inPreviewMode || isInsideContainer || parentChatActivity != null || !(fragmentView instanceof FrameLayout)) {
+        if (headerItem == null) return;
+        GlassMenuHelper.styleHeaderMenu(headerItem, this);
+        if (inPreviewMode || isInsideContainer || parentChatActivity != null || !(fragmentView instanceof FrameLayout)) {
             return;
         }
         if (glassBackgroundSourceFrostedRenderNode != null) {
@@ -3769,6 +3784,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onFragmentDestroy() {
+        cancelAttachWarmup();
         if (raisedMessage != null) {
             closeMenu();
         }
@@ -4188,6 +4204,7 @@ public class ChatActivity extends BaseFragment implements
         canSaveDocumentsCount = 0;
 
         hasOwnBackground = true;
+        cancelAttachWarmup();
         if (chatAttachAlert != null) {
             try {
                 if (chatAttachAlert.isShowing()) {
@@ -4536,6 +4553,7 @@ public class ChatActivity extends BaseFragment implements
                 } else if (id == chat_menu_attach) {
                     ActionBarMenuSubItem attach = new ActionBarMenuSubItem(context, false, true, true, getResourceProvider());
                     attach.setTextAndIcon(LocaleController.getString(R.string.AttachMenu), R.drawable.input_attach);
+                    attach.setOnTouchListener(ChatActivity.this::onAttachControlTouch);
                     attach.setOnClickListener(view -> {
                         headerItem.closeSubMenu();
                         if (chatAttachAlert != null) {
@@ -4543,6 +4561,7 @@ public class ChatActivity extends BaseFragment implements
                         }
                         openAttachMenu();
                     });
+                    updateScrimSourceBitmap(); // The separate attachment row uses the action bar's glass.
                     headerItem.toggleSubMenu(attach, attachItem.createView());
                 } else if (id == bot_help) {
                     getSendMessagesHelper().sendMessage(SendMessagesHelper.SendMessageParams.of("/help", dialog_id, null, null, null, false, null, null, null, true, 0, 0, null, false));
@@ -4864,17 +4883,6 @@ public class ChatActivity extends BaseFragment implements
             createTopicsPanelItem(menu);
             headerItem = menu.addItem(chat_menu_options, otherIcon);
             updateTopicsPanelItem();
-            headerItem.setSubMenuDelegate(new ActionBarMenuItem.ActionBarSubMenuItemDelegate() {
-                @Override
-                public void onShowSubMenu() {
-                    updateScrimSourceBitmap();
-                }
-
-                @Override
-                public void onHideSubMenu() {
-
-                }
-            });
             otherIcon.addView(headerItem.getIconView());
             headerItem.setContentDescription(LocaleController.getString(R.string.AccDescrMoreOptions));
             if (avatarContainer != null) {
@@ -5186,7 +5194,10 @@ public class ChatActivity extends BaseFragment implements
 
         if (chatMode == 0 && (!isThreadChat() || isTopic) && !isReport()) {
             attachItem = menu.lazilyAddItem(chat_menu_attach, otherIcon, themeDelegate);
-            attachItem.onView(cell -> otherIcon.addView(cell.getIconView()));
+            attachItem.onView(cell -> {
+                otherIcon.addView(cell.getIconView());
+                cell.setOnTouchListener(this::onAttachControlTouch);
+            });
             attachItem.setOverrideMenuClick(true);
             attachItem.setAllowCloseAnimation(false);
             attachItem.setContentDescription(LocaleController.getString(R.string.AccDescrMoreOptions));
@@ -7537,6 +7548,7 @@ public class ChatActivity extends BaseFragment implements
             @Override
             public void onScrollStateChanged(RecyclerView recyclerView, int newState) {
                 if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    if (isFullyVisible && !isPaused()) attachWarmup.schedule();
                     if (pollHintCell != null) {
                         showPollHintForCell(pollHintCell, -1, pollHintX, pollHintY);
                         pollHintCell = null;
@@ -7931,6 +7943,7 @@ public class ChatActivity extends BaseFragment implements
         sideControlsButtonsLayout = new ChatActivitySideControlsButtonsLayout(context, resourceProvider, blurredBackgroundButtonsColorProvider, glassBackgroundDrawableFactory);
         sideControlsButtonsLayout.setOnClickListener(this::onSideControlButtonOnClick);
         sideControlsButtonsLayout.setOnLongClickListener(this::onSideControlButtonOnLongClick);
+        sideControlsButtonsLayout.setAttachButtonOnTouchListener(this::onAttachControlTouch);
         {
             final int indexToAdd = chatActivityFadeView != null ? contentView.indexOfChild(chatActivityFadeView) : -1;
             contentView.addView(sideControlsButtonsLayout, indexToAdd, LayoutHelper.createFrame(57, 300, Gravity.RIGHT | Gravity.BOTTOM));
@@ -9889,6 +9902,7 @@ public class ChatActivity extends BaseFragment implements
         if (lastImeVisible != keyboardVisible) {
             lastImeVisible = keyboardVisible;
             contentView.notifyHeightChanged();
+            if (keyboardVisible && raisedMessage != null) AndroidUtilities.hideKeyboard(contentView);
         }
 
         if (searchViewPager != null) {
@@ -13922,35 +13936,75 @@ public class ChatActivity extends BaseFragment implements
                 && getMessageHelper().canSendMessagesAsCopy(messages);
     }
 
-    private boolean forwardAsCopy(ArrayList<MessageObject> arrayList, long did, boolean notify,
-                                  int scheduleDate, long payStars) {
-        if (!hasNoforwardsMessage(arrayList)) {
+    private boolean usesAttributedForward(ArrayList<MessageObject> messages) {
+        return NaConfig.INSTANCE.getForwardProtectedAsCopy().Bool() && hasNoforwardsMessage(messages) && canForwardAsCopy(messages);
+    }
+
+    public int getForwardPreviewSendCount() {
+        if (messagePreviewParams == null || messagePreviewParams.forwardMessages == null) return 0;
+        if (!NaConfig.INSTANCE.getForwardProtectedAsCopy().Bool()) return messagePreviewParams.getForwardedMessagesCount();
+        ArrayList<MessageObject> selected = new ArrayList<>();
+        messagePreviewParams.forwardMessages.getSelectedMessages(selected);
+        return usesAttributedForward(selected) ? AttributedForward.messageCount(getAccountInstance(), selected, dialog_id) : selected.size();
+    }
+
+    private boolean isCurrentForwardTopic(MessagesStorage.TopicKey picked) {
+        return picked == null || picked.dialogId == dialog_id && picked.topicId == getTopicId();
+    }
+
+    private long getForwardMonoPeer(MessagesStorage.TopicKey picked) {
+        if (isCurrentForwardTopic(picked)) return getSendMonoForumPeerId();
+        return getMessagesController().isMonoForum(picked.dialogId) ? picked.topicId : 0;
+    }
+
+    private MessageObject getForwardThread(MessagesStorage.TopicKey picked) {
+        if (isCurrentForwardTopic(picked)) return getThreadMessage();
+        if (picked.topicId == 0 || getMessagesController().isMonoForum(picked.dialogId)) return null;
+        TLRPC.TL_forumTopic topic = getMessagesController().getTopicsController().findTopic(-picked.dialogId, picked.topicId);
+        TLRPC.Message root = topic != null ? topic.topicStartMessage : null;
+        if (root == null) {
+            // The picker supplies the topic ID even if its starter is no longer in the cache.
+            root = new TLRPC.TL_message();
+            root.id = (int) picked.topicId;
+            root.peer_id = getMessagesController().getPeer(picked.dialogId);
+            root.message = "";
+        }
+        MessageObject thread = new MessageObject(currentAccount, root, false, false);
+        thread.isTopicMainMessage = true;
+        return thread;
+    }
+
+    private boolean forwardAsCopy(ArrayList<MessageObject> arrayList, MessagesStorage.TopicKey picked, boolean notify,
+                                  int scheduleDate, long payStars, Runnable after, boolean attributeSource) {
+        if (!usesAttributedForward(arrayList)) {
             return false;
         }
-        if (!canForwardAsCopy(arrayList)) {
-            return false;
-        }
-        final long target = did == 0 ? dialog_id : did;
-        final boolean sameDialog = target == dialog_id;
-        final MessageObject threadMessage = sameDialog ? getThreadMessage() : null;
-        final int mode = sameDialog ? chatMode : 0;
-        final String shortcut = sameDialog ? quickReplyShortcut : null;
-        final int shortcutId = sameDialog ? getQuickReplyId() : 0;
-        final long monoForumPeerId = sameDialog ? getSendMonoForumPeerId() : 0;
-        final MessageSuggestionParams suggestionParams = sameDialog ? getSendMessageSuggestionParams() : null;
-        final ArrayList<MessageObject> missing = com.radolyn.ayugram.messages.AyuForwardLoader.getMissingMedia(currentAccount, arrayList);
+        final long target = picked == null ? dialog_id : picked.dialogId;
+        final boolean currentTopic = isCurrentForwardTopic(picked);
+        final MessageObject threadMessage = getForwardThread(picked);
+        final int mode = currentTopic ? chatMode : 0;
+        final String shortcut = currentTopic ? quickReplyShortcut : null;
+        final int shortcutId = currentTopic ? getQuickReplyId() : 0;
+        final long monoForumPeerId = getForwardMonoPeer(picked);
+        final MessageSuggestionParams suggestionParams = currentTopic ? getSendMessageSuggestionParams() : null;
+        final ArrayList<MessageObject> messages = new ArrayList<>(arrayList);
+        final Runnable send = () -> {
+            boolean sent = attributeSource
+                    ? AttributedForward.send(getAccountInstance(), messages, target, threadMessage, notify, scheduleDate,
+                            mode, shortcut, shortcutId, payStars, monoForumPeerId, suggestionParams, after)
+                    : getMessageHelper().sendMessagesAsCopy(messages, target, null, threadMessage, null, notify, scheduleDate,
+                            mode, shortcut, shortcutId, payStars, monoForumPeerId, suggestionParams);
+            if (!sent) {
+                BulletinFactory.of(this).createErrorBulletin(getString(R.string.OEAyuForwardLoadFailed)).show();
+            }
+        };
+        final ArrayList<MessageObject> missing = com.radolyn.ayugram.messages.AyuForwardLoader.getMissingMedia(currentAccount, messages);
         if (!missing.isEmpty()) {
-            final ArrayList<MessageObject> messages = new ArrayList<>(arrayList);
-            com.radolyn.ayugram.messages.AyuForwardLoader.load(this, missing, () -> {
-                if (!getMessageHelper().sendMessagesAsCopy(messages, target, null, threadMessage, null, notify, scheduleDate,
-                        mode, shortcut, shortcutId, payStars, monoForumPeerId, suggestionParams)) {
-                    BulletinFactory.of(this).createErrorBulletin(getString(R.string.OEAyuForwardLoadFailed)).show();
-                }
-            });
-            return true;
+            com.radolyn.ayugram.messages.AyuForwardLoader.load(this, missing, send);
+        } else {
+            send.run();
         }
-        return getMessageHelper().sendMessagesAsCopy(arrayList, target, null, threadMessage, null, notify, scheduleDate,
-                mode, shortcut, shortcutId, payStars, monoForumPeerId, suggestionParams);
+        return true;
     }
 
     private boolean hasNoforwardsMessage(ArrayList<MessageObject> messages) {
@@ -14307,6 +14361,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     public void createChatAttachView() {
+        speculativeAttachSheet = null;
         if (getParentActivity() == null || getContext() == null) {
             return;
         }
@@ -15373,17 +15428,69 @@ public class ChatActivity extends BaseFragment implements
         return true;
     }
 
+    public boolean canSendAttachMedia() {
+        return !userBlocked && (currentChat == null || (!ChatObject.isNotInChat(currentChat) || !currentChat.join_to_send)
+                && (!ChatObject.isChannelAndNotMegaGroup(currentChat) || ChatObject.canPost(currentChat))
+                && (ChatObject.canSendPhoto(currentChat) || ChatObject.canSendVideo(currentChat)));
+    }
+
+    public boolean canPrepareAttachPicker() {
+        // The attachment action can move from the composer into the header or a menu when a draft is present.
+        return !isPaused() && !isFinishing() && isFullyVisible && isLastFragment() && !isInPreviewMode() && !isReport()
+                && visibleDialog == null && chatActivityEnterView != null && chatActivityEnterView.isShown()
+                && chatActivityEnterView.getAttachButton() != null && !chatActivityEnterView.isRecordingAudioVideo()
+                && TextUtils.isEmpty(chatActivityEnterView.getSlowModeTimer()) && canSendAttachMedia();
+    }
+
+    public boolean isAttachPickerIdle() {
+        return fragmentView != null && fragmentView.hasWindowFocus()
+                && (chatListView == null || chatListView.getScrollState() == RecyclerView.SCROLL_STATE_IDLE)
+                && !getParentLayout().isTransitionAnimationInProgress();
+    }
+
+    private boolean onAttachControlTouch(View view, MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) onAttachTouchDown(event.getEventTime());
+        return false;
+    }
+
+    private void onAttachTouchDown(long time) {
+        if (BuildConfig.DEBUG_TOOLS) attachDownTime = time;
+        attachWarmup.onDown();
+    }
+
+    public void prepareAttachPicker() {
+        if (chatAttachAlert == null) {
+            createChatAttachView();
+            speculativeAttachSheet = chatAttachAlert;
+        }
+    }
+
+    private void cancelAttachWarmup() {
+        attachWarmup.cancel();
+        attachDownTime = 0;
+        if (speculativeAttachSheet != null && chatAttachAlert == speculativeAttachSheet && !chatAttachAlert.isShowing()) {
+            chatAttachAlert.onDestroy();
+            chatAttachAlert = null;
+        }
+        speculativeAttachSheet = null;
+    }
+
     private void openAttachMenu() {
         if (app.exteraless.privacy.BotAccountRouter.guardComposer(this, currentAccount, dialog_id)) return;
         if (getParentActivity() == null || chatActivityEnterView != null && !TextUtils.isEmpty(chatActivityEnterView.getSlowModeTimer())) {
             return;
         }
 
+        long now = SystemClock.uptimeMillis();
+        JankProfiler.AttachTrace trace = BuildConfig.DEBUG_TOOLS ? JankProfiler.beginAttach(attachDownTime != 0 && now - attachDownTime < 1000 ? attachDownTime : now) : null;
+        attachDownTime = 0;
         final boolean isEphemeralMessage = chatActivityEnterView != null && chatActivityEnterView.isEphemeralMessageVisible();
 
         createChatAttachView();
         chatAttachAlert.restrictEphemeralMessageTypes = isEphemeralMessage || chatMode == MODE_WELCOME_MESSAGES;
-        chatAttachAlert.getPhotoLayout().loadGalleryPhotos();
+        chatAttachAlert.getPhotoLayout().traceOpen(trace);
+        if (canSendAttachMedia()) attachWarmup.onOpen();
+        else cancelAttachWarmup();
         if (Build.VERSION.SDK_INT == 21 || Build.VERSION.SDK_INT == 22) {
             chatActivityEnterView.closeKeyboard();
         }
@@ -15396,9 +15503,15 @@ public class ChatActivity extends BaseFragment implements
         }
         chatAttachAlert.enableDefaultMode();
         chatAttachAlert.init();
-        chatAttachAlert.getCommentView().setText(chatActivityEnterView.getFieldText());
+        // The picker edits its own caption. Cancelling leaves the chat's editable and its cursor intact.
+        var captionView = chatAttachAlert.getCommentView();
+        captionView.setText(AnimatedEmojiSpan.cloneSpans(chatActivityEnterView.getFieldText(), AnimatedEmojiDrawable.CACHE_TYPE_ALERT_PREVIEW));
+        captionView.setSelection(captionView.length());
         chatAttachAlert.parentThemeDelegate = themeDelegate;
-        showDialog(chatAttachAlert);
+        // With no keyboard transition to coordinate, don't wait for the generic sheet's layout timeout.
+        chatAttachAlert.setOpenNoDelay(!isKeyboardVisible());
+        if (showDialog(chatAttachAlert) == null) cancelAttachWarmup();
+        chatAttachAlert.setOpenNoDelay(false);
     }
 
     public void openAttachMenuForCreatingSticker() {
@@ -16277,6 +16390,10 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void forwardMessages(ArrayList<MessageObject> arrayList, boolean fromMyName, boolean hideCaption, boolean notify, int scheduleDate, long payStars) {
+        forwardMessages(arrayList, fromMyName, hideCaption, notify, scheduleDate, payStars, true);
+    }
+
+    private void forwardMessages(ArrayList<MessageObject> arrayList, boolean fromMyName, boolean hideCaption, boolean notify, int scheduleDate, long payStars, boolean attributeSource) {
         if (arrayList == null || arrayList.isEmpty()) {
             return;
         }
@@ -16289,7 +16406,7 @@ public class ChatActivity extends BaseFragment implements
                 chatAdapter.checkRemoveBotForumRowsStartThreadRow(true);
             }
         }
-        if (forwardAsCopy(arrayList, 0, notify, scheduleDate, payStars)) {
+        if (forwardAsCopy(arrayList, null, notify, scheduleDate, payStars, null, attributeSource)) {
             AndroidUtilities.runOnUIThread(() -> {
                 waitingForSendingMessageLoad = false;
                 hideFieldPanel(true);
@@ -16308,16 +16425,22 @@ public class ChatActivity extends BaseFragment implements
 
     // This method is used to forward messages to Saved Messages, or to multi Dialogs
     private void forwardMessages(ArrayList<MessageObject> arrayList, boolean fromMyName, boolean hideCaption, boolean notify, int scheduleDate, long did, long payStars) {
+        MessagesStorage.TopicKey picked = did == 0 || did == dialog_id ? null : MessagesStorage.TopicKey.of(did, 0);
+        forwardMessages(arrayList, fromMyName, hideCaption, notify, scheduleDate, picked, payStars, null);
+    }
+
+    private void forwardMessages(ArrayList<MessageObject> arrayList, boolean fromMyName, boolean hideCaption, boolean notify, int scheduleDate, MessagesStorage.TopicKey picked, long payStars, Runnable after) {
         if (arrayList == null || arrayList.isEmpty()) {
             return;
         }
         if ((scheduleDate != 0) == (chatMode == MODE_SCHEDULED)) {
             waitingForSendingMessageLoad = true;
         }
-        if (forwardAsCopy(arrayList, did, notify, scheduleDate, payStars)) {
+        if (forwardAsCopy(arrayList, picked, notify, scheduleDate, payStars, after, true)) {
             return;
         }
-        AlertsCreator.showSendMediaAlert(getSendMessagesHelper().sendMessage(arrayList, did == 0 ? dialog_id : did, fromMyName, hideCaption, notify, scheduleDate, 0, getThreadMessage(), -1, payStars, getSendMonoForumPeerId(), getSendMessageSuggestionParams()), this);
+        AlertsCreator.showSendMediaAlert(getSendMessagesHelper().sendMessage(arrayList, picked == null ? dialog_id : picked.dialogId, fromMyName, hideCaption, notify, scheduleDate, 0, getThreadMessage(), -1, payStars, getSendMonoForumPeerId(), getSendMessageSuggestionParams()), this);
+        if (after != null) after.run();
     }
 
     public boolean shouldShowImport() {
@@ -19212,6 +19335,12 @@ public class ChatActivity extends BaseFragment implements
     public class ChatActivityFragmentView extends SizeNotifierFrameLayout {
 
         @Override
+        public void onWindowFocusChanged(boolean hasWindowFocus) {
+            super.onWindowFocusChanged(hasWindowFocus);
+            if (hasWindowFocus && isFullyVisible && !isPaused()) attachWarmup.schedule();
+        }
+
+        @Override
         public int measureKeyboardHeight() {
             if (chatAttachAlert != null && chatAttachAlert.isShowing()) {
                 return keyboardHeight = 0;
@@ -19990,7 +20119,8 @@ public class ChatActivity extends BaseFragment implements
                 invalidate();
             }
 
-            RaisedMessage raised = raisedMessage;
+            // During IME dismissal the list still draws normally; the overlay isn't mounted yet.
+            RaisedMessage raised = raisedMessage != null && raisedMessage.container.getParent() == this ? raisedMessage : null;
             if (raised != null) {
                 raised.updatePlacement();
             }
@@ -20835,6 +20965,9 @@ public class ChatActivity extends BaseFragment implements
             invalidateChatListViewTopPadding();
             invalidateMessagesVisiblePart();
             updateTextureViewPosition(false, false);
+            if (raisedMessage != null && raisedMessage.container.getParent() == this) {
+                raisedMessage.updateViewport();
+            }
 
             //if (getParentActivity() instanceof LaunchActivity && !((LaunchActivity) getParentActivity()).drawerLayoutContainer.allowDrawContent) {
             //    updateChatListViewTopPadding();
@@ -22085,59 +22218,41 @@ public class ChatActivity extends BaseFragment implements
         }
     }
 
-    public static ArrayList<MediaController.PhotoEntry> createEntriesFromMedia(ArrayList<SendMessagesHelper.SendingMediaInfo> photoPathes, boolean isSecretChat, CharSequence caption) {
+    public static ArrayList<MediaController.PhotoEntry> createEntriesFromMedia(ArrayList<SendMessagesHelper.SendingMediaInfo> photoPathes, boolean ownUriCopies, CharSequence caption) {
         final ArrayList<MediaController.PhotoEntry> entries = new ArrayList<>();
         for (int a = 0; a < photoPathes.size(); ++a) {
             SendMessagesHelper.SendingMediaInfo photoInfo = photoPathes.get(a);
-            String path = null;
-            if (photoInfo.path != null) {
-                path = photoInfo.path;
-            } else if (photoInfo.uri != null) {
-//                path = AndroidUtilities.getPath(photoInfo.uri);
-                if (path == null) {
-                    try {
-                        final File file = AndroidUtilities.generatePicturePath(isSecretChat, "");
-                        InputStream in = ApplicationLoader.applicationContext.getContentResolver().openInputStream(photoInfo.uri);
-                        FileOutputStream fos = new FileOutputStream(file);
-                        byte[] buffer = new byte[8 * 1024];
-                        int lengthRead;
-                        while ((lengthRead = in.read(buffer)) > 0) {
-                            fos.write(buffer, 0, lengthRead);
-                            fos.flush();
-                        }
-                        in.close();
-                        fos.close();
-                        path = file.getAbsolutePath();
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                        continue;
-                    }
-                }
+            String path = photoInfo.path;
+            if (path == null && photoInfo.uri != null) {
+                final File copy = EditorMediaCache.copy(photoInfo.uri, photoInfo.isVideo ? "mp4" : "jpg");
+                if (copy != null) path = copy.getAbsolutePath();
             }
             if (path == null) {
                 continue;
             }
             Pair<Integer, Integer> orientation = AndroidUtilities.getImageOrientation(path);
             MediaController.PhotoEntry entry = new MediaController.PhotoEntry(0, 0, 0, path, orientation.first, photoInfo.isVideo, 0, 0, 0).setOrientation(orientation);
-            if (a == photoPathes.size() - 1 && caption != null) {
-                entry.caption = caption;
-            }
+            entry.canDeleteAfter = ownUriCopies && photoInfo.path == null;
             entries.add(entry);
         }
-
+        if (!entries.isEmpty() && caption != null) entries.get(entries.size() - 1).caption = caption;
         return entries;
     }
 
     public boolean openPhotosEditor(ArrayList<SendMessagesHelper.SendingMediaInfo> photoPathes, CharSequence caption) {
-        final ArrayList<MediaController.PhotoEntry> entries = createEntriesFromMedia(photoPathes,isSecretChat(), caption);
+        final ArrayList<MediaController.PhotoEntry> entries = createEntriesFromMedia(photoPathes, true, caption);
         if (entries.isEmpty()) {
             return false;
         }
         if (getParentActivity() != null) {
             final boolean[] checked = new boolean[entries.size()];
             Arrays.fill(checked, true);
+            final ArrayList<File> unusedCopies = new ArrayList<>();
+            for (MediaController.PhotoEntry entry : entries) {
+                if (entry.canDeleteAfter) unusedCopies.add(new File(entry.path));
+            }
             PhotoViewer.getInstance().setParentActivity(this, themeDelegate);
-            PhotoViewer.getInstance().openPhotoForSelect(new ArrayList<>(entries), entries.size() - 1, 0, false, new PhotoViewer.EmptyPhotoViewerProvider() {
+            boolean opened = PhotoViewer.getInstance().openPhotoForSelect(new ArrayList<>(entries), entries.size() - 1, 0, false, new PhotoViewer.EmptyPhotoViewerProvider() {
                 @Override
                 public ImageReceiver.BitmapHolder getThumbForPhoto(MessageObject messageObject, TLRPC.FileLocation fileLocation, int index) {
                     return null;
@@ -22148,9 +22263,17 @@ public class ChatActivity extends BaseFragment implements
                     for (int i = entries.size() - 1; i >= 0; --i) {
                         if (!checked[i]) {
                             entries.remove(i);
+                        } else if (entries.get(i).canDeleteAfter) {
+                            // The asynchronous sender may still need the source after the viewer closes.
+                            unusedCopies.remove(new File(entries.get(i).path));
                         }
                     }
                     sendPhotosGroup(entries, notify, scheduleDate, forceDocument);
+                }
+
+                @Override
+                public void willHidePhotoViewer() {
+                    for (File copy : unusedCopies) copy.delete();
                 }
 
                 @Override
@@ -22168,6 +22291,10 @@ public class ChatActivity extends BaseFragment implements
                     return false;
                 }
             }, this);
+            if (!opened) {
+                for (File copy : unusedCopies) copy.delete();
+                return false;
+            }
         } else {
             fillEditingMediaWithCaption(caption, null);
             sendPhotosGroup(entries, false, 0, false);
@@ -22199,6 +22326,9 @@ public class ChatActivity extends BaseFragment implements
                 info.ttl = entry.ttl;
                 info.videoEditedInfo = entry.editedInfo;
                 info.canDeleteAfter = entry.canDeleteAfter;
+                info.editorCachePath = entry.canDeleteAfter ? entry.path : null;
+                // A paste confirmed in the photo editor is a photo even if its provider uses WebP/GIF.
+                info.forceImage = info.editorCachePath != null && info.editorCachePath.equals(info.path) && !entry.isVideo && !forceDocument;
                 info.highQuality = entry.isHighQuality();
                 info.hasMediaSpoilers = entry.hasSpoiler;
                 photos.add(info);
@@ -29895,6 +30025,7 @@ public class ChatActivity extends BaseFragment implements
     public void onBecomeFullyVisible() {
         isFullyVisible = true;
         super.onBecomeFullyVisible();
+        attachWarmup.schedule();
         if (showCloseChatDialogLater) {
             showDialog(closeChatDialog);
         }
@@ -30042,6 +30173,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onBecomeFullyHidden() {
+        cancelAttachWarmup();
         hideTagSelector();
         if (!getMessagesController().premiumFeaturesBlocked() && getMessagesController().transcribeAudioTrialWeeklyNumber <= 0 && !getMessagesController().didPressTranscribeButtonEnough() && !getUserConfig().isPremium() && messages != null) {
             for (int i = 0; i < messages.size(); ++i) {
@@ -30445,6 +30577,10 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     protected void onDialogDismiss(Dialog dialog) {
+        if (dialog == chatAttachAlert) {
+            cancelAttachWarmup();
+            attachWarmup.schedule();
+        }
         if (closeChatDialog != null && dialog == closeChatDialog) {
             getMessagesController().deleteDialog(dialog_id, 0);
             if (parentLayout != null && !parentLayout.getFragmentStack().isEmpty() && parentLayout.getFragmentStack().get(parentLayout.getFragmentStack().size() - 1) != this) {
@@ -32818,6 +32954,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onResume() {
         super.onResume();
+        attachWarmup.schedule();
         cachedIsGestureNavigation = AndroidUtil.isGestureNavigation(getContext());
         checkShowBlur(false);
         activityResumeTime = System.currentTimeMillis();
@@ -33038,6 +33175,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onPause() {
         super.onPause();
+        cancelAttachWarmup();
         scrolling = false;
         if (scrimPopupWindow != null) {
             scrimPopupWindow.setPauseNotifications(false);
@@ -36210,6 +36348,46 @@ public class ChatActivity extends BaseFragment implements
             closeMenu();
             return;
         }
+        raised.visibleBubble.set(raised.bubble);
+        raised.previousAccessibility = chatListView.getImportantForAccessibility();
+        raisedMessage = raised;
+        chatListView.stopScroll();
+        chatListView.cancelClickRunnables(true);
+        forceScrollToTop = false;
+        chatLayoutManager.setCanScrollVertically(true);
+        updateMessageListAccessibilityVisibility();
+
+        boolean waitForInput = hasRaisedMessageInput();
+        if (chatActivityEnterView != null) {
+            chatActivityEnterView.setInputBlockedByRaisedMessage(true);
+        }
+        // Use the chat window token even if the search field, rather than the composer, owns the IME.
+        AndroidUtilities.hideKeyboard(contentView);
+        // The first measure commits the menu side and can permanently convert it to an icon strip.
+        if (waitForInput) {
+            raised.afterInputClosed = () -> placeRaisedMessage(raised, reactions);
+            contentView.getViewTreeObserver().addOnPreDrawListener(raised);
+            contentView.postDelayed(raised.finishInputWait, 500); // Floating/legacy IMEs may not deliver final insets.
+            contentView.invalidate();
+        } else {
+            placeRaisedMessage(raised, reactions);
+        }
+    }
+
+    private boolean hasRaisedMessageInput() {
+        return windowInsetsStateHolder.getAnimatedImeBottomInset() > 1 || isKeyboardVisible()
+            || windowInsetsStateHolder.getInsets(WindowInsetsCompat.Type.ime()).bottom > 0
+            || chatActivityEnterView != null && chatActivityEnterView.isPopupShowing();
+    }
+
+    private void placeRaisedMessage(RaisedMessage raised, ReactionsContainerLayout reactions) {
+        if (!raised.updateBubble()) {
+            closeMenu();
+            return;
+        }
+        ChatMessageCell cell = raised.cell;
+        ChatScrimPopupContainerLayout container = raised.container;
+        ActionBarPopupWindow.ActionBarPopupWindowLayout popup = raised.popup;
         // exteradive: блюр приподнятых сообщений — всегда включён, тумблер убран.
         // exteradive: блюр приподнятых всегда включён, но только как снимок-фон
         // под баблом. «Мороз обоев» внутри самого поднятого бабла (oeStrongGlass)
@@ -36223,24 +36401,14 @@ public class ChatActivity extends BaseFragment implements
         popup.setFitItems(true);
         int width = contentView.getWidth();
         int height = contentView.getHeight();
-        int top = Math.max(0, Math.round(chatListView.getY() + chatListViewPaddingTop - chatListViewPaddingVisibleOffset));
-        int bottom = Math.min(height, getScrimPopupVisibleHeight(height));
         if (raised.sender != null) {
             // exteradive: почти вся ширина экрана, чтобы длинный ник влезал целиком.
             raised.sender.measure(View.MeasureSpec.makeMeasureSpec(Math.max(0, width - dp(20)), View.MeasureSpec.AT_MOST),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         }
         raised.panels = RaisedMessagePanels.attach(container, false);
-        raised.panels.setViewport(top, bottom);
-        // exteradive: плашка автора должна получать касания (клик в профиль).
         raised.panels.setSenderView(raised.sender);
-        raisedMessage = raised;
-        chatListView.stopScroll();
-        chatListView.cancelClickRunnables(true);
-        forceScrollToTop = false;
-        chatLayoutManager.setCanScrollVertically(true);
-        raised.previousAccessibility = chatListView.getImportantForAccessibility();
-        updateMessageListAccessibilityVisibility();
+        raised.updateViewport();
         dimBehindView(cell, scrimStrongBackdropWanted, true);
         contentView.addView(container, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         if (raised.sender != null) {
@@ -36336,6 +36504,8 @@ public class ChatActivity extends BaseFragment implements
     private void finishRaisedMessage() {
         RaisedMessage raised = raisedMessage;
         if (raised != null) {
+            raised.cancelInputWait();
+            if (chatActivityEnterView != null) chatActivityEnterView.setInputBlockedByRaisedMessage(false);
             raised.cancelListGesture();
             if (raised.liftAnimator != null) {
                 raised.liftAnimator.cancel();
@@ -36383,7 +36553,7 @@ public class ChatActivity extends BaseFragment implements
         captureStrongBlur();
     }
 
-    private final class RaisedMessage {
+    private final class RaisedMessage implements ViewTreeObserver.OnPreDrawListener {
         final ChatMessageCell cell;
         final ChatScrimPopupContainerLayout container;
         final ActionBarPopupWindow.ActionBarPopupWindowLayout popup;
@@ -36403,6 +36573,30 @@ public class ChatActivity extends BaseFragment implements
         float downY;
         float lift;
         ValueAnimator liftAnimator;
+        Runnable afterInputClosed;
+        final Runnable finishInputWait = () -> {
+            Runnable show = afterInputClosed;
+            cancelInputWait();
+            if (show != null && raisedMessage == this) show.run();
+        };
+
+        @Override
+        public boolean onPreDraw() {
+            if (!hasRaisedMessageInput()) finishInputWait.run();
+            return true;
+        }
+
+        void cancelInputWait() {
+            if (afterInputClosed == null) return;
+            afterInputClosed = null;
+            contentView.getViewTreeObserver().removeOnPreDrawListener(this);
+            contentView.removeCallbacks(finishInputWait);
+        }
+
+        void updateViewport() {
+            int top = Math.max(0, Math.round(chatListView.getY() + chatListViewPaddingTop - chatListViewPaddingVisibleOffset));
+            panels.setViewport(top, getScrimPopupVisibleHeight(contentView.getHeight()));
+        }
 
         RaisedMessage(ChatMessageCell cell, ChatScrimPopupContainerLayout container,
                       ActionBarPopupWindow.ActionBarPopupWindowLayout popup) {
@@ -36449,9 +36643,10 @@ public class ChatActivity extends BaseFragment implements
         }
 
         boolean dispatchToPanels(MotionEvent event) {
+            if (panels == null || container.getParent() != contentView) return false;
             float x = event.getX() - container.getX();
             float y = event.getY() - container.getY();
-            boolean onSender = panels != null && panels.containsSender(x, y);
+            boolean onSender = panels.containsSender(x, y);
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN && !panels.contains(x, y)) {
                 return false;
             }
@@ -38588,7 +38783,10 @@ public class ChatActivity extends BaseFragment implements
         }
 
         if (!fragment.isQuote && (dids.size() > 1 || dids.get(0).dialogId == getUserConfig().getClientUserId() || message != null || scheduleDate != 0 || !notify)) {
-            return !AlertsCreator.ensurePaidMessagesMultiConfirmationTopicKeys(currentAccount, dids, fmessages.size() + (TextUtils.isEmpty(message) ? 0 : 1), prices -> {
+            int commentCount = TextUtils.isEmpty(message) ? 0 : 1;
+            Utilities.CallbackReturn<Long, Integer> countForPaidDialog = usesAttributedForward(fmessages)
+                    ? did -> AttributedForward.messageCount(getAccountInstance(), fmessages, did) + commentCount : null;
+            return !AlertsCreator.ensurePaidMessagesMultiConfirmationTopicKeys(currentAccount, dids, fmessages.size() + commentCount, countForPaidDialog, prices -> {
                 if (fragment.resetDelegate) {
                     fragment.setDelegate(null);
                 }
@@ -38610,25 +38808,33 @@ public class ChatActivity extends BaseFragment implements
                 messagePreviewParams = null;
                 hideFieldPanel(false);
                 for (int a = 0; a < dids.size(); a++) {
-                    final long did = dids.get(a).dialogId;
+                    final MessagesStorage.TopicKey picked = dids.get(a);
+                    final long did = picked.dialogId;
                     final Long price = prices == null ? (Long) 0L : prices.get(did);
-                    if (message != null && !NekoConfig.sendCommentAfterForward.Bool()) {
-                        SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(message.toString(), did, null, null, null, true, null, null, null, notify, scheduleDate, scheduleRepeatPeriod, null, false);
-                        params.quick_reply_shortcut = quickReplyShortcut;
-                        params.quick_reply_shortcut_id = getQuickReplyId();
+                    boolean commentAfter = NekoConfig.sendCommentAfterForward.Bool();
+                    Runnable sendComment = null;
+                    if (!TextUtils.isEmpty(message)) {
+                        MessageObject thread = countForPaidDialog != null ? getForwardThread(picked) : null;
+                        final SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(message.toString(), did, thread, thread, null, true, null, null, null, notify, scheduleDate, scheduleRepeatPeriod, null, false);
                         params.payStars = price == null ? 0 : price;
-                        getSendMessagesHelper().sendMessage(params);
+                        if (countForPaidDialog != null) {
+                            params.monoForumPeer = getForwardMonoPeer(picked);
+                            if (isCurrentForwardTopic(picked)) {
+                                params.sendMessageChatArguments = getMessageChatSendParams();
+                                params.suggestionParams = getSendMessageSuggestionParams();
+                            }
+                        } else if (commentAfter) {
+                            params.sendMessageChatArguments = getMessageChatSendParams();
+                            params.monoForumPeer = getSendMonoForumPeerId();
+                            params.suggestionParams = messageSuggestionParams;
+                        } else {
+                            params.quick_reply_shortcut = quickReplyShortcut;
+                            params.quick_reply_shortcut_id = getQuickReplyId();
+                        }
+                        sendComment = () -> getSendMessagesHelper().sendMessage(params);
                     }
-                    forwardMessages(fmessages, noForwardQuote, noForwardCaption, notify, scheduleDate, did, price == null ? 0 : price);
-                    // getSendMessagesHelper().sendMessage(fmessages, did, false, false, notify, scheduleDate, scheduleRepeatPeriod, null, -1, price == null ? 0 : price, getSendMonoForumPeerId(), getSendMessageSuggestionParams());
-                    if (message != null && NekoConfig.sendCommentAfterForward.Bool()) {
-                        final SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(message.toString(), did, null, null, null, true, null, null, null, notify, scheduleDate, scheduleRepeatPeriod, null, false);
-                        params.sendMessageChatArguments = getMessageChatSendParams();
-                        params.payStars = price == null ? 0 : price;
-                        params.monoForumPeer = getSendMonoForumPeerId();
-                        params.suggestionParams = messageSuggestionParams;
-                        getSendMessagesHelper().sendMessage(params);
-                    }
+                    if (!commentAfter && sendComment != null) sendComment.run();
+                    forwardMessages(fmessages, noForwardQuote, noForwardCaption, notify, scheduleDate, picked, price == null ? 0 : price, commentAfter ? sendComment : null);
                 }
                 fragment.finishFragment();
                 createUndoView();
@@ -41397,6 +41603,14 @@ public class ChatActivity extends BaseFragment implements
         if (url == null || getParentActivity() == null) {
             return;
         }
+        if (!longPress) {
+            CharSequence caption = cell != null ? cell.getDisplayedCaption() : messageObject != null ? messageObject.caption : null;
+            ForwardSourceNavigator source = ForwardSourceNavigator.forTap(this, messageObject, caption, url);
+            if (source != null) {
+                source.open(makeProgressForLink(cell, url));
+                return;
+            }
+        }
         boolean noforwards = isPeerNoForwards() || (messageObject != null && messageObject.messageOwner != null && messageObject.messageOwner.noforwards);
         boolean noforwardsOverride = false;
         if (url instanceof URLSpanMono) {
@@ -43531,7 +43745,7 @@ public class ChatActivity extends BaseFragment implements
             searchItem.setSearchFieldCaption(null);
             animatorSearchFieldVisibility.setValue(false, true);
             animatorSearchHashtagHistoryVisibility.setValue(false, true);
-            if (chatActivityEnterView.hasText() && TextUtils.isEmpty(chatActivityEnterView.getSlowModeTimer()) && (currentChat == null || ChatObject.canSendPlain(currentChat)) && !isSidebarAttach()) {
+            if (chatActivityEnterView.hasText() && !chatActivityEnterView.keepsAttachButtonWithText() && TextUtils.isEmpty(chatActivityEnterView.getSlowModeTimer()) && (currentChat == null || ChatObject.canSendPlain(currentChat)) && !isSidebarAttach()) {
                 boolean showAttachItem = !isTitleCentered();
                 if (headerItem != null) {
                     headerItem.setVisibility(showAttachItem ? View.GONE : View.VISIBLE);
@@ -49725,7 +49939,7 @@ public class ChatActivity extends BaseFragment implements
             }
             return;
         }
-        forwardMessages(messages, isLongClick || isRepeatAsCopy, false, true, 0, 0);
+        forwardMessages(messages, isLongClick || isRepeatAsCopy, false, true, 0, 0, false);
     }
 
     public void setScrollToMessage() {

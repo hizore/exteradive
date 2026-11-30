@@ -2369,16 +2369,24 @@ public class AlertsCreator {
     }
 
     public static boolean ensurePaidMessagesMultiConfirmationTopicKeys(int currentAccount, ArrayList<MessagesStorage.TopicKey> topicKeys, int messagesCount, Utilities.Callback<HashMap<Long, Long>> confirmed) {
+        return ensurePaidMessagesMultiConfirmationTopicKeys(currentAccount, topicKeys, messagesCount, null, confirmed);
+    }
+
+    public static boolean ensurePaidMessagesMultiConfirmationTopicKeys(int currentAccount, ArrayList<MessagesStorage.TopicKey> topicKeys, int messagesCount, Utilities.CallbackReturn<Long, Integer> countForPaidDialog, Utilities.Callback<HashMap<Long, Long>> confirmed) {
         HashSet<Long> dialogIds = new HashSet<>();
         if (topicKeys != null) {
             for (MessagesStorage.TopicKey key : topicKeys) {
                 dialogIds.add(key.dialogId);
             }
         }
-        return ensurePaidMessagesMultiConfirmation(currentAccount, new ArrayList<>(dialogIds), messagesCount, confirmed);
+        return ensurePaidMessagesMultiConfirmation(currentAccount, new ArrayList<>(dialogIds), messagesCount, countForPaidDialog, confirmed);
     }
 
     public static boolean ensurePaidMessagesMultiConfirmation(int currentAccount, ArrayList<Long> dialogIds, int messagesCount, Utilities.Callback<HashMap<Long, Long>> confirmed) {
+        return ensurePaidMessagesMultiConfirmation(currentAccount, dialogIds, messagesCount, null, confirmed);
+    }
+
+    private static boolean ensurePaidMessagesMultiConfirmation(int currentAccount, ArrayList<Long> dialogIds, int messagesCount, Utilities.CallbackReturn<Long, Integer> countForPaidDialog, Utilities.Callback<HashMap<Long, Long>> confirmed) {
         if (confirmed == null) return false;
         if (dialogIds == null || dialogIds.isEmpty()) {
             confirmed.run(new HashMap<>());
@@ -2389,17 +2397,20 @@ public class AlertsCreator {
         long _totalPrice = 0;
         HashMap<Long, Long> prices = new HashMap<>();
         int _totalChatsCount = 0;
+        int paidMessagesCount = 0;
         for (long did : dialogIds) {
             long price = MessagesController.getInstance(currentAccount).getSendPaidMessagesStars(did);
             if (price <= 0 && did > 0) {
                 price = DialogObject.getMessagesStarsPrice(MessagesController.getInstance(currentAccount).isUserContactBlocked(did));
             }
             prices.put(did, price);
-            _totalPrice += price;
-            StarsController.getInstance(currentAccount).sendingMessagesCount.put(did, messagesCount);
+            int count = price > 0 && countForPaidDialog != null ? countForPaidDialog.run(did) : messagesCount;
+            _totalPrice += price * Math.max(1, count);
+            StarsController.getInstance(currentAccount).sendingMessagesCount.put(did, count);
 
             if (price > 0) {
                 _totalChatsCount++;
+                paidMessagesCount += count;
             }
             if (price > 0 && allDontAsk) {
                 long askedPrice = MessagesController.getInstance(currentAccount).getMainSettings().getLong("ask_paid_message_" + did + "_price", 0L);
@@ -2408,7 +2419,7 @@ public class AlertsCreator {
                 }
             }
         }
-        final long totalPrice = _totalPrice * Math.max(1, messagesCount);
+        final long totalPrice = _totalPrice;
         final int totalChats = _totalChatsCount;
 
         if (allDontAsk || totalPrice <= 0) {
@@ -2423,8 +2434,8 @@ public class AlertsCreator {
         SpannableStringBuilder sb = new SpannableStringBuilder();
         sb.append(replaceTags(LocaleController.formatPluralStringComma("MessageLockedStarsConfirmMessageMulti1", totalChats)));
         sb.append(" ");
-        sb.append(replaceTags(LocaleController.formatPluralStringComma("MessageLockedStarsConfirmMessageMulti2", (int) totalPrice, LocaleController.formatPluralStringComma("MessageLockedStarsConfirmMessageMulti2Messages", messagesCount * Math.max(1, totalChats)))));
-        showAlertWithCheckboxWithBalance(activity, getString(R.string.MessageLockedStarsConfirmTitle), sb, getString(R.string.MessageLockedStarsConfirmMessageDontAsk), LocaleController.formatPluralStringComma("MessageLockedStarsConfirmMessagePay", messagesCount), dontAsk -> {
+        sb.append(replaceTags(LocaleController.formatPluralStringComma("MessageLockedStarsConfirmMessageMulti2", (int) totalPrice, LocaleController.formatPluralStringComma("MessageLockedStarsConfirmMessageMulti2Messages", paidMessagesCount))));
+        showAlertWithCheckboxWithBalance(activity, getString(R.string.MessageLockedStarsConfirmTitle), sb, getString(R.string.MessageLockedStarsConfirmMessageDontAsk), LocaleController.formatPluralStringComma("MessageLockedStarsConfirmMessagePay", countForPaidDialog != null ? paidMessagesCount : messagesCount), dontAsk -> {
             if (dontAsk) {
                 SharedPreferences.Editor e = MessagesController.getInstance(currentAccount).getMainSettings().edit();
                 for (long dialogId : dialogIds) {

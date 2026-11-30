@@ -27,6 +27,9 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.graphics.ColorUtils;
 
+import app.exteraless.appearance.GlassMenuHelper;
+import app.exteraless.appearance.SnapshotFrostDrawable;
+
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.Utilities;
@@ -144,6 +147,7 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
     private ActionBarMenuItem item;
     private ActionBarPopupWindow.ActionBarPopupWindowLayout content;
     private BlurredBackgroundDrawable glass;
+    private SnapshotFrostDrawable menuFrost;
     private MenuOverlayHost glassBar;
     private final java.util.WeakHashMap<MenuOverlayHost, BlurredBackgroundDrawable> glasses = new java.util.WeakHashMap<>();
     /** See {@link MenuOverlayHost#isMenuFromPillBelow()}. */
@@ -217,19 +221,20 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
             }
             this.content = content;
         }
+        menuFrost = item == null ? null : item.createSubMenuFrost(this);
         prepareContent(content);
         if (content.getParent() != this) {
             AndroidUtilities.removeFromParent(content);
             addView(content, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
         }
-        if (glass == null || glassBar != bar) {
+        if (menuFrost != null || glass == null || glassBar != bar) {
             // one glass per host (its own source), each owned by this view; the one of another host is put away
             if (glass != null) {
                 glass.clearReservedBounds();
                 glass.setBounds(0, 0, 0, 0);
             }
-            glass = glasses.get(bar);
-            if (glass == null) {
+            glass = menuFrost == null ? glasses.get(bar) : null;
+            if (glass == null && menuFrost == null) {
                 glass = bar.createMenuGlass(this);
                 if (glass != null) {
                     glass.setColorProvider(glassColors);
@@ -289,6 +294,7 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
         menuW = menuH = wobble = 0;
         clearFocus();
         setVisibility(GONE);
+        menuFrost = null;
         restorePopupLook();
         final ActionBarMenuItem wasItem = item;
         final MenuOverlayHost wasBar = bar;
@@ -368,13 +374,12 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
 
     private void prepareContent(ActionBarPopupWindow.ActionBarPopupWindowLayout content) {
         // the glass is drawn by the overlay: no popup background, rows to the edges of the shape
-        takeOffPopupLook(content, dp(5));
+        takeOffPopupLook(content, menuFrost != null ? 0 : dp(5));
         content.setTranslationX(0);
         content.setTranslationY(0);
         content.setAlpha(1f);
         // the items are out of the view tree while closed: a theme switch since the last open has not reached them
         ThemeBind.updateTree(content, false);
-        ItemOptions.setGapBackgroundColor(content, Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, bar.getMenuResourcesProvider()), 0.06f));
         content.updateRadialSelectors();
         final PopupSwipeBackLayout swipeBack = content.getSwipeBack();
         if (swipeBack != null) {
@@ -392,10 +397,12 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
                     // the padding of the popup's background: the rows go to the edges of the glass as on the main page
                     takeOffPopupLook(page, 0);
                     ThemeBind.updateTree(page, false);
-                    ItemOptions.setGapBackgroundColor(page, Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, bar.getMenuResourcesProvider()), 0.06f));
                 }
             }
         }
+        // Both pages are now laid out and themed; their separators sit on the same surface.
+        if (menuFrost != null) GlassMenuHelper.applyToGaps(content, 0);
+        else ItemOptions.setGapBackgroundColor(content, Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, bar.getMenuResourcesProvider()), 0.06f));
         content.scrollToTop();
     }
 
@@ -604,7 +611,8 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
             final float hw = shapeRect.width() / 2f * (1f + wobble * 0.5f), hh = shapeRect.height() / 2f * (1f - wobble);
             shapeRect.set(cx - hw, cy - hh, cx + hw, cy + hh);
         }
-        final float radius = Math.min(Math.min(shapeRect.height(), shapeRect.width()) / 2f, lerp(startRect.height() / 2f, dp(MENU_RADIUS), Utilities.clamp01(ph)));
+        final float menuRadius = dp(menuFrost != null ? GlassMenuHelper.MENU_RADIUS_DP : MENU_RADIUS);
+        final float radius = Math.min(Math.min(shapeRect.height(), shapeRect.width()) / 2f, lerp(startRect.height() / 2f, menuRadius, Utilities.clamp01(ph)));
         // out of a pill below (the QR screen's chip menu): the moving top edge bulges forward with its speed, as liquid;
         // a dome of the glass's own shape, the top raised and its corners rounder, so the rim follows it
         final float bulge = pillBelow ? 0.75f * dp(5) * Utilities.clamp01(menuHVel / 9f) : 0f;
@@ -621,7 +629,12 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
         final int p = dp(6);
         // an action mode button (or a bare icon) has no glass of its own: the menu's glass appears over its pill
         final float glassAlpha = startFromPill && bar.hasButtonGlass() ? 1f : Utilities.clamp01(m / 0.25f);
-        if (glass != null) {
+        if (menuFrost != null) {
+            menuFrost.setCornerRadius(radius);
+            menuFrost.setAlpha((int) (255 * glassAlpha));
+            menuFrost.setBounds(Math.round(bulgedRect.left), Math.round(bulgedRect.top), Math.round(bulgedRect.right), Math.round(bulgedRect.bottom));
+            menuFrost.draw(canvas);
+        } else if (glass != null) {
             // from the color of the button's glass (a tinted header) to the menu's
             glassColorsFactor = startFromPill ? Utilities.clamp01(m) : 1f;
             // and from the button's glass to the frosted glass of the open menu

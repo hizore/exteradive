@@ -110,7 +110,8 @@
     <string name="SaveDeletedInGroups">保存群组中的已删除消息</string>
     <string name="SaveDeletedInChannels">保存频道中的已删除消息</string>
     <string name="ForwardProtectedAsCopy">从受保护的聊天转发</string>
-    <string name="ForwardProtectedAsCopyInfo">以副本形式发送而非转发。媒体需已下载，副本不含原作者信息。</string>
+    <string name="ForwardCopyFrom">转发自</string>
+    <string name="ForwardProtectedAsCopyInfo">副本顶部显示来源，下方依次为媒体和引用格式的正文。如果有可用链接，点按来源可打开频道或个人资料。</string>
     <string name="OEChatsLeftButtonActionHint">也可以在聊天中长按该按钮来更改。</string>
     <string name="OEChatsLinksAndConfirmations">链接与确认</string>
     <string name="OEChatsOpenLinkConfirmation">链接确认</string>

@@ -14,6 +14,9 @@
     <string name="OpenExteraOther">Ещё</string>
 
     <string name="OpenExteraLinks">Ссылки</string>
+    <string name="OpenExteraIconAuthor">Автор иконок</string>
+    <string name="OpenExteraChannelManagement">Управление каналом</string>
+    <string name="OpenExteraGroupManagement">Управление группой</string>
     <string name="OpenExteraSource">Исходный код</string>
     <string name="QrTitleLink">Ссылка</string>
     <string name="QrTitleWifi">Сеть Wi-Fi</string>

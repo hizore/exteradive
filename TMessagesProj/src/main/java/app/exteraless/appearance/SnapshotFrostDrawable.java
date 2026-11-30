@@ -14,6 +14,7 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.view.View;
+import android.view.Window;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -99,7 +100,11 @@ public final class SnapshotFrostDrawable extends Drawable {
 
     public static void captureWindowAndBlur(@Nullable android.app.Activity activity, int downscale,
                                             float blurStrength, @NonNull BlurResult cb) {
-        android.view.Window window = activity == null ? null : activity.getWindow();
+        captureWindowAndBlur(activity == null ? null : activity.getWindow(), downscale, blurStrength, cb);
+    }
+
+    private static void captureWindowAndBlur(@Nullable Window window, int downscale,
+                                             float blurStrength, @NonNull BlurResult cb) {
         View decor = window == null ? null : window.peekDecorView();
         if (window == null || decor == null || decor.getWidth() <= 0 || decor.getHeight() <= 0
                 || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
@@ -159,12 +164,15 @@ public final class SnapshotFrostDrawable extends Drawable {
     private final Matrix tmpMatrix = new Matrix();
     private final float[] originPoint = new float[2];
     private final int[] screenLocation = new int[2];
+    private final int[] windowOrigin = new int[2];
 
     private BitmapShader shader;
     private WeakReference<Bitmap> bitmapRef = new WeakReference<>(null);
     /** Свой снимок (шторка); если задан — используется вместо общего. */
     private Bitmap ownBitmap;
     private boolean ownBitmapSet;
+    private float screenBitmapScale;
+    private WeakReference<View> capturedWindow;
     private int tintColor;
     private int fallbackColor;
     private int strokeColor;
@@ -177,10 +185,28 @@ public final class SnapshotFrostDrawable extends Drawable {
     }
 
     public SnapshotFrostDrawable setBitmap(@Nullable Bitmap bitmap) {
+        screenBitmapScale = 0;
         ownBitmapSet = true;
         ownBitmap = bitmap != null && !bitmap.isRecycled() ? bitmap : null;
         invalidateSelf();
+        View host = hostRef.get();
+        if (host != null) host.invalidate();
         return this;
+    }
+
+    /** A preview already captured all windows in screen coordinates, including the sticker sheet. */
+    public void setScreenBitmap(@Nullable Bitmap bitmap, float downscale) {
+        setBitmap(bitmap);
+        capturedWindow = null;
+        screenBitmapScale = downscale;
+    }
+
+    /** An opening owns its capture: until it arrives use the themed fill, never another chat's image. */
+    public void captureWindow(@Nullable Window window, int downscale, float strength) {
+        setBitmap(null);
+        if (window == null) return;
+        capturedWindow = new WeakReference<>(window.peekDecorView());
+        captureWindowAndBlur(window, downscale, strength, this::setBitmap);
     }
 
     public SnapshotFrostDrawable setHost(@Nullable View host) {
@@ -199,6 +225,8 @@ public final class SnapshotFrostDrawable extends Drawable {
         copy.cornerRadius = cornerRadius;
         copy.ownBitmapSet = ownBitmapSet;
         copy.ownBitmap = ownBitmap;
+        copy.screenBitmapScale = screenBitmapScale;
+        copy.capturedWindow = capturedWindow;
         return copy;
     }
 
@@ -266,6 +294,8 @@ public final class SnapshotFrostDrawable extends Drawable {
             }
             // Собственный снимок привязан к окну; общий может рисоваться в другом popup-окне.
             View host = hostRef.get();
+            View root = host != null ? host.getRootView() : null;
+            View window = capturedWindow != null ? capturedWindow.get() : null;
             canvas.getMatrix(canvasMatrix);
             if (!canvasMatrix.invert(shaderMatrix)) {
                 shaderMatrix.reset();
@@ -274,7 +304,13 @@ public final class SnapshotFrostDrawable extends Drawable {
             if (host != null && host.isAttachedToWindow()) {
                 originPoint[0] = originPoint[1] = 0f;
                 canvasMatrix.mapPoints(originPoint);
-                if (ownBitmapSet) {
+                if (window != null && window != root) {
+                    // A PopupWindow has its own decor; the source is the activity window behind it.
+                    host.getLocationOnScreen(screenLocation);
+                    window.getLocationOnScreen(windowOrigin);
+                    screenLocation[0] -= windowOrigin[0];
+                    screenLocation[1] -= windowOrigin[1];
+                } else if (ownBitmapSet && screenBitmapScale == 0) {
                     host.getLocationInWindow(screenLocation);
                 } else {
                     host.getLocationOnScreen(screenLocation);
@@ -282,12 +318,11 @@ public final class SnapshotFrostDrawable extends Drawable {
                 tx = originPoint[0] - screenLocation[0];
                 ty = originPoint[1] - screenLocation[1];
             }
-            int screenW = host != null && host.getRootView() != null && host.getRootView().getWidth() > 0
-                    ? host.getRootView().getWidth() : AndroidUtilities.displaySize.x;
-            int screenH = host != null && host.getRootView() != null && host.getRootView().getHeight() > 0
-                    ? host.getRootView().getHeight() : AndroidUtilities.displaySize.y;
-            float sux = screenW / (float) bitmap.getWidth();
-            float suy = screenH / (float) bitmap.getHeight();
+            if (window != null) root = window;
+            int screenW = root != null && root.getWidth() > 0 ? root.getWidth() : AndroidUtilities.displaySize.x;
+            int screenH = root != null && root.getHeight() > 0 ? root.getHeight() : AndroidUtilities.displaySize.y;
+            float sux = screenBitmapScale > 0 ? screenBitmapScale : screenW / (float) bitmap.getWidth();
+            float suy = screenBitmapScale > 0 ? screenBitmapScale : screenH / (float) bitmap.getHeight();
             tmpMatrix.reset();
             tmpMatrix.setScale(sux, suy);
             tmpMatrix.postTranslate(tx, ty);

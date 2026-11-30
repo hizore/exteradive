@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="OEAppearanceTitle">Оформление</string>
+    <string name="OEGradientColor">Цвет градиента</string>
+    <string name="OEProfileGradient">Градиент профиля</string>
+    <string name="OESettingsGradient">Градиент настроек</string>
+    <string name="OEGradientCustom">Выбрать свой цвет</string>
+    <string name="OEGradient">Градиент</string>
+    <string name="OEGradientPoint">Точка %1$d</string>
+    <string name="OEGradientMove">Перетащите точку, чтобы переместить её. Цвет выбранной точки можно изменить ниже.</string>
+    <string name="OEGradientAddPoint">Добавить точку</string>
+    <string name="OEGradientRemovePoint">Удалить выбранную точку</string>
 
     <string name="OEAppearanceAvatarCorners">Закругление аватарок</string>
     <string name="OEAppearanceAvatarCornersLeft">Квадрат</string>

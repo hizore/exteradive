@@ -304,7 +304,7 @@ public final class LinkedCustomEmoji {
             int start = entity.offset;
             int end = entity.offset + entity.length;
             sb.replace(start, end, link);
-            shiftEntities(entities, i, end, link.length() - entity.length);
+            shiftEntities(entities, i, start, end, link.length() - entity.length);
             TLRPC.TL_messageEntityUrl url = new TLRPC.TL_messageEntityUrl();
             url.offset = start;
             url.length = link.length();
@@ -314,8 +314,8 @@ public final class LinkedCustomEmoji {
         return sb == null ? text : sb;
     }
 
-    /** Сдвигает смещения сущностей после заменённого отрезка на delta. */
-    private static void shiftEntities(List<TLRPC.MessageEntity> entities, int doneIndex, int from, int delta) {
+    /** Сдвигает следующие сущности и сохраняет форматирование вокруг заменённого эмодзи. */
+    static void shiftEntities(List<TLRPC.MessageEntity> entities, int doneIndex, int start, int end, int delta) {
         if (delta == 0) {
             return;
         }
@@ -324,8 +324,10 @@ public final class LinkedCustomEmoji {
                 continue;
             }
             TLRPC.MessageEntity other = entities.get(j);
-            if (other.offset >= from) {
+            if (other.offset >= end) {
                 other.offset += delta;
+            } else if (other.offset <= start && other.offset + other.length >= end) {
+                other.length += delta;
             }
         }
     }

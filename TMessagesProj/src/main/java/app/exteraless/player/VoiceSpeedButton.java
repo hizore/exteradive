@@ -25,18 +25,22 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.SpeedIconDrawable;
 
 final class VoiceSpeedButton extends ImageView {
+    static final int WIDTH_DP = 48;
+    private static final int PILL_WIDTH_DP = 32;
+
     private final SpeedIconDrawable icon = new SpeedIconDrawable(false);
     private final GradientDrawable pill = new GradientDrawable();
     private final RippleDrawable ripple;
+    private int opticalShift;
 
     VoiceSpeedButton(Context context, BaseFragment fragment, Theme.ResourcesProvider resourcesProvider) {
         super(context);
         setScaleType(ScaleType.CENTER);
         setImageDrawable(icon);
         pill.setCornerRadius(dp(16));
-        ripple = new RippleDrawable(ColorStateList.valueOf(Color.TRANSPARENT),
-                new InsetDrawable(pill, dp(1), dp(9), dp(1), dp(9)), null);
+        ripple = new RippleDrawable(ColorStateList.valueOf(Color.TRANSPARENT), pill, null);
         setBackground(ripple);
+        updatePlacement();
         setVisibility(GONE);
         if (fragment == null) return; // Style editor preview.
 
@@ -72,6 +76,30 @@ final class VoiceSpeedButton extends ImageView {
     void showForVoice(boolean voice) {
         setVisibility(voice ? VISIBLE : GONE);
         if (voice) updateSpeed(false);
+    }
+
+    void setOpticalShift(int shift) {
+        if (opticalShift != shift) {
+            opticalShift = shift;
+            updatePlacement();
+        }
+    }
+
+    @Override
+    public void onRtlPropertiesChanged(int layoutDirection) {
+        super.onRtlPropertiesChanged(layoutDirection);
+        if (ripple != null) updatePlacement();
+    }
+
+    private void updatePlacement() {
+        final int space = dp(WIDTH_DP) - dp(PILL_WIDTH_DP);
+        final int start = Math.max(0, Math.min(space, Math.round(space / 2f) + opticalShift));
+        final int end = space - start;
+        final boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+        final int left = rtl ? end : start;
+        final int right = rtl ? start : end;
+        ripple.setDrawable(0, new InsetDrawable(pill, left, dp(9), right, dp(9)));
+        setPadding(left, 0, right, 0); // The ripple, pill and speed label share the same center.
     }
 
     void setPalette(PlayerColors colors) {

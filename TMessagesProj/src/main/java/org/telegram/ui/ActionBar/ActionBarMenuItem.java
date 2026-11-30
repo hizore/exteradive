@@ -65,6 +65,8 @@ import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.view.WindowInsetsCompat;
 
+import app.exteraless.appearance.GlassMenuHelper;
+import app.exteraless.appearance.SnapshotFrostDrawable;
 import app.exteraless.components.ActionRow;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -941,6 +943,17 @@ public class ActionBarMenuItem extends FrameLayout {
 
     @Nullable
     private Utilities.Callback0Return<SimpleActionBarMenuOverlay> subMenuOverlayProvider;
+    private Utilities.CallbackReturn<View, SnapshotFrostDrawable> subMenuFrostFactory;
+
+    /** The owner is the view that actually paints the visible menu (overlay or popup window). */
+    public void setSubMenuFrostFactory(Utilities.CallbackReturn<View, SnapshotFrostDrawable> factory) {
+        subMenuFrostFactory = factory;
+    }
+
+    @Nullable
+    SnapshotFrostDrawable createSubMenuFrost(View owner) {
+        return subMenuFrostFactory == null ? null : subMenuFrostFactory.run(owner);
+    }
 
     /**
      * Brings the sub items up to date, as before the menu is shown: for a copy of them in a menu of another button
@@ -1088,7 +1101,11 @@ public class ActionBarMenuItem extends FrameLayout {
             popupLayout.setTopView(null);
         }
 
-        if (subMenuFactory != null) {
+        final SnapshotFrostDrawable frost = createSubMenuFrost(popupLayout);
+        if (frost != null) {
+            GlassMenuHelper.setMenuSurface(popupLayout, frost);
+            GlassMenuHelper.applyToGaps(popupLayout, 0);
+        } else if (subMenuFactory != null) {
             ItemOptions.setGapBackgroundColor(popupLayout, Theme.multAlpha(getThemedColor(Theme.key_actionBarDefaultSubmenuItem), 0.06f));
         }
 
@@ -1117,6 +1134,7 @@ public class ActionBarMenuItem extends FrameLayout {
             return false;
         });
         popupWindow.setOnDismissListener(() -> {
+            if (frost != null) GlassMenuHelper.setMenuSurface(popupLayout, null);
             onDismiss();
             if (subMenuDelegate != null) {
                 subMenuDelegate.onHideSubMenu();

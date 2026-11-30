@@ -146,6 +146,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     public static final int MEDIA_TYPE_RICH = 13;
     private final HashMap<String, ArrayList<DelayedMessage>> delayedMessages = new HashMap<>();
     private final SparseArray<MessageObject> unsentMessages = new SparseArray<>();
+    private final SparseArray<Runnable> sentContinuations = new SparseArray<>();
     private final SparseArray<TLRPC.Message> sendingMessages = new SparseArray<>();
     private final SparseArray<TLRPC.Message> editingMessages = new SparseArray<>();
     private final SparseArray<TLRPC.Message> uploadMessages = new SparseArray<>();
@@ -658,6 +659,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         public boolean isLivePhoto;
         public boolean discardLivePhoto;
         public boolean canDeleteAfter;
+        public String editorCachePath;
         public boolean forceImage;
         public boolean updateStickersOrder;
         public boolean hasMediaSpoilers;
@@ -999,6 +1001,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     public void cleanup() {
         delayedMessages.clear();
         unsentMessages.clear();
+        sentContinuations.clear();
         sendingMessages.clear();
         editingMessages.clear();
         sendingMessagesIdDialogs.clear();
@@ -1601,6 +1604,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             }
             dialogId = object.getDialogId();
             messageIds.add(object.getId());
+            sentContinuations.remove(object.getId());
             if (object.isQuickReply()) {
                 topicId = object.getQuickReplyId();
             }
@@ -1792,6 +1796,11 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     protected void processSentMessage(int id) {
+        Runnable continuation = sentContinuations.get(id);
+        if (continuation != null) {
+            sentContinuations.remove(id);
+            continuation.run();
+        }
         int prevSize = unsentMessages.size();
         unsentMessages.remove(id);
         if (prevSize != 0 && unsentMessages.size() == 0) {
@@ -4598,7 +4607,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         TL_iv.RichMessage richMessage = sendMessageParams.richMessage;
 
         boolean canSendGames = sendMessageParams.canSendGames;
-        boolean canUsePangu = sendMessageParams.canUsePangu == null ? NaConfig.INSTANCE.getEnablePanguOnSending().Bool() : sendMessageParams.canUsePangu;
+        boolean canUsePangu = !sendMessageChatArguments.preserveTextSpacing && (sendMessageParams.canUsePangu == null ? NaConfig.INSTANCE.getEnablePanguOnSending().Bool() : sendMessageParams.canUsePangu);
 
         if (sendMessageChatArguments.welcomeMessageChatId != 0) {
             peer = -sendMessageChatArguments.welcomeMessageChatId;
@@ -5462,6 +5471,14 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 reply = null;
             }
             newMsgObj = new MessageObject(currentAccount, newMsg, reply, true, true);
+            if (sendMessageChatArguments.afterOrderedSend != null) {
+                final TLRPC.Message tracked = newMsg;
+                sentContinuations.put(tracked.id, () -> {
+                    if (tracked.send_state == MessageObject.MESSAGE_SEND_STATE_SENT) {
+                        sendMessageChatArguments.afterOrderedSend.run();
+                    }
+                });
+            }
             newMsgObj.sendAnimationData = sendAnimationData;
             newMsgObj.wasJustSent = true;
             newMsgObj.sentHighQuality = sendMessageParams.sendingHighQuality;
@@ -5653,6 +5670,12 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                             StarsController.getInstance(currentAccount).beforeSendingMessage(newMsgObj);
                         }
                         performSendMessageRequest(reqSend, newMsgObj, null, null, parentObject, params, scheduleDate != 0);
+                        // A plain cloud text already submitted with invokeAfter can be followed
+                        // immediately, including offline. Deferred requests finish via processSentMessage.
+                        if (sendMessageChatArguments.afterOrderedSend != null && payStars == 0 && newMsg.reqId != 0) {
+                            sentContinuations.remove(newMsg.id);
+                            sendMessageChatArguments.afterOrderedSend.run();
+                        }
                         if (retryMessageObject == null) {
                             getMediaDataController().cleanDraft(peer, replyToTopMsg != null ? replyToTopMsg.getId() : 0, false);
                         }
@@ -11221,7 +11244,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         }
 
                         boolean isWebP = false;
-                        if (tempPath != null && info.ttl <= 0 && (tempPath.endsWith(".gif") || (isWebP = tempPath.endsWith(".webp")))) {
+                        if (!info.forceImage && tempPath != null && info.ttl <= 0 && (tempPath.endsWith(".gif") || (isWebP = tempPath.endsWith(".webp")))) {
                             if (media.size() <= 1 && (!isWebP || shouldSendWebPAsSticker(tempPath, null)) && TextUtils.isEmpty(info.caption)) {
                                 continue;
                             } else {
@@ -11229,7 +11252,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                             }
                         } else if (ImageLoader.shouldSendImageAsDocument(info.path, info.uri)) {
                             continue;
-                        } else if (tempPath == null && info.uri != null) {
+                        } else if (!info.forceImage && tempPath == null && info.uri != null) {
                             if (MediaController.isGif(info.uri) || (isWebP = MediaController.isWebp(info.uri))) {
                                 if (media.size() <= 1 && (!isWebP || shouldSendWebPAsSticker(null, info.uri)) && TextUtils.isEmpty(info.caption)) {
                                     continue;
@@ -11277,9 +11300,6 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                             worker.sync = new CountDownLatch(1);
                             mediaSendThreadPool.execute(() -> {
                                 worker.photo = accountInstance.getSendMessagesHelper().generatePhotoSizes(null, info.path, info.uri, info.highQuality);
-                                if (isEncrypted && info.canDeleteAfter) {
-                                    new File(info.path).delete();
-                                }
                                 worker.sync.countDown();
                             });
                         }
@@ -11932,12 +11952,15 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                 }
                                 if (photo == null) {
                                     photo = accountInstance.getSendMessagesHelper().generatePhotoSizes(info.path, info.uri);
-                                    if (isEncrypted && info.canDeleteAfter) {
-                                        new File(info.path).delete();
-                                    }
                                 }
                             }
                             if (photo != null) {
+                                // Upload uses the generated photo sizes. A document fallback below still needs its source.
+                                String secretSource = isEncrypted && info.canDeleteAfter ? info.path : null;
+                                if (secretSource != null) new File(secretSource).delete();
+                                if (info.editorCachePath != null && !info.editorCachePath.equals(secretSource)) {
+                                    new File(info.editorCachePath).delete();
+                                }
                                 final TLRPC.TL_photo photoFinal = photo;
                                 final String parentFinal = parentObject;
                                 final HashMap<String, String> params = new HashMap<>();

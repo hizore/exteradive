@@ -154,7 +154,6 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
         drawerWidth = calculateDrawerWidth();
 
         drawerPanel = new FrameLayout(context);
-        applyDrawerBackground();
         drawerPanel.setTranslationX(-drawerWidth);
         addView(drawerPanel, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.LEFT));
         final FrameLayout.LayoutParams panelParams = (FrameLayout.LayoutParams) drawerPanel.getLayoutParams();
@@ -172,6 +171,7 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
         content.addView(headerView, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, AndroidUtilities.dp(160.0f)));
 
         accountPickerView = new DrawerAccountPickerView(context);
+        applyDrawerBackground();
         content.addView(accountPickerView, new LinearLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         menuView = new DrawerMenuView(context);
@@ -751,6 +751,7 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
         // (после скролла списка чатов или смены ползунков в настройках) всегда
         // берётся свежий кадр с актуальными настройками блюра и непрозрачности.
         lastSnapshot = null;
+        accountPickerView.setMenuBackdrop(null);
         lazyCaptureAttempted = false;
     }
 
@@ -1048,6 +1049,7 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
         final boolean blurOn = xyz.nextalone.nagram.NaConfig.INSTANCE.getBlurSidePanel().Bool();
         if (!blurOn) {
             drawerFrost = null;
+            accountPickerView.setMenuBackdrop(null);
             drawerPanel.setBackgroundColor(drawerBg);
             return;
         }
@@ -1075,6 +1077,7 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
             .frostPanel(this, drawerBg, 0, factor)
             .setFallbackColor(Theme.multAlpha(drawerBg, factor))
             .setBitmap(lastSnapshot);
+        accountPickerView.setMenuBackdrop(lastSnapshot);
     }
 
     /** Снимает экран списка чатов под шторкой (синхронный кадр + PixelCopy окна). */

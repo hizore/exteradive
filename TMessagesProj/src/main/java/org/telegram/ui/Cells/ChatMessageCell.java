@@ -275,6 +275,7 @@ import me.vkryl.core.BitwiseUtils;
 
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.filters.ReactionFilter;
+import tw.nekomimi.nekogram.helpers.ForwardSourcePill;
 import tw.nekomimi.nekogram.helpers.MessageHelper;
 import tw.nekomimi.nekogram.helpers.TimeStringHelper;
 import tw.nekomimi.nekogram.helpers.TranscribeHelper;
@@ -2857,11 +2858,22 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         return pressedBlock != -1;
     }
 
+    public CharSequence getDisplayedCaption() {
+        return currentCaption;
+    }
+
     private MessageObject getCaptionMessageObject() {
         if (currentMessagesGroup != null && currentMessagesGroup.findCaptionMessageObject() != null) {
             return currentMessagesGroup.findCaptionMessageObject();
         }
         return currentMessageObject;
+    }
+
+    private MessageObject.TextLayoutBlocks layoutCaption(int width) {
+        // The album determines placement; the actual caption carries its own source/link spans.
+        TextPaint paint = Theme.chat_msgTextPaint;
+        CharSequence text = captionAbove ? ForwardSourcePill.forLayout(currentCaption, paint, width) : currentCaption;
+        return new MessageObject.TextLayoutBlocks(getPrimaryMessageObject(), text, paint, width);
     }
 
     private static boolean isDeletedReplyQuoteBlock(MessageObject messageObject, MessageObject.TextLayoutBlock block) {
@@ -8851,7 +8863,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     try {
                         captionFullWidth = widthForCaption;
                         widthForCaption -= getExtraTextX() * 2;
-                        captionLayout = new MessageObject.TextLayoutBlocks(getPrimaryMessageObject(), currentCaption, Theme.chat_msgTextPaint, widthForCaption);
+                        captionLayout = layoutCaption(widthForCaption);
                         captionLayout.bounceFrom(prevCaptionLayout);
                         captionWidth = captionLayout.textWidth;
                         captionHeight = captionLayout.textHeight();
@@ -9015,7 +9027,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         currentCaption = messageObject.caption;
                         if (!TextUtils.isEmpty(currentCaption)) {
                             try {
-                                captionLayout = new MessageObject.TextLayoutBlocks(getPrimaryMessageObject(), currentCaption, Theme.chat_msgTextPaint, captionFullWidth);
+                                captionLayout = layoutCaption(captionFullWidth);
                                 captionLayout.bounceFrom(prevCaptionLayout);
                                 updateSeekBarWaveformWidth(null);
                             } catch (Exception e) {
@@ -9911,7 +9923,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         try {
                             captionFullWidth = widthForCaption;
                             widthForCaption -= getExtraTextX() * 2;
-                            captionLayout = new MessageObject.TextLayoutBlocks(getPrimaryMessageObject(), currentCaption, Theme.chat_msgTextPaint, widthForCaption);
+                            captionLayout = layoutCaption(widthForCaption);
                             captionLayout.bounceFrom(prevCaptionLayout);
                             if (fixPhotoWidth) {
                                 captionWidth = captionLayout.textWidth;
@@ -10371,7 +10383,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     }
                     try {
                         captionFullWidth = widthForCaption;
-                        captionLayout = new MessageObject.TextLayoutBlocks(getPrimaryMessageObject(), currentCaption, Theme.chat_msgTextPaint, widthForCaption);
+                        captionLayout = layoutCaption(widthForCaption);
                         captionLayout.bounceFrom(prevCaptionLayout);
                         updateSeekBarWaveformWidth(null);
                     } catch (Exception e) {

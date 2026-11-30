@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
@@ -35,6 +36,7 @@ import java.util.Collections;
 import java.util.Comparator;
 
 import app.exteraless.appearance.AppearanceConfig;
+import app.exteraless.appearance.GlassMenuHelper;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ContactsController;
@@ -70,10 +72,8 @@ import tw.nekomimi.nekogram.helpers.PasscodeHelper;
  */
 public class DrawerAccountPickerView extends FrameLayout {
 
-    private static final int COLOR_KEY_BACKGROUND = Theme.key_windowBackgroundGray;
-    private static final int COLOR_KEY_SELECTOR = Theme.key_listSelector;
-    private static final int COLOR_KEY_SURFACE = Theme.key_windowBackgroundWhite;
-    private static final int COLOR_KEY_TEXT = Theme.key_windowBackgroundWhiteBlackText;
+    private static final int COLOR_KEY_SELECTOR = Theme.key_dialogButtonSelector;
+    private static final int COLOR_KEY_TEXT = Theme.key_actionBarDefaultSubmenuItem;
     private static final int COLOR_KEY_STATUS = Theme.key_profile_verifiedBackground;
     private static final int COLOR_KEY_ACCENT = Theme.key_featuredStickers_addButton;
     private static final int COLOR_KEY_ADD_ICON = Theme.key_featuredStickers_buttonText;
@@ -89,12 +89,9 @@ public class DrawerAccountPickerView extends FrameLayout {
     private final FrameLayout clipWrapper;
     private final ItemTouchHelper itemTouchHelper;
 
-    private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint clipMaskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint topGradientPaint = new Paint();
     private final Paint bottomGradientPaint = new Paint();
-    private final RectF bgRect = new RectF();
-    private final float cornerRadius = AndroidUtilities.dp(16.0f);
+    private final float cornerRadius = AndroidUtilities.dp(GlassMenuHelper.MENU_RADIUS_DP);
 
     private LinearGradient topGradient;
     private LinearGradient bottomGradient;
@@ -111,19 +108,12 @@ public class DrawerAccountPickerView extends FrameLayout {
         super(context);
         expanded = MessagesController.getGlobalMainSettings().getBoolean("accountsShown", true);
 
-        clipMaskPaint.setStyle(Paint.Style.FILL);
-        clipMaskPaint.setColor(0xff000000);
-        clipMaskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
         topGradientPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
         bottomGradientPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
 
         clipWrapper = new FrameLayout(context) {
             @Override
             protected void dispatchDraw(Canvas canvas) {
-                bgPaint.setColor(Theme.getColor(COLOR_KEY_BACKGROUND));
-                bgRect.set(0.0f, 0.0f, getWidth(), getHeight());
-                canvas.drawRoundRect(bgRect, cornerRadius, cornerRadius, bgPaint);
-
                 final int save = canvas.saveLayer(0.0f, 0.0f, getWidth(), getHeight(), null);
                 super.dispatchDraw(canvas);
 
@@ -151,7 +141,6 @@ public class DrawerAccountPickerView extends FrameLayout {
                     bottomGradientPaint.setAlpha((int) (bottomAlpha * 255.0f));
                     canvas.drawRect(0.0f, getHeight() - fade, getWidth(), getHeight(), bottomGradientPaint);
                 }
-                canvas.drawRoundRect(bgRect, cornerRadius, cornerRadius, clipMaskPaint);
                 canvas.restoreToCount(save);
             }
 
@@ -336,9 +325,12 @@ public class DrawerAccountPickerView extends FrameLayout {
     }
 
     public void updateColors() {
-        bgPaint.setColor(Theme.getColor(COLOR_KEY_BACKGROUND));
-        invalidate();
         adapter.notifyDataSetChanged();
+    }
+
+    void setMenuBackdrop(Bitmap drawerSnapshot) {
+        clipWrapper.setBackground(GlassMenuHelper.menuSurface(clipWrapper, Theme.getColor(Theme.key_chat_inBubble))
+                .setBitmap(drawerSnapshot));
     }
 
     public void updateUnreadCounters() {
@@ -485,12 +477,12 @@ public class DrawerAccountPickerView extends FrameLayout {
     }
 
     private static Drawable createAccountItemRippleDrawable() {
-        return Theme.createRadSelectorDrawable(Theme.getColor(COLOR_KEY_SELECTOR), 12, 12);
+        return Theme.createRadSelectorDrawable(Theme.getColor(COLOR_KEY_SELECTOR), GlassMenuHelper.MENU_RADIUS_DP, GlassMenuHelper.MENU_RADIUS_DP);
     }
 
     private static Drawable createSelectedAccountBackgroundDrawable() {
-        return Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(12.0f),
-                Theme.getColor(COLOR_KEY_SURFACE), Theme.getColor(COLOR_KEY_SELECTOR));
+        return Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(GlassMenuHelper.MENU_RADIUS_DP),
+                Theme.multAlpha(Theme.getColor(COLOR_KEY_TEXT), .06f), Theme.getColor(COLOR_KEY_SELECTOR));
     }
 
     // ---- строка аккаунта ----
@@ -521,8 +513,8 @@ public class DrawerAccountPickerView extends FrameLayout {
             addView(avatarView, LayoutHelper.createFrame(34, 34.0f, Gravity.LEFT | Gravity.CENTER_VERTICAL, 8.0f, 0.0f, 0.0f, 0.0f));
 
             nameView = new SimpleTextView(context);
-            nameView.setTextSize(15);
-            nameView.setTypeface(AndroidUtilities.bold());
+            nameView.setTextSize(16);
+            nameView.setTypeface(AndroidUtilities.regular());
             nameView.setTextColor(Theme.getColor(COLOR_KEY_TEXT));
             nameView.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
             nameView.setEllipsizeByGradient(true);
@@ -651,8 +643,8 @@ public class DrawerAccountPickerView extends FrameLayout {
             addView(imageView, LayoutHelper.createLinear(34, 34, Gravity.CENTER_VERTICAL, 8, 0, 0, 0));
 
             textView = new SimpleTextView(context);
-            textView.setTextSize(15);
-            textView.setTypeface(AndroidUtilities.bold());
+            textView.setTextSize(16);
+            textView.setTypeface(AndroidUtilities.regular());
             textView.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
             textView.setText(LocaleController.getString(R.string.AddAccount));
             addView(textView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT,

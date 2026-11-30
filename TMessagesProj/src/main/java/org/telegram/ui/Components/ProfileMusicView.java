@@ -52,11 +52,13 @@ public class ProfileMusicView extends View {
     private Text author, title;
     private ProfileMusicView trailingView;
     private ProfileMusicView leadingView;
+    private boolean equalWidths;
 
     // The two pills share a centered row and the same profile/blur animation state.
-    public void setTrailingView(ProfileMusicView view) {
+    public void setTrailingView(ProfileMusicView view, boolean equalWidths) {
         trailingView = view;
         view.leadingView = this;
+        this.equalWidths = view.equalWidths = equalWidths;
         invalidate();
         view.invalidate();
     }
@@ -105,7 +107,7 @@ public class ProfileMusicView extends View {
                 MeasureSpec.EXACTLY
             ),
             MeasureSpec.makeMeasureSpec(
-                dp(37),
+                dp(getPillHeightDp() + 20),
                 MeasureSpec.EXACTLY
             )
         );
@@ -231,13 +233,14 @@ public class ProfileMusicView extends View {
 
     /** The pill on glass, see {@link ProfileButtonsGlass#actionsFactory}. */
     public void setGlassFactory(@Nullable BlurredBackgroundDrawableViewFactory factory) {
-        if (trailingView != null) trailingView.setGlassFactory(factory);
+        // The trailing wallet chip has its own opaque tonal surface.
         glass = factory != null ? factory.create(this, ProfileButtonsGlass.NO_COLORS) : null;
         glassRadius = 0;
         invalidate();
     }
 
     private float currentHeight;
+    private boolean centeredRow;
 
     @Override
     public void setAlpha(float alpha) {
@@ -245,15 +248,16 @@ public class ProfileMusicView extends View {
         if (trailingView != null) trailingView.setAlpha(alpha);
     }
 
-    protected boolean isOnProfilePhoto() {
-        return parentExpanded >= 0.8f;
+    public void updatePosition(float rowTop, float newHeight, boolean centeredRow) {
+        if (trailingView != null) trailingView.updatePosition(rowTop, newHeight, centeredRow);
+        this.centeredRow = centeredRow;
+        currentHeight = newHeight;
+        setTranslationY(rowTop + (centeredRow ? (newHeight - dp(getPillHeightDp() + 20)) / 2f : -dp(12)));
+        invalidate();
     }
 
-    public void updatePosition(float y, float newHeight) {
-        if (trailingView != null) trailingView.updatePosition(y, newHeight);
-        currentHeight = newHeight;
-        setTranslationY(y - dp(12));
-        invalidate();
+    private float visibleFraction() {
+        return Utilities.clamp01(currentHeight / dp(getPillHeightDp() + 4));
     }
 
     private boolean longPressed;
@@ -267,16 +271,16 @@ public class ProfileMusicView extends View {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
-        final float alpha = Utilities.clamp01((currentHeight) / dp(21));
+        final float alpha = visibleFraction();
         if (alpha <= 0) return false;
         if (event.getAction() == MotionEvent.ACTION_DOWN) {
             longPressed = false;
-            bounce.setPressed(rect.contains(event.getX(), event.getY()));
+            bounce.setPressed(containsButton(rect, event.getX(), event.getY()));
             if (bounce.isPressed() && isLongClickable()) {
                 postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout());
             }
         } else if (event.getAction() == MotionEvent.ACTION_MOVE && bounce.isPressed()) {
-            if (!rect.contains(event.getX(), event.getY())) {
+            if (!containsButton(rect, event.getX(), event.getY())) {
                 bounce.setPressed(false);
                 removeCallbacks(longPressRunnable);
             }
@@ -327,13 +331,22 @@ public class ProfileMusicView extends View {
         return dp(16) + getContentWidth(maxWidth);
     }
 
+    protected int getPillHeightDp() {
+        return 17;
+    }
+
+    protected boolean containsButton(RectF bounds, float x, float y) {
+        return bounds.contains(x, y);
+    }
+
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         if (this.author == null || this.title == null) return;
 
-        final float alpha = Utilities.clamp01((currentHeight) / dp(21));
+        final float alpha = visibleFraction();
         final float scale = bounce.getScale(0.02f);
         if (alpha <= 0) {
+            rect.setEmpty();
             if (glass != null) {
                 glass.setAlpha(0);
             }
@@ -345,24 +358,45 @@ public class ProfileMusicView extends View {
 
         float containerWidth;
         float left;
+        float contentInset = dp(8);
         if (hasVisibleCompanion()) {
             ProfileMusicView leading = leadingView != null ? leadingView : this;
             ProfileMusicView trailing = trailingView != null ? trailingView : this;
-            // Reserve the balance first so long song titles cannot push it offscreen.
-            float trailingWidth = trailing.getPillWidth(maxWidth / 2f);
-            float leadingWidth = leading.getPillWidth(Math.max(0, maxWidth - trailingWidth - dp(6)));
-            left = (getWidth() - leadingWidth - dp(6) - trailingWidth) / 2f;
-            containerWidth = leadingView != null ? trailingWidth : leadingWidth;
-            if (leadingView != null) left += leadingWidth + dp(6);
+            if (equalWidths) {
+                float gap = dp(8), limit = Math.max(0, (maxWidth - gap) / 2f);
+                float a = leading.getPillWidth(limit), b = trailing.getPillWidth(limit);
+                containerWidth = Math.min(limit, Math.max(a, b));
+                left = leading == this ? (getWidth() - gap) / 2f - containerWidth : (getWidth() + gap) / 2f;
+                contentInset += (containerWidth - (leading == this ? a : b)) / 2f;
+            } else {
+                // Reserve the balance first so long song titles cannot push it offscreen.
+                float trailingWidth = trailing.getPillWidth(Math.max(maxWidth / 2f, maxWidth - dp(104)));
+                float leadingWidth = leading.getPillWidth(Math.max(0, maxWidth - trailingWidth - dp(6)));
+                left = (getWidth() - leadingWidth - dp(6) - trailingWidth) / 2f;
+                containerWidth = leadingView != null ? trailingWidth : leadingWidth;
+                if (leadingView != null) left += leadingWidth + dp(6);
+            }
         } else {
             containerWidth = getPillWidth(maxWidth);
             left = (getWidth() - containerWidth) / 2f;
         }
 
-        rect.set(left, dp(10), left + containerWidth, dp(10) + dp(17) * alpha);
+        final float height = dp(getPillHeightDp()) * alpha;
+        final float top = centeredRow ? (getHeight() - height) / 2f : dp(10);
+        rect.set(left, top, left + containerWidth, top + height);
         canvas.save();
         canvas.scale(scale, scale, rect.centerX(), getHeight() / 2f);
 
+        drawPillBackground(canvas, rect, alpha);
+        clipPath.rewind();
+        clipPath.addRoundRect(rect, rect.height() / 2f, rect.height() / 2f, Path.Direction.CW);
+        canvas.clipPath(clipPath);
+        canvas.translate(rect.left + contentInset, 0);
+        drawContent(canvas, alpha);
+        canvas.restore();
+    }
+
+    protected void drawPillBackground(Canvas canvas, RectF rect, float alpha) {
         if (glass != null) {
             final float radius = rect.height() / 2f;
             if (glassRadius != radius) {
@@ -395,17 +429,5 @@ public class ProfileMusicView extends View {
                 canvas.drawRoundRect(rect, rect.height() / 2f, rect.height() / 2f, shaderPaint);
             }
         }
-
-        clipPath.rewind();
-        clipPath.addRoundRect(rect, rect.height() / 2f, rect.height() / 2f, Path.Direction.CW);
-
-        canvas.save();
-        canvas.clipPath(clipPath);
-        canvas.translate(rect.left + dp(8), 0);
-        drawContent(canvas, alpha);
-
-        canvas.restore();
-
-        canvas.restore();
     }
 }

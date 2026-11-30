@@ -87,6 +87,8 @@ import org.telegram.ui.Stories.recorder.HintView2;
 import java.lang.ref.WeakReference;
 import java.util.HashSet;
 
+import app.exteraless.appearance.GlassMenuHelper;
+
 public class ItemOptions {
 
     public static ItemOptions makeOptions(@NonNull BaseFragment fragment, @NonNull View scrimView) {
@@ -1266,6 +1268,13 @@ public class ItemOptions {
         return layout;
     }
 
+    public ItemOptions setMessageMenuStyle() {
+        if (fragment != null && layout instanceof ActionBarPopupWindow.ActionBarPopupWindowLayout popup) {
+            GlassMenuHelper.stylePopupMenu(popup, fragment);
+        }
+        return this;
+    }
+
     public ItemOptions setBlurBackgroundForSwipeback(BlurredBackgroundDrawableViewFactory factory, BlurredBackgroundProvider colorProvider, boolean multiwindow) {
         if (linearLayout != null) {
             linearLayout.setBackground(factory.create(linearLayout, multiwindow)
@@ -2191,7 +2200,7 @@ public class ItemOptions {
                             layout.invalidate();
                         }
                     }
-                });
+                }, () -> scrimView.setAlpha(1.0f));
             }
         }
 

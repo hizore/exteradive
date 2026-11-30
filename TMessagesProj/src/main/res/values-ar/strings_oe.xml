@@ -8,6 +8,9 @@
     <string name="OpenExteraAppearance">المظهر</string>
     <string name="OpenExteraOther">أخرى</string>
     <string name="OpenExteraLinks">الروابط</string>
+    <string name="OpenExteraIconAuthor">مصمم الأيقونات</string>
+    <string name="OpenExteraChannelManagement">إدارة القناة</string>
+    <string name="OpenExteraGroupManagement">إدارة المجموعة</string>
     <string name="OpenExteraSource">الشيفرة المصدرية</string>
     <string name="QrTitleLink">رابط</string>
     <string name="QrTitleWifi">شبكة Wi-Fi</string>

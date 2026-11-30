@@ -1,6 +1,10 @@
 package org.telegram.ui;
 
 import tw.nekomimi.nekogram.utils.ShareUtil;
+import app.exteraless.appearance.ProfileBackdrop;
+import app.exteraless.appearance.GradientColorSheet;
+import app.exteraless.appearance.GradientStops;
+import app.exteraless.player.PlayerColors;
 import app.exteraless.debug.EnergyProfiler;
 import app.exteraless.debug.JankProfiler;
 import app.exteraless.settings.OpenExteraSettingsActivity;
@@ -140,6 +144,7 @@ import org.telegram.ui.Components.UndoView;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.Components.blur3.GlassOutlineStyle;
+import org.telegram.ui.Components.blur3.utils.Blur3Utils;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.ui.Components.voip.VoIPHelper;
 import org.telegram.ui.Stars.StarsController;
@@ -187,6 +192,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     private SizeNotifierFrameLayout contentView;
     private UniversalRecyclerView listView;
+    private ProfileBackdrop portraitBackdrop;
+    private TextView gradientButton;
+    private PlayerColors gradientButtonColors;
+    private int gradientButtonSeed, automaticGradientSeed;
 
     private ActionBarMenuItem searchItem, otherItem;
     private String query;
@@ -254,6 +263,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
     @Override
     public void onResume() {
         super.onResume();
+        updatePortraitBackdrop();
         Bulletin.Delegate delegate = new Bulletin.Delegate() {
             @Override
             public int getTopOffset(int tag) {
@@ -310,7 +320,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 super.dispatchDraw(canvas);
                 glassEngine.invalidate();
                 if (!hasMainTabs) {
-                    AndroidUtilities.drawNavigationBarProtection(canvas, this, getThemedColor(Theme.key_windowBackgroundWhite), navigationBarHeight);
+                    AndroidUtilities.drawNavigationBarProtection(canvas, this, portraitBackdrop.getBottomColor(), navigationBarHeight);
                 }
             }
 
@@ -323,7 +333,20 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                     FileLog.e(e);
                 }
             }
+
+            @Override
+            public void addColorKeys(HashSet<Integer> colors) {
+                super.addColorKeys(colors);
+                colors.add(Theme.key_windowBackgroundGray);
+                colors.add(Theme.key_windowBackgroundWhite);
+                colors.add(Theme.key_windowBackgroundWhiteBlackText);
+                colors.add(Theme.key_windowBackgroundWhiteGrayText);
+                colors.add(Theme.key_featuredStickers_addButton);
+                colors.add(Theme.keys_avatar_background[AvatarDrawable.getColorIndex(getUserConfig().getClientUserId())]);
+            }
         };
+        portraitBackdrop = new ProfileBackdrop();
+        contentView.setBackground(portraitBackdrop);
 
         simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
         leftButtonIsBack = true; // the view may be rebuilt (theme, language): checkUi_menuItems swaps it to QR again
@@ -386,10 +409,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         search.loadFaqWebPage();
 
         listView = new UniversalRecyclerView(this, this::fillItems, this::onClick, this::onLongClick);
-        listView.setCaptureSectionsDecoratorAllowed(true);
         listView.adapter.setApplyBackground(false);
-        listView.setSections();
-        listView.setSectionsDrawBackground(true);
+        listView.setBackground(null);
         BaseFragmentSimpleGlass.setListViewParams(listView, 0, 0, dp(12), additionNavigationBarHeight + miniPlayerPadding);
         listView.setClipToPadding(false);
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
@@ -507,20 +528,41 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         contentView.addView(cameraButton, contentView.indexOfChild(avatarGooey) + 1, LayoutHelper.createFrame(34, 34, Gravity.LEFT | Gravity.TOP));
 
         titleView = new TextView(context);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
         titleView.setTypeface(AndroidUtilities.bold());
         titleView.setGravity(Gravity.CENTER);
         titleView.setSingleLine();
         titleView.setEllipsize(TextUtils.TruncateAt.END);
-        topView.addView(titleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 16, 138.333f - 12, 16, 0));
 
         subtitleView = new TextView(context);
-        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         subtitleView.setTypeface(AndroidUtilities.regular());
         subtitleView.setGravity(Gravity.CENTER);
         subtitleView.setSingleLine();
         subtitleView.setEllipsize(TextUtils.TruncateAt.END);
-        topView.addView(subtitleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 168 - 12, 0, 0));
+
+        final LinearLayout identity = new LinearLayout(context);
+        identity.setOrientation(LinearLayout.VERTICAL);
+        identity.addView(titleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        identity.addView(subtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 2, 0, 0));
+        gradientButtonColors = null;
+        gradientButton = new TextView(context);
+        gradientButton.setText(getString(R.string.OEGradientColor));
+        gradientButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        gradientButton.setTypeface(AndroidUtilities.bold());
+        gradientButton.setGravity(Gravity.CENTER);
+        gradientButton.setMinimumHeight(dp(48));
+        gradientButton.setPadding(dp(16), dp(6), dp(16), dp(6));
+        Drawable paletteIcon = context.getResources().getDrawable(R.drawable.baseline_palette_24).mutate();
+        paletteIcon.setBounds(0, 0, dp(20), dp(20));
+        gradientButton.setCompoundDrawablesRelative(paletteIcon, null, null, null);
+        gradientButton.setCompoundDrawablePadding(dp(8));
+        gradientButton.setOnClickListener(v -> GradientColorSheet.show(this, GradientColorSheet.Target.SETTINGS, 0,
+                automaticGradientSeed, this::updatePortraitBackdrop));
+        identity.addView(gradientButton, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 8, 0, 0));
+        topView.setMinimumHeight(dp(192));
+        topView.addView(identity, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
+                Gravity.TOP, 16, 126, 16, 16));
 
         versionView = new TextView(context);
         versionView.setTypeface(AndroidUtilities.regular());
@@ -548,6 +590,20 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
         ViewCompat.setOnApplyWindowInsetsListener(contentView, this::onApplyWindowInsets);
         return fragmentView = contentView;
+    }
+
+    @Override
+    protected void onViewCreated(View view) {
+        super.onViewCreated(view);
+        // The simple glass setup normally chooses bitmap masks that fill the gaps with solid gray.
+        // Draw and clip real section cards, like in profiles, so the wash shows through.
+        listView.setCaptureSectionsDecoratorAllowed(true, true);
+        listView.setSections();
+        getBaseSimpleGlass().setCapture((canvas, position) -> {
+            portraitBackdrop.setBounds(0, 0, contentView.getWidth(), contentView.getHeight());
+            portraitBackdrop.draw(canvas);
+            Blur3Utils.captureRelativeParent(listView, canvas, position, listView, contentView);
+        });
     }
 
     @Override
@@ -601,24 +657,26 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         avatarView.setImage(null, null, ImageLocation.getForUserOrChat(currentAccount, user, ImageLocation.TYPE_BIG), "90_90", ImageLocation.getForUserOrChat(currentAccount, user, ImageLocation.TYPE_SMALL), "50_50", avatarDrawable, user);
         titleView.setText(UserObject.getUserName(user));
         final StringBuilder sb = new StringBuilder();
-        if (!NekoConfig.hidePhone.Bool() && user != null) {
+        if (!NekoConfig.hidePhone.Bool() && user != null && !TextUtils.isEmpty(user.phone)) {
             sb.append(PhoneFormat.getInstance().format("+" + user.phone));
         }
         final String username = UserObject.getPublicUsername(user);
-        if (username != null) {
-            sb.append(NekoConfig.hidePhone.Bool() ? "@" : " • @").append(username);
+        if (!TextUtils.isEmpty(username)) {
+            if (sb.length() > 0) sb.append(" • ");
+            sb.append('@').append(username);
         }
         subtitleView.setText(sb);
+        subtitleView.setVisibility(sb.length() > 0 ? View.VISIBLE : View.GONE);
 
         versionView.setText(getVersionName());
+        updatePortraitBackdrop();
     }
 
 
     private int lastNavigationBarColor;
 
     public void updateColors() {
-        titleView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
-        subtitleView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+        updatePortraitBackdrop();
         searchItem.updateColor();
 
         final int navigationBarColor = getThemedColor(Theme.key_windowBackgroundWhite);
@@ -628,6 +686,42 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         }
 
         listView.invalidate();
+    }
+
+    private void updatePortraitBackdrop() {
+        if (portraitBackdrop == null || titleView == null || subtitleView == null) return;
+        final TLRPC.User user = getUserConfig().getCurrentUser();
+        final boolean dark = Theme.isCurrentThemeDark();
+        final MessagesController.PeerColors colors = getMessagesController().profilePeerColors;
+        MessagesController.PeerColor peer = user != null ? MessagesController.PeerColor.fromCollectible(user.emoji_status) : null;
+        if (peer == null && user != null && colors != null) {
+            peer = colors.getColor(UserObject.getProfileColorId(user));
+        }
+        final int base = getThemedColor(Theme.key_windowBackgroundGray) | 0xff000000;
+        final int accent = AvatarDrawable.getProfileColorForId(getUserConfig().getClientUserId(), getResourceProvider()) | 0xff000000;
+        final int edge = getThemedColor(Theme.key_featuredStickers_addButton) | 0xff000000;
+        int foreground = getThemedColor(Theme.key_windowBackgroundWhiteBlackText);
+        automaticGradientSeed = peer != null ? peer.getBgColor1(dark) | 0xff000000 : accent;
+        final GradientStops custom = GradientColorSheet.Target.SETTINGS.read(currentAccount, 0);
+        if (custom.seed() == 0) {
+            portraitBackdrop.setPalette(base, base, accent, edge, automaticGradientSeed,
+                    peer != null ? peer.getBgColor2(dark) | 0xff000000 : accent, peer != null ? 1f : 0f, foreground);
+        } else {
+            foreground |= 0xff000000;
+            portraitBackdrop.setCustomPalette(base, custom, foreground);
+        }
+
+        final int seed = custom.seed() == 0 ? automaticGradientSeed : custom.seed();
+        if (gradientButton != null && (gradientButtonColors == null || gradientButtonSeed != seed || gradientButtonColors.dark != dark)) {
+            gradientButtonSeed = seed;
+            gradientButtonColors = PlayerColors.fromSeed(seed, dark);
+            gradientButton.setBackground(Theme.createRadSelectorDrawable(gradientButtonColors.primaryContainer, gradientButtonColors.ripple(), 24, 24));
+            gradientButton.setTextColor(gradientButtonColors.onPrimaryContainer);
+            gradientButton.getCompoundDrawablesRelative()[0].setTint(gradientButtonColors.onPrimaryContainer);
+        }
+
+        titleView.setTextColor(foreground);
+        subtitleView.setTextColor(portraitBackdrop.getReadableTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText), foreground));
     }
 
     private boolean actionBarVisible;
@@ -793,7 +887,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             return;
         }
 
-        items.add(UItem.asCustomShadow(topView, 200 - 12));
+        items.add(UItem.asCustomShadow(topView, LayoutHelper.WRAP_CONTENT));
 
         accountNumbers.clear();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {

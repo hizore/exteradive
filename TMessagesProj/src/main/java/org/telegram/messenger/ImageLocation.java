@@ -19,6 +19,10 @@ public class ImageLocation {
     public TLRPC.TL_fileLocationToBeDeprecated location;
 
     public String path;
+    // Decode hint only: the unfiltered grid cell and its warmup must share the existing path key.
+    public int galleryThumbSize;
+    long galleryMediaId;
+    boolean galleryVideo;
 
     public SecureDocument secureDocument;
 
@@ -62,6 +66,18 @@ public class ImageLocation {
         imageLocation.path = path;
         imageLocation.imageType = FileLoader.IMAGE_TYPE_ANIMATION;
         return imageLocation;
+    }
+
+    public static ImageLocation getForGalleryThumb(MediaController.PhotoEntry entry, int itemPx) {
+        if (entry.path == null) return null;
+        boolean video = entry.isVideo && !entry.isLivePhoto();
+        ImageLocation location = getForPath((video ? "vthumb://" : "thumb://") + entry.imageId + ":" + entry.path);
+        if (entry.imageId > 0) {
+            location.galleryThumbSize = Math.max(1, itemPx);
+            location.galleryMediaId = entry.imageId;
+            location.galleryVideo = video;
+        }
+        return location;
     }
 
     public static ImageLocation getForSecureDocument(SecureDocument secureDocument) {

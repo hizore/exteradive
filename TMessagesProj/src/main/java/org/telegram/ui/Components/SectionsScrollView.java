@@ -52,6 +52,7 @@ public class SectionsScrollView extends ScrollView implements IBlur3Capture {
     private int bitmapSize;
     private int bitmapBackgroundColor;
     private boolean drawBackground;
+    private boolean automaticSections = true;
     private float[] sections = new float[SECTION_VALUES_COUNT * 16];
     private int sectionsCount;
     private float[] opaqueIntervals = new float[32];
@@ -107,6 +108,12 @@ public class SectionsScrollView extends ScrollView implements IBlur3Capture {
     public void setDrawBackground(boolean drawBackground) {
         if (this.drawBackground == drawBackground) return;
         this.drawBackground = drawBackground;
+        invalidate();
+    }
+
+    /** Pages with their own shaped surfaces draw them in both the scroll view and the glass capture. */
+    public void setAutomaticSections(boolean enabled) {
+        automaticSections = enabled;
         invalidate();
     }
 
@@ -213,6 +220,7 @@ public class SectionsScrollView extends ScrollView implements IBlur3Capture {
     private void collectSections() {
         sectionsCount = 0;
         children.clear();
+        if (!automaticSections) return;
         gatherChildren(contentView, 0, 0);
 
         View start = null, prev = null;

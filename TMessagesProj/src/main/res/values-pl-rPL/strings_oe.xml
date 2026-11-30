@@ -8,6 +8,9 @@
     <string name="OpenExteraAppearance">Wygląd</string>
     <string name="OpenExteraOther">Inne</string>
     <string name="OpenExteraLinks">Linki</string>
+    <string name="OpenExteraIconAuthor">Autor ikon</string>
+    <string name="OpenExteraChannelManagement">Zarządzanie kanałem</string>
+    <string name="OpenExteraGroupManagement">Zarządzanie grupą</string>
     <string name="OpenExteraSource">Kod źródłowy</string>
     <string name="QrTitleLink">Link</string>
     <string name="QrTitleWifi">Sieć Wi-Fi</string>

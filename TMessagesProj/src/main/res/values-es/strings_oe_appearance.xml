@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="OEAppearanceTitle">Apariencia</string>
+    <string name="OEGradientColor">Color del degradado</string>
+    <string name="OEProfileGradient">Degradado del perfil</string>
+    <string name="OESettingsGradient">Degradado de los ajustes</string>
+    <string name="OEGradientCustom">Elegir un color personalizado</string>
+    <string name="OEGradient">Degradado</string>
+    <string name="OEGradientPoint">Punto %1$d</string>
+    <string name="OEGradientMove">Arrastra un punto para moverlo. Elige su color debajo.</string>
+    <string name="OEGradientAddPoint">Añadir un punto</string>
+    <string name="OEGradientRemovePoint">Quitar el punto seleccionado</string>
     <string name="OEAppearanceAvatarCorners">Esquinas de los avatares</string>
     <string name="OEAppearanceAvatarCornersLeft">Cuadrada</string>
     <string name="OEAppearanceAvatarCornersRight">Círculo</string>

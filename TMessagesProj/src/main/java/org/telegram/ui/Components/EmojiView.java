@@ -2394,7 +2394,7 @@ public class EmojiView extends FrameLayout implements
                 }
                 StickerEmojiCell cell = (StickerEmojiCell) view;
                 if (cell.getSticker() != null && MessageObject.isPremiumSticker(cell.getSticker()) && !AccountInstance.getInstance(currentAccount).getUserConfig().isPremium()) {
-                    ContentPreviewViewer.getInstance().showMenuFor(cell);
+                    ContentPreviewViewer.getInstance().showMenuFor(cell, resourcesProvider);
                     return;
                 }
                 ContentPreviewViewer.getInstance().reset();

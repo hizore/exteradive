@@ -99,6 +99,7 @@ public class ProfileActionsView extends View {
     public static final int KEY_EDIT_USERNAME = 15;
     public static final int KEY_EDIT_INFO = 16;
     public static final int KEY_SETTINGS = 17;
+    public static final int KEY_GRADIENT = 18;
 
     private boolean isApplying;
     private boolean isNotificationsEnabled;
@@ -169,12 +170,13 @@ public class ProfileActionsView extends View {
         }
     }
 
-    public void setPalette(int seed, boolean dark) {
+    public PlayerColors setPalette(int seed, boolean dark) {
         if (palette == null || paletteSeed != seed || palette.dark != dark) {
             paletteSeed = seed;
             palette = PlayerColors.fromSeed(seed, dark);
             invalidate();
         }
+        return palette;
     }
 
     @Override
@@ -543,6 +545,12 @@ public class ProfileActionsView extends View {
     public void addSettings() {
         final Action action = new Action(ActionButton.SETTINGS);
         action.key = KEY_SETTINGS;
+        actions.add(action);
+    }
+
+    public void addGradient() {
+        Action action = new Action(ActionButton.GRADIENT);
+        action.key = KEY_GRADIENT;
         actions.add(action);
     }
 
@@ -1135,7 +1143,8 @@ public class ProfileActionsView extends View {
         SET_PHOTO(R.string.ProfileActionsEditPhoto2, R.drawable.filled_profile_photo, R.drawable.outline_profile_photo),
         EDIT_USERNAME(R.string.ProfileActionsEditUsername, R.drawable.filled_profile_edit_24, R.drawable.outline_profile_edit_24),
         EDIT_INFO(R.string.ProfileActionsEditInfo, R.drawable.filled_profile_edit_24, R.drawable.outline_profile_edit_24),
-        SETTINGS(R.string.Settings, R.drawable.filled_profile_settings, R.drawable.outline_profile_settings),;
+        SETTINGS(R.string.Settings, R.drawable.filled_profile_settings, R.drawable.outline_profile_settings),
+        GRADIENT(R.string.OEGradientColor, R.drawable.baseline_palette_24, R.drawable.msg_palette);
 
         final @StringRes int title;
         final @DrawableRes int filledIcon;

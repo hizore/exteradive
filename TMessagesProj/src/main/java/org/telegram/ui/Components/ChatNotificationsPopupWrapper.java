@@ -80,7 +80,7 @@ public class ChatNotificationsPopupWrapper {
                 swipeBackLayout.closeForeground();
             });
         }
-        ActionBarMenuItem.addColoredGap(windowLayout, resourcesProvider);
+        windowLayout.addView(new ActionBarPopupWindow.GapView(context, resourcesProvider), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
 
         soundToggle = ActionBarMenuItem.addItem(windowLayout, R.drawable.msg_tone_on, LocaleController.getString(R.string.SoundOn), false, resourcesProvider);
         soundToggle.setOnClickListener(view -> {
@@ -135,7 +135,9 @@ public class ChatNotificationsPopupWrapper {
             });
         });
 
-        gap = new FrameLayout(context);
+        ActionBarPopupWindow.GapView exceptionsGap = new ActionBarPopupWindow.GapView(context, resourcesProvider);
+        exceptionsGap.setDividerVisible(false);
+        gap = exceptionsGap;
         ThemeBind.backgroundColor(gap, Theme.key_actionBarDefaultSubmenuSeparator, resourcesProvider);
         windowLayout.addView(gap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
 

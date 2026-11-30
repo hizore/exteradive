@@ -1,5 +1,7 @@
 package org.telegram.ui.Gifts;
 
+import app.exteraless.player.PlayerColors;
+
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.ilerp;
 import static org.telegram.messenger.AndroidUtilities.lerp;
@@ -123,6 +125,10 @@ import me.vkryl.android.animator.BoolAnimator;
 import tw.nekomimi.nekogram.NekoConfig;
 
 public class ProfileGiftsContainer extends FrameLayout implements NotificationCenter.NotificationCenterDelegate {
+
+    private static final int COLLECTION_ROW_DP = 48;
+    private PlayerColors collectionColors;
+    private int collectionSeed;
 
     private final BaseFragment fragment;
     private final int currentAccount;
@@ -729,7 +735,7 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
             }
 
             if (!items.isEmpty()) {
-                items.add(0, UItem.asSpace(dp(hasTabs ? 42 : 12)));
+                items.add(0, UItem.asSpace(dp(hasTabs ? COLLECTION_ROW_DP : 12)));
             }
 
             if (listView.getSpanCount() != spanCount) {
@@ -1270,7 +1276,7 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
         );
         tabsView.setPadding(dp(8), 0, dp(8), 0);
         tabsView.setClipToPadding(false);
-        tabsView.tabMarginDp = 12;
+        tabsView.tabMarginDp = 16;
         tabsView.setPreTabClick((id, pos) -> {
             resetReordering();
             if (id == -1) {
@@ -1376,7 +1382,7 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
             return true;
         });
 //        tabsView.setBackgroundColor(backgroundColor);
-        addView(tabsView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 42, Gravity.TOP));
+        addView(tabsView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, COLLECTION_ROW_DP, Gravity.TOP));
 
         ProfileActivity.Button2 button2 = new ProfileActivity.Button2(context);
         BlurredBackgroundDrawable drawable = buttonGlassFactory.create(button2, new BlurredBackgroundColorProviderThemed(resourcesProvider, Theme.key_windowBackgroundWhite));
@@ -1524,8 +1530,8 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
 
     public void updateTabsY() {
         if (tabsView == null) return;
-        final float ty = Math.min(externalPaddingTop, getTabsHeight() - dp(42));
-        final float alpha = clamp01(ilerp(ty - externalPaddingTop, -dp(42), 0));
+        final float ty = Math.min(externalPaddingTop, getTabsHeight() - dp(COLLECTION_ROW_DP));
+        final float alpha = clamp01(ilerp(ty - externalPaddingTop, -dp(COLLECTION_ROW_DP), 0));
         final float scale = lerp(0.9f, 1.0f, alpha);
         tabsView.setTranslationY(ty);
         tabsView.setScaleX(scale);
@@ -1938,9 +1944,18 @@ public class ProfileGiftsContainer extends FrameLayout implements NotificationCe
         }
     }
 
+    public void updateCollectionTabColors() {
+        int seed = fragment instanceof ProfileActivity profile ? profile.getProfilePaletteSeed() : PlayerColors.fallbackSeed(resourcesProvider);
+        boolean dark = PlayerColors.isDark(resourcesProvider);
+        if (collectionColors == null || collectionSeed != seed || collectionColors.dark != dark) {
+            collectionSeed = seed;
+            collectionColors = PlayerColors.fromSeed(seed, dark);
+            tabsView.setMaterialChips(collectionColors, -1);
+        }
+    }
+
     public void updateColors() {
-//        setBackgroundColor(backgroundColor = Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider));
-//        tabsView.setBackgroundColor(backgroundColor);
+        updateCollectionTabColors();
         button.updateColors();
         final int buttonColor = processColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
         if (button.getBackground() instanceof android.graphics.drawable.ShapeDrawable) {

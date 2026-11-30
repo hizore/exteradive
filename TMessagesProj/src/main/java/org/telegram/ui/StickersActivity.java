@@ -125,6 +125,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import app.exteraless.appearance.GlassMenuHelper;
 import kotlin.Unit;
 import tw.nekomimi.nekogram.ui.BottomBuilder;
 import tw.nekomimi.nekogram.ui.PinnedReactionsActivity;
@@ -285,6 +286,7 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
         SimpleActionBarMenu menu = simpleActionBar.createMenu();
 
         ActionBarMenuItem otherItem = menu.addItem(menu_other, R.drawable.ic_ab_other);
+        GlassMenuHelper.styleHeaderMenu(otherItem, this);
 
         otherItem.addSubItem(menu_export, R.drawable.msg_instant_link_solar, getString(R.string.ExportStickers));
         otherItem.addSubItem(menu_import, R.drawable.msg_photo_settings_solar, getString(R.string.ImportStickersX));
@@ -718,6 +720,7 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
                 MediaDataController.getInstance(currentAccount).toggleStickerSet(getParentActivity(), set, 0, StickersActivity.this, true, true);
             })
             .setMinWidth(190)
+            .setMessageMenuStyle()
             .show();
     }
 

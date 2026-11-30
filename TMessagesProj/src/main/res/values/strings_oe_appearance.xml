@@ -3,6 +3,15 @@
     <!-- exteraless: Appearance screen (ported from exteraGram) -->
 
     <string name="OEAppearanceTitle">Appearance</string>
+    <string name="OEGradientColor">Gradient color</string>
+    <string name="OEProfileGradient">Profile gradient</string>
+    <string name="OESettingsGradient">Settings gradient</string>
+    <string name="OEGradientCustom">Choose a custom color</string>
+    <string name="OEGradient">Gradient</string>
+    <string name="OEGradientPoint">Point %1$d</string>
+    <string name="OEGradientMove">Drag a point to move it. Choose its color below.</string>
+    <string name="OEGradientAddPoint">Add a point</string>
+    <string name="OEGradientRemovePoint">Remove selected point</string>
 
     <!-- Avatars -->
     <string name="OEAppearanceAvatarCorners">Avatar Corners</string>

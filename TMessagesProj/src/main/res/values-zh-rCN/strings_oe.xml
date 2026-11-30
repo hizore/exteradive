@@ -8,6 +8,9 @@
     <string name="OpenExteraAppearance">外观</string>
     <string name="OpenExteraOther">其他</string>
     <string name="OpenExteraLinks">链接</string>
+    <string name="OpenExteraIconAuthor">图标设计师</string>
+    <string name="OpenExteraChannelManagement">频道管理</string>
+    <string name="OpenExteraGroupManagement">群组管理</string>
     <string name="OpenExteraSource">源代码</string>
     <string name="QrTitleLink">链接</string>
     <string name="QrTitleWifi">Wi-Fi 网络</string>

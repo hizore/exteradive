@@ -61,6 +61,7 @@ public class TextCell extends FrameLayout implements Theme.Colorable {
     private ImageView valueImageView;
     public int leftPadding;
     private boolean needDivider;
+    private boolean dividersAllowed = true;
     public int offsetFromImage = 71;
     public int heightDp = 50;
     public int imageLeft = 21;
@@ -228,7 +229,7 @@ public class TextCell extends FrameLayout implements Theme.Colorable {
         if (checkBox != null) {
             checkBox.measure(MeasureSpec.makeMeasureSpec(dp(37), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.EXACTLY));
         }
-        setMeasuredDimension(width, height + (needDivider ? 1 : 0));
+        setMeasuredDimension(width, height + (needDivider && dividersAllowed ? 1 : 0));
     }
 
     @Override
@@ -957,7 +958,7 @@ public class TextCell extends FrameLayout implements Theme.Colorable {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (needDivider) {
+        if (needDivider && dividersAllowed) {
             Paint paint = resourcesProvider != null ? resourcesProvider.getPaint(Theme.key_paint_divider) : null;
             if (paint == null) {
                 paint = Theme.dividerPaint;
@@ -994,6 +995,15 @@ public class TextCell extends FrameLayout implements Theme.Colorable {
             }
         }
         info.addAction(AccessibilityNodeInfo.ACTION_CLICK);
+    }
+
+    /** Let the parent supply spacing instead, even after the cell is rebound. */
+    public void setDividersAllowed(boolean allowed) {
+        if (dividersAllowed != allowed) {
+            dividersAllowed = allowed;
+            requestLayout();
+            invalidate();
+        }
     }
 
     public void setNeedDivider(boolean needDivider) {

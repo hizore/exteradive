@@ -32,6 +32,7 @@ import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ChatActivity;
@@ -40,6 +41,8 @@ import org.telegram.ui.Stories.DarkThemeResourceProvider;
 import org.telegram.ui.Stories.recorder.EmojiBottomSheet;
 
 import java.util.ArrayList;
+
+import app.exteraless.appearance.GlassMenuHelper;
 
 public class StickersDialogs {
     private static int getThemedColor(int key, Theme.ResourcesProvider resourcesProvider) {
@@ -316,14 +319,15 @@ public class StickersDialogs {
         }
     }
 
-    public static void showAddStickerDialog(TLRPC.TL_messages_stickerSet stickerSet, View view, BaseFragment fragment, Theme.ResourcesProvider resourcesProvider) {
+    public static void showAddStickerDialog(TLRPC.TL_messages_stickerSet stickerSet, View view, BaseFragment fragment, BottomSheet sheet) {
         if (fragment == null) return;
+        Theme.ResourcesProvider resourcesProvider = sheet.getResourcesProvider();
         Context context = fragment.getContext();
         if (!(fragment instanceof ChatActivity)) {
             openStickerPickerDialog(stickerSet, fragment, resourcesProvider);
             return;
         }
-        ActionBarPopupWindow.ActionBarPopupWindowLayout previewMenu = new ActionBarPopupWindow.ActionBarPopupWindowLayout(context, R.drawable.popup_fixed_alert3, resourcesProvider, 0);
+        ActionBarPopupWindow.ActionBarPopupWindowLayout previewMenu = new ActionBarPopupWindow.ActionBarPopupWindowLayout(context, R.drawable.popup_fixed_alert4, resourcesProvider, 0);
         ArrayList<CharSequence> items = new ArrayList<>();
         final ArrayList<Integer> actions = new ArrayList<>();
         ArrayList<Integer> icons = new ArrayList<>();
@@ -354,6 +358,7 @@ public class StickersDialogs {
             item.setOnClickListener(onItemClickListener);
         }
 
+        GlassMenuHelper.stylePopupMenu(previewMenu, sheet);
         popupWindow.setDismissAnimationDuration(100);
         popupWindow.setScaleOut(true);
         popupWindow.setOutsideTouchable(true);

@@ -57,6 +57,7 @@ import org.telegram.messenger.Utilities;
 import org.telegram.messenger.VideoEditedInfo;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.NativeByteBuffer;
+import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -1240,23 +1241,14 @@ public class MessageHelper extends BaseController {
         if (entity == null) {
             return null;
         }
-        NativeByteBuffer data = null;
         try {
-            data = new NativeByteBuffer(entity.getObjectSize());
-            entity.serializeToStream(data);
-            data.rewind();
-            final int constructor = data.readInt32(true);
-            final TLRPC.MessageEntity result = TLRPC.MessageEntity.TLdeserialize(data, constructor, true);
+            final TLRPC.MessageEntity result = TLObject.deepCopy(entity, TLRPC.MessageEntity::TLdeserialize);
             if (result instanceof TLRPC.TL_messageEntityCustomEmoji && entity instanceof TLRPC.TL_messageEntityCustomEmoji) {
                 ((TLRPC.TL_messageEntityCustomEmoji) result).document = ((TLRPC.TL_messageEntityCustomEmoji) entity).document;
             }
             return result;
         } catch (Exception e) {
             FileLog.e(e);
-        } finally {
-            if (data != null) {
-                data.reuse();
-            }
         }
         return null;
     }
@@ -1460,7 +1452,7 @@ public class MessageHelper extends BaseController {
         return false;
     }
 
-    private SendMessagesHelper.SendingMediaInfo createSendingMediaInfo(MessageObject messageObject, String path, CharSequence caption, ArrayList<TLRPC.MessageEntity> entities) {
+    static SendMessagesHelper.SendingMediaInfo createSendingMediaInfo(MessageObject messageObject, String path, CharSequence caption, ArrayList<TLRPC.MessageEntity> entities) {
         SendMessagesHelper.SendingMediaInfo info = new SendMessagesHelper.SendingMediaInfo();
         info.path = path;
         info.isVideo = messageObject.isVideo();

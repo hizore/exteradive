@@ -135,6 +135,7 @@ import me.vkryl.core.BitwiseUtils;
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.filters.ReactionFilter;
 import xyz.nextalone.nagram.NaConfig;
+import tw.nekomimi.nekogram.helpers.ForwardSourcePill;
 import tw.nekomimi.nekogram.helpers.MessageHelper;
 import tw.nekomimi.nekogram.syntaxhighlight.SyntaxHighlight;
 
@@ -8184,6 +8185,7 @@ public class MessageObject {
             if (captionLinksHidden) {
                 removeLinks(caption);
             }
+            ForwardSourcePill.mark(messageOwner, caption, captionLinksHidden);
         }
     }
 
@@ -9149,9 +9151,9 @@ public class MessageObject {
         textLinksHidden = shouldHideLinks();
         if (textLinksHidden) {
             removeLinks(messageText);
-            return false;
         }
-        return hasUrls;
+        ForwardSourcePill.mark(messageOwner, messageText, textLinksHidden);
+        return hasUrls && !textLinksHidden;
     }
 
     public static StaticLayout makeStaticLayout(CharSequence text_, TextPaint paint, int width, float lineSpacingMult, float lineSpacingAdd, boolean dontIncludePad) {
@@ -9302,7 +9304,7 @@ public class MessageObject {
             paint = Theme.chat_msgTextPaint;
         }
 
-        CharSequence text = messageText;
+        CharSequence text = ForwardSourcePill.forLayout(messageText, paint, maxWidth);
         try {
             textLayoutOriginalWidth = maxWidth;
             textLayout = makeStaticLayout(text, paint, maxWidth, 1f, totalAnimatedEmojiCount >= 4 ? -1 : 0, emojiOnlyCount > 0);
