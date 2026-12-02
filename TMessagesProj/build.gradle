@@ -1,10 +1,13 @@
+import com.android.build.api.variant.FilterConfiguration
+
 import java.nio.file.Paths
 import org.gradle.internal.os.OperatingSystem
 
 plugins {
     id 'com.android.application'
     id 'com.google.gms.google-services'
-    id 'org.telegram.lottie-meta'
+    id 'org.telegram.build-plugin'
+    id 'org.telegram.build-app-plugin'
     id 'idea'
 }
 
@@ -12,10 +15,10 @@ idea {
     module {
         excludeDirs += [
             file('jni/third_party'),
-            file('jni/ffmpeg'),
+            file('jni/td'),
+            file('jni/tgcalls'),
             file('jni/tlottie'),
-            file('jni/boringssl'),
-            file('jni/sqlite')
+            file('jni/voip/webrtc')
         ]
     }
 }
@@ -24,7 +27,7 @@ def buildTimestamp = System.getenv('BUILD_TIMESTAMP') ?: '0'
 def commitId = System.getenv('COMMIT_ID')
 def shortCommit = commitId?.take(7) ?: ''
 def verName = "${APP_VERSION_NAME}${shortCommit ? "-${shortCommit}" : ''}"
-def verCode = 1273
+def verCode = 1280
 
 def officialVer = APP_VERSION_NAME
 def officialCode = APP_VERSION_CODE
@@ -53,10 +56,8 @@ keystorePwd = keystorePwd ?: System.getenv('KEYSTORE_PASS')
 alias = alias ?: System.getenv('ALIAS_NAME')
 pwd = pwd ?: System.getenv('ALIAS_PASS')
 
-// Система Python-плагинов (Chaquopy) удалена: она требовала 64-битный Python
-// и делала armeabi-v7a невозможным. NATIVE_TARGET остался, но SKIP-ветка убрана —
-// она гасила cmake/jni-задачи, а нам нужен libtmessages.so.
 def nativeTarget = System.getenv('NATIVE_TARGET') ?: ''
+def splitApks = nativeTarget == 'split'
 
 // Этот форк не собирает libtwidget и клиентскую часть JNI для HTML-виджетов.
 def widgetEngineEnabled = false
@@ -77,52 +78,33 @@ android {
         }
     }
 
-    // Целевые ABI. Ограничение живёт в ndk.abiFilters — этого требует Chaquopy;
-    // см. комментарий у splits ниже.
-    // 32-битных ABI в списке нет намеренно: Chaquopy собирает Python 3.12 только
-    // под arm64-v8a и x86_64, и на armeabi-v7a конфигурация падает ещё до сборки
-    // («Python 3.12 is not available for the ABI»). Вернуть их можно только вместе
-    // с откатом Python до 3.11 — тогда та же минорная версия понадобится и на
-    // машине сборки, включая CI.
-    def targetAbis
-    if (nativeTarget == 'universal') {
-        targetAbis = ['arm64-v8a', 'armeabi-v7a']
-    } else if (!nativeTarget.isBlank()) {
-        targetAbis = [nativeTarget]
-    } else {
-        targetAbis = ['arm64-v8a', 'armeabi-v7a']
-    }
-
-    // splits.abi выключен намеренно, а не по недосмотру. Два ограничения
-    // несовместимы, оба проверены на этом дереве:
-    //   * без ndk.abiFilters Chaquopy падает на конфигурации
-    //     («Chaquopy requires ndk.abiFilters»);
-    //   * с abiFilters AGP отвергает splits.abi.include
-    //     («Conflicting configuration ... cannot be present when splits abi
-    //     filters are set»).
-    // Поэтому раздельные APK получаются не сплитами, а отдельной сборкой на
-    // каждый ABI: NATIVE_TARGET=arm64-v8a, затем NATIVE_TARGET=x86_64.
-    // Пустой NATIVE_TARGET даёт ОДИН APK с обоими ABI (~+51 МБ на второй
-    // libtmessages.so) — о чём ниже предупреждение в лог.
+    // Let Gradle share compilation, shrinking and resource linking between ABI APKs.
+    def targetAbis = nativeTarget.isBlank() || nativeTarget == 'universal' || splitApks
+            ? ['arm64-v8a', 'armeabi-v7a'] : [nativeTarget]
     splits {
         abi {
-            enable = false
+            enable = splitApks
+            if (splitApks) {
+                reset()
+                include(*targetAbis)
+                universalApk = false
+            }
         }
     }
 
-    if (targetAbis.size() > 1 && nativeTarget != 'universal') {
+    if (nativeTarget.isBlank()) {
         logger.warn("NATIVE_TARGET не задан: собирается ОДИН APK с ABI " +
-                targetAbis.join(', ') + ". Раздельные APK — по одной сборке на ABI " +
-                "(splits.abi несовместим с Chaquopy).")
+                targetAbis.join(', ') + ". Раздельные APK: используйте Tools/build-release-apks.ps1.")
     }
 
     defaultConfig {
         versionName verName
         versionCode verCode
 
-        // Python plugin engine удалён, ограничение ABI теперь только наше собственное.
-        ndk {
-            abiFilters(*targetAbis)
+        if (!splitApks) {
+            ndk {
+                abiFilters(*targetAbis)
+            }
         }
 
         // obtain your own keys at https://core.telegram.org/api/obtaining_api_id
@@ -168,7 +150,8 @@ android {
 
         externalNativeBuild {
             cmake {
-                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-27', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-27', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
+                        "-DWIDGET_ENGINE_ENABLED=${widgetEngineEnabled ? 'ON' : 'OFF'}"
                 System.getenv('PATH').split(File.pathSeparator).any { path ->
                     var file = Paths.get("${path}${File.separator}ccache${if (OperatingSystem.current().windows) ".exe" else ""}").toFile()
                     if (file.exists()) {
@@ -195,11 +178,12 @@ android {
 
     buildFeatures {
         aidl true
+        buildConfig true
     }
 
     externalNativeBuild {
         cmake {
-            version = '3.31.6+'
+            version = '3.22.1'
             path = 'jni/CMakeLists.txt'
         }
     }
@@ -254,6 +238,12 @@ android {
     }
 
     sourceSets.main.jniLibs.srcDirs = ['./jni/']
+    if (!widgetEngineEnabled) {
+        // Internal widget test hooks aren't part of the fork's widget-disabled build.
+        sourceSets.main.java.exclude 'org/telegram/ui/WidgetConformanceActivity.java',
+                'org/telegram/utils/twidget/WidgetConformanceRunner.java',
+                'org/telegram/utils/twidget/WidgetProfileDebug.java'
+    }
 
     namespace = 'org.telegram.messenger'
 }
@@ -262,7 +252,8 @@ androidComponents {
     onVariants(selector().all()) { variant ->
         variant.outputs.forEach { output ->
             if (variant.buildType == 'release') {
-                output.outputFileName.set("exteradive-${nativeTarget.isBlank() ? 'universal' : nativeTarget}.apk")
+                def abi = output.filters.find { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
+                output.outputFileName.set("exteradive-${abi ?: (nativeTarget.isBlank() ? 'universal' : nativeTarget)}.apk")
             } else {
                 output.outputFileName.set(output.outputFileName.get()
                     .replace('TMessagesProj', "exteradive-v${verName}(${verCode})")
@@ -281,6 +272,8 @@ configurations.configureEach {
 dependencies {
     // official
     implementation 'androidx.core:core-ktx:1.19.0'
+    implementation 'androidx.collection:collection:1.4.2'
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.0.0'
     implementation 'androidx.palette:palette-ktx:1.0.0'
     implementation 'com.google.android.material:material:1.14.0'
     implementation 'androidx.exifinterface:exifinterface:1.4.2'
@@ -347,7 +340,9 @@ dependencies {
     implementation "io.noties.markwon:ext-tables:4.6.2"
     implementation "io.noties.markwon:html:4.6.2"
     implementation "io.noties.markwon:inline-parser:4.6.2"
-    implementation "io.noties.markwon:ext-latex:4.6.2"
+    implementation('io.noties.markwon:ext-latex:4.6.2') {
+        exclude group: 'ru.noties', module: 'jlatexmath-android'
+    }
     // payment
     implementation('com.stripe:stripe-android:2.0.2') {
         exclude group: 'com.android.support', module: 'support-annotations'
@@ -381,11 +376,14 @@ dependencies {
     implementation 'com.linkedin.dexmaker:dexmaker:2.28.6'
     implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:6.1'
 
-    api project(":TMessagesProj_Modules:media3:media-lib-exoplayer")
-    api project(":TMessagesProj_Modules:media3:media-lib-exoplayer-dash")
-    api project(":TMessagesProj_Modules:media3:media-lib-exoplayer-hls")
-    api project(":TMessagesProj_Modules:media3:media-lib-decoder-ffmpeg")
-    api project(":TMessagesProj_Modules:media3:media-lib-session")
+    def media3Version = '1.11.1'
+    api "androidx.media3:media3-exoplayer:$media3Version"
+    api "androidx.media3:media3-exoplayer-dash:$media3Version"
+    api "androidx.media3:media3-exoplayer-hls:$media3Version"
+    api "androidx.media3:media3-decoder-ffmpeg:$media3Version"
+    api "androidx.media3:media3-session:$media3Version"
+    api project(':TMessagesProj_Modules:jlatexmath')
+    api project(':TMessagesProj_Modules:webrtc')
 
     compileOnly fileTree('libs')
     // Nothing Glyph SDK (Glyph Interface + Glyph Matrix), локальный AAR

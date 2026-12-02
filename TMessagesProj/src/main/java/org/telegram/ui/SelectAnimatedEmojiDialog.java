@@ -99,6 +99,7 @@ import org.telegram.tgnet.tl.TL_account;
 import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
+import org.telegram.ui.ActionBar.ContextMenuMotion;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
@@ -329,9 +330,6 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         }
 
         private void registerListener(View anchor) {
-            if (getContentView() instanceof SelectAnimatedEmojiDialog) {
-                ((SelectAnimatedEmojiDialog) getContentView()).onShow(this::dismiss);
-            }
             if (mSuperScrollListener != null) {
                 ViewTreeObserver vto = (anchor.getWindowToken() != null) ? anchor.getViewTreeObserver() : null;
                 if (vto != mViewTreeObserver) {
@@ -342,6 +340,12 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                         vto.addOnScrollChangedListener(mSuperScrollListener);
                     }
                 }
+            }
+        }
+
+        private void onPopupShown() {
+            if (getContentView() instanceof SelectAnimatedEmojiDialog) {
+                ((SelectAnimatedEmojiDialog) getContentView()).onShow(this::dismiss);
             }
         }
 
@@ -375,37 +379,39 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         }
 
         @Override
-        public void showAsDropDown(View anchor) {
-            super.showAsDropDown(anchor);
-            registerListener(anchor);
-        }
-
-        @Override
-        public void showAsDropDown(View anchor, int xoff, int yoff) {
-            super.showAsDropDown(anchor, xoff, yoff);
-            registerListener(anchor);
-        }
-
-        @Override
         public void showAsDropDown(View anchor, int xoff, int yoff, int gravity) {
+            boolean wasShowing = isShowing();
             super.showAsDropDown(anchor, xoff, yoff, gravity);
-            registerListener(anchor);
+            if (!wasShowing && isShowing()) {
+                registerListener(anchor);
+                onPopupShown();
+            }
         }
 
         @Override
         public void showAtLocation(View parent, int gravity, int x, int y) {
+            boolean wasShowing = isShowing();
             super.showAtLocation(parent, gravity, x, y);
-            unregisterListener();
+            if (!wasShowing && isShowing()) {
+                unregisterListener();
+                onPopupShown();
+            }
         }
 
         @Override
         public void dismiss() {
+            if (!isShowing()) return;
+            dismissDim();
             if (getContentView() instanceof SelectAnimatedEmojiDialog) {
-                ((SelectAnimatedEmojiDialog) getContentView()).onDismiss(super::dismiss);
-                dismissDim();
+                ((SelectAnimatedEmojiDialog) getContentView()).onDismiss(this::finishDismiss);
             } else {
-                super.dismiss();
+                finishDismiss();
             }
+        }
+
+        private void finishDismiss() {
+            unregisterListener();
+            super.dismiss();
         }
     }
 
@@ -704,7 +710,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
 
                 @Override
                 protected void onTabCreate(EmojiTabsStrip.EmojiTabButton button) {
-                    if (showAnimator == null || showAnimator.isRunning()) {
+                    if (drawBackground && isAnimatedShow() && ContextMenuMotion.enabled() && (showAnimator == null || showAnimator.isRunning())) {
                         button.setScaleX(0);
                         button.setScaleY(0);
                     }
@@ -1166,9 +1172,6 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
 
         bigReactionImageReceiver.setLayerNum(7);
 
-        if (isAnimatedShow()) {
-            HwEmojis.beforePreparing();
-        }
         updateRows(true, false);
     }
 
@@ -5021,6 +5024,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        cancelShowAnimation();
         setBigReactionAnimatedEmoji(null);
         isAttached = false;
         if (type == TYPE_FOLDER_ICON) {
@@ -5079,9 +5083,8 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
 
     private static boolean isFirstOpen = true;
     private Runnable dismiss;
-    final float durationScale = 1f;
-    final long showDuration = (long) (800 * durationScale);
     private ValueAnimator showAnimator;
+    private boolean showAnimationPrepared;
     private ValueAnimator hideAnimator;
     private AnimationNotificationsLocker notificationsLocker = new AnimationNotificationsLocker();
 
@@ -5098,6 +5101,9 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
             }
         }
         this.dismiss = dismiss;
+        cancelShowAnimation();
+        setAlpha(1f);
+        setTranslationY(0f);
         if (!drawBackground) {
             checkScroll();
             for (int i = 0; i < emojiGridView.getChildCount(); ++i) {
@@ -5107,68 +5113,33 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
             }
             return;
         }
-        if (showAnimator != null) {
-            showAnimator.cancel();
-            showAnimator = null;
-        }
-        if (hideAnimator != null) {
-            hideAnimator.cancel();
-            hideAnimator = null;
-        }
-
-        boolean animated = isAnimatedShow();
+        boolean animated = isAnimatedShow() && ContextMenuMotion.enabled();
         if (animated) {
-            showAnimator = ValueAnimator.ofFloat(0f, 1f);
-            showAnimator.addUpdateListener(anm -> {
+            final ValueAnimator motion = showAnimator = ValueAnimator.ofFloat(0f, 1f);
+            motion.setInterpolator(new LinearInterpolator());
+            motion.addUpdateListener(anm -> {
                 updateShow((float) anm.getAnimatedValue());
             });
 
-            showAnimator.addListener(new AnimatorListenerAdapter() {
-
+            motion.addListener(new AnimatorListenerAdapter() {
                 @Override
                 public void onAnimationEnd(Animator animation) {
-                    HwEmojis.disableHw();
-                    emojiGridView.setLayerType(LAYER_TYPE_NONE, null);
-                    searchBox.setLayerType(LAYER_TYPE_NONE, null);
-                    emojiTabsShadow.setLayerType(LAYER_TYPE_NONE, null);
-                    backgroundView.setLayerType(LAYER_TYPE_NONE, null);
-                    if (bubble2View != null) {
-                        bubble2View.setLayerType(LAYER_TYPE_NONE, null);
-                    }
-                    if (bubble1View != null) {
-                        bubble1View.setLayerType(LAYER_TYPE_NONE, null);
-                    }
-                    searchBox.checkInitialization();
-                    emojiTabs.showRecentTabStub(false);
-                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.startAllHeavyOperations, 512);
-                    notificationsLocker.unlock();
-                    AndroidUtilities.runOnUIThread(NotificationCenter.getGlobalInstance()::runDelayedNotifications);
-                    checkScroll();
-                    updateShow(1);
-                    for (int i = 0; i < emojiGridView.getChildCount(); ++i) {
-                        View child = emojiGridView.getChildAt(i);
-                        child.setScaleX(1);
-                        child.setScaleY(1);
-                    }
-                    for (int i = 0; i < emojiTabs.contentView.getChildCount(); ++i) {
-                        View child = emojiTabs.contentView.getChildAt(i);
-                        child.setScaleX(1);
-                        child.setScaleY(1);
-                    }
-                    emojiTabs.contentView.invalidate();
-                    emojiGridViewContainer.invalidate();
-                    emojiGridView.invalidate();
+                    if (showAnimator == animation) finishShowAnimation(true);
                 }
             });
 
-            HwEmojis.prepare(() -> {
-                HwEmojis.enableHw();
-                AndroidUtilities.runOnUIThread(() -> showAnimator.start(), 0);
-            }, true);
+            HwEmojis.beforePreparing();
+            HwEmojis.prepare(() -> AndroidUtilities.runOnUIThread(() -> {
+                if (showAnimator == motion) {
+                    HwEmojis.enableHw();
+                    motion.start();
+                }
+            }, 0), true);
 
+            showAnimationPrepared = true;
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.stopAllHeavyOperations, 512);
             notificationsLocker.lock();
-            showAnimator.setDuration(showDuration);
+            motion.setDuration(ContextMenuMotion.OPEN_DURATION);
             emojiGridView.setLayerType(LAYER_TYPE_HARDWARE, null);
             searchBox.setLayerType(LAYER_TYPE_HARDWARE, null);
             emojiTabsShadow.setLayerType(LAYER_TYPE_HARDWARE, null);
@@ -5184,6 +5155,47 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         } else {
             checkScroll();
             updateShow(1);
+        }
+    }
+
+    private void cancelShowAnimation() {
+        ValueAnimator old = showAnimator;
+        showAnimator = null;
+        if (old != null && showAnimationPrepared) {
+            old.removeAllListeners();
+            old.cancel();
+            finishShowAnimation(false);
+        }
+    }
+
+    private void finishShowAnimation(boolean shown) {
+        showAnimationPrepared = false;
+        HwEmojis.disableHw();
+        emojiGridView.setLayerType(LAYER_TYPE_NONE, null);
+        searchBox.setLayerType(LAYER_TYPE_NONE, null);
+        emojiTabsShadow.setLayerType(LAYER_TYPE_NONE, null);
+        backgroundView.setLayerType(LAYER_TYPE_NONE, null);
+        if (bubble2View != null) bubble2View.setLayerType(LAYER_TYPE_NONE, null);
+        if (bubble1View != null) bubble1View.setLayerType(LAYER_TYPE_NONE, null);
+        emojiTabs.showRecentTabStub(false);
+        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.startAllHeavyOperations, 512);
+        notificationsLocker.unlock();
+        AndroidUtilities.runOnUIThread(NotificationCenter.getGlobalInstance()::runDelayedNotifications);
+        if (shown) {
+            searchBox.checkInitialization();
+            checkScroll();
+            updateShow(1f);
+            for (int i = 0; i < emojiGridView.getChildCount(); ++i) {
+                View child = emojiGridView.getChildAt(i);
+                child.setScaleX(1f);
+                child.setScaleY(1f);
+            }
+            for (int i = 0; i < emojiTabs.contentView.getChildCount(); ++i) {
+                View child = emojiTabs.contentView.getChildAt(i);
+                child.setScaleX(1f);
+                child.setScaleY(1f);
+            }
+            emojiTabs.contentView.invalidate();
         }
     }
 
@@ -5567,8 +5579,9 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
     }
 
     private void updateShow(float t) {
+        final float elapsed = t * ContextMenuMotion.OPEN_DURATION;
         if (bubble1View != null) {
-            float bubble1t = MathUtils.clamp((t * showDuration - 0) / 120 / durationScale, 0, 1);
+            float bubble1t = MathUtils.clamp(elapsed / 90, 0, 1);
             bubble1t = CubicBezierInterpolator.EASE_OUT.getInterpolation(bubble1t);
             bubble1View.setAlpha(bubble1t);
             bubble1View.setScaleX(bubble1t);
@@ -5576,21 +5589,15 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         }
 
         if (bubble2View != null) {
-            float bubble2t = MathUtils.clamp((t * showDuration - 30) / 120 / durationScale, 0, 1);
-//            bubble2t = CubicBezierInterpolator.EASE_OUT.getInterpolation(bubble2t);
+            float bubble2t = MathUtils.clamp((elapsed - 24) / 90, 0, 1);
             bubble2View.setAlpha(bubble2t);
             bubble2View.setScaleX(bubble2t);
             bubble2View.setScaleY(bubble2t * (isBottom() ? -1 : 1));
         }
 
-        float containerx = MathUtils.clamp((t * showDuration - 40) / 700, 0, 1);
-        float containery = MathUtils.clamp((t * showDuration - 80) / 700, 0, 1);
-        float containeritemst = MathUtils.clamp((t * showDuration - 40) / 750, 0, 1);
-        float containeralphat = MathUtils.clamp((t * showDuration - 30) / 120, 0, 1);
-        containerx = CubicBezierInterpolator.EASE_OUT_QUINT.getInterpolation(containerx);
-        containery = CubicBezierInterpolator.EASE_OUT_QUINT.getInterpolation(containery);
-//        containeritemst = endslow.getInterpolation(containeritemst);
-//        containeralphat = CubicBezierInterpolator.EASE_OUT.getInterpolation(containeralphat);
+        float geometry = ContextMenuMotion.OPEN.getInterpolation(t);
+        float containeritemst = MathUtils.clamp((elapsed - 24) / 280, 0, 1);
+        float containeralphat = ContextMenuMotion.OPACITY_IN.getInterpolation(MathUtils.clamp(elapsed / 160, 0, 1));
 
         backgroundView.setAlpha(containeralphat);
         searchBox.setAlpha(containeralphat);
@@ -5605,8 +5612,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
         if (bubble2View != null) {
             bubble2View.setTranslationY(dp(-5) * (1f - containeralphat));
         }
-        this.scaleX = .15f + .85f * containerx;
-        this.scaleY = .075f + .925f * containery;
+        this.scaleX = this.scaleY = AndroidUtilities.lerp(ContextMenuMotion.OPEN_SCALE, 1f, geometry);
         contentView.invalidateOutline();
         if (bubble2View != null) {
             bubble2View.setAlpha(containeralphat);
@@ -5661,31 +5667,32 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
     }
 
     public void onDismiss(Runnable dismiss) {
+        if (hideAnimator != null) return;
         if (listStateId != null) {
             listStates.put(listStateId, layoutManager.onSaveInstanceState());
         }
 
-        if (hideAnimator != null) {
-            hideAnimator.cancel();
-            hideAnimator = null;
+        cancelShowAnimation();
+        if (searchBox != null) {
+            AndroidUtilities.hideKeyboard(searchBox.input);
         }
-        hideAnimator = ValueAnimator.ofFloat(0, 1);
-        hideAnimator.addUpdateListener(anm -> {
-            float t = 1f - (float) anm.getAnimatedValue();
-            setTranslationY(AndroidUtilities.dp(8) * (1f - t));
-            if (bubble1View != null) {
-                bubble1View.setAlpha(t);
+        final float alpha = getAlpha();
+        final float translation = getTranslationY();
+        final float sx = scaleX, sy = scaleY;
+        hideAnimator = ContextMenuMotion.createProgress(false, 1f, 1f, (opacity, geometry) -> {
+            setAlpha(alpha * opacity);
+            setTranslationY(AndroidUtilities.lerp(dp(8), translation, geometry));
+            if (drawBackground) {
+                scaleX = AndroidUtilities.lerp(Math.min(sx, ContextMenuMotion.OPEN_SCALE), sx, geometry);
+                scaleY = AndroidUtilities.lerp(Math.min(sy, ContextMenuMotion.OPEN_SCALE), sy, geometry);
+                contentView.invalidateOutline();
             }
-            if (bubble2View != null) {
-                bubble2View.setAlpha(t * t);
-            }
-            contentView.setAlpha(t);
-            contentView.invalidate();
             invalidate();
         });
         hideAnimator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
+                hideAnimator = null;
                 dismiss.run();
                 if (selectStatusDateDialog != null) {
                     selectStatusDateDialog.dismiss();
@@ -5693,13 +5700,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                 }
             }
         });
-        hideAnimator.setDuration(200);
-        hideAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
         hideAnimator.start();
-
-        if (searchBox != null) {
-            AndroidUtilities.hideKeyboard(searchBox.input);
-        }
     }
 
     public void setDrawBackground(boolean drawBackground) {
@@ -6369,9 +6370,13 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
 //            imageViewEmoji.notDraw = true;
             showMenuAnimator = ValueAnimator.ofFloat(showMenuT, show ? 1f : 0);
             showMenuAnimator.addUpdateListener(anm -> {
-                showMenuT = (float) anm.getAnimatedValue();
+                float spatial = (float) anm.getAnimatedValue();
+                showMenuT = Utilities.clamp01(spatial);
 
                 menuView.setBackScaleY(showMenuT);
+                float scale = AndroidUtilities.lerp(ContextMenuMotion.OPEN_SCALE, 1f, spatial);
+                menuView.setScaleX(scale);
+                menuView.setScaleY(scale);
                 menuView.setAlpha(CubicBezierInterpolator.EASE_OUT.getInterpolation(showMenuT));
                 final int count = menuView.getItemsCount();
                 for (int i = 0; i < count; ++i) {
@@ -6400,13 +6405,8 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                     }
                 }
             });
-            if (show) {
-                showMenuAnimator.setDuration(360);
-                showMenuAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
-            } else {
-                showMenuAnimator.setDuration(240);
-                showMenuAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT);
-            }
+            showMenuAnimator.setDuration(ContextMenuMotion.enabled() ? (show ? ContextMenuMotion.OPEN_DURATION : ContextMenuMotion.CLOSE_DURATION) : 0);
+            showMenuAnimator.setInterpolator(show ? ContextMenuMotion.OPEN : ContextMenuMotion.CLOSE);
             showMenuAnimator.start();
         }
 

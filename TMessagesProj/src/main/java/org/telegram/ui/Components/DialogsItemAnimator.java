@@ -766,7 +766,7 @@ public class DialogsItemAnimator extends SimpleItemAnimator {
 
     @Override
     public boolean canReuseUpdatedViewHolder(ViewHolder viewHolder, List<Object> payloads) {
-        return viewHolder.itemView instanceof DialogsEmptyCell;
+        return viewHolder.itemView instanceof DialogsEmptyCell || DialogsAdapter.isChatListCardUpdate(payloads);
     }
 
     @Override

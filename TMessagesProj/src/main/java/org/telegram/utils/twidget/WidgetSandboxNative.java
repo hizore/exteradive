@@ -1,5 +1,7 @@
 package org.telegram.utils.twidget;
 
+import org.telegram.messenger.BuildConfig;
+
 /** Android binding to the upstream C++ WidgetHost (libtwidget.so); inputs only enqueue worker commands. */
 final class WidgetSandboxNative {
 
@@ -20,7 +22,13 @@ final class WidgetSandboxNative {
 
     // The bundles under `key`, which create then takes as its directory (the isolated process has no files).
     static native void registerResources(
-            byte[] key, byte[] sandbox, byte[] validator, byte[] renderer, byte[] sandboxBytecode, byte[] validatorBytecode);
+            byte[] key, byte[] sandbox, byte[] validator, byte[] renderer);
+
+    // The widget-independent half of the next session's validator, made now (tens of ms on a phone): a process kept
+    // ready for a widget calls it while it waits, and `create` with the same bundles then takes it over.
+    static native void prepare(byte[] directory);
+    /** Starts `count` threads for sessions to take later (twidget-bridge.cpp); the number waiting after. */
+    static native int reserveThreads(int count);
 
     static native void destroy(long session);
 
@@ -74,6 +82,7 @@ final class WidgetSandboxNative {
     private static final boolean LOADED = load();
 
     private static boolean load() {
+        if (!BuildConfig.WIDGET_ENGINE_ENABLED) return false;
         try {
             System.loadLibrary("twidget");
             return true;

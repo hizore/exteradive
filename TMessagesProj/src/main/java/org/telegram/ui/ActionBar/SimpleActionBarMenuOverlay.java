@@ -59,6 +59,8 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
 
     private float glassColorsFactor = 1f;
     private PopupSwipeBackLayout swipeBackListening;
+    private final PopupSwipeBackLayout.OnSwipeBackProgressListener swipeBackProgressListener =
+            (layout, toProgress, progress) -> invalidate();
     private final BlurredBackgroundColorProvider glassColors = new BlurredBackgroundColorProvider() {
         @Nullable
         private BlurredBackgroundColorProvider base() {
@@ -170,6 +172,8 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
     private boolean trackingOutside;
     private long openedAt;
     private Runnable onClosed;
+    @Nullable private Utilities.Callback<Boolean> onShownChanged;
+    private boolean reportedShown;
 
     // the springs: two factors, the width and the height of the shape, 0 = the button, 1 = the menu
     private long animStart;
@@ -259,6 +263,7 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
         setVisibility(VISIBLE);
         opened = true;
         openedAt = SystemClock.uptimeMillis();
+        reportShown(true);
         startAnimation();
         bar.setMenuOverlay(this, item);
         computeStartRect();
@@ -281,7 +286,7 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
         }
         if (opened) {
             opened = false;
-            if (animated && isAttachedToWindow() && isLaidOut()) {
+            if (animated && ContextMenuMotion.enabled() && isAttachedToWindow() && isLaidOut()) {
                 startAnimation();
                 return;
             }
@@ -300,6 +305,20 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
         onMeasure(MeasureSpec.makeMeasureSpec(getWidth(), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(getHeight(), MeasureSpec.EXACTLY));
         onLayout(false, getLeft(), getTop(), getRight(), getBottom());
         invalidate();
+    }
+
+    /** Told when a menu appears and when it has gone (after its closing animation). */
+    public void setOnShownChanged(@Nullable Utilities.Callback<Boolean> onShownChanged) {
+        this.onShownChanged = onShownChanged;
+    }
+
+    private void reportShown(boolean shown) {
+        if (reportedShown != shown) {
+            reportedShown = shown;
+            if (onShownChanged != null) {
+                onShownChanged.run(shown);
+            }
+        }
     }
 
     /** Runs once the menu has closed (after its animation). */
@@ -330,6 +349,7 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
             wasItem.getIconView().setAlpha(1f);
             wasItem.onOverlayMenuClosed();
         }
+        reportShown(false);
         if (onClosed != null) {
             final Runnable r = onClosed;
             onClosed = null;
@@ -390,8 +410,14 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
             popupStates.get(i).restore();
         }
         popupStates.clear();
-        if (content != null && content.getSwipeBack() != null) {
-            content.getSwipeBack().setForegroundOnGlass(false);
+        stopListeningToSwipeBack();
+    }
+
+    private void stopListeningToSwipeBack() {
+        if (swipeBackListening != null) {
+            swipeBackListening.removeOnSwipeBackProgressListener(swipeBackProgressListener);
+            swipeBackListening.setForegroundOnGlass(false);
+            swipeBackListening = null;
         }
     }
 
@@ -405,13 +431,16 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
         ThemeBind.updateTree(content, false);
         content.updateRadialSelectors();
         final PopupSwipeBackLayout swipeBack = content.getSwipeBack();
+        if (swipeBackListening != swipeBack) {
+            stopListeningToSwipeBack();
+        }
         if (swipeBack != null) {
             swipeBack.closeForeground(false);
             swipeBack.setForegroundOnGlass(true);
             if (swipeBackListening != swipeBack) {
                 // a nested page changes the size of the glass: the page's own redraws do not reach this view's drawing
                 swipeBackListening = swipeBack;
-                swipeBack.addOnSwipeBackProgressListener((layout, toProgress, progress) -> invalidate());
+                swipeBack.addOnSwipeBackProgressListener(swipeBackProgressListener);
             }
             // the nested pages are popups of their own: their background would be a card inside the glass
             for (int i = 1; i < swipeBack.getChildCount(); i++) {
@@ -454,6 +483,13 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
     }
 
     private void startAnimation() {
+        if (!ContextMenuMotion.enabled()) {
+            menuW = menuH = 1f;
+            wobble = menuHVel = 0f;
+            setAnimating(false);
+            invalidate();
+            return;
+        }
         animFrom = Math.max(menuW, menuH);
         lastMenuH = menuH;
         lastStepTime = 0;
@@ -511,8 +547,8 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
             }
         } else {
             final float u = Utilities.clamp01(t / 0.2f), uw = Utilities.clamp01(t / 0.17f);
-            menuW = f * (1f - uw * uw * (3f - 2f * uw));
-            menuH = f * (1f - u * u * (3f - 2f * u));
+            menuW = f * (1f - ContextMenuMotion.CLOSE.getInterpolation(uw));
+            menuH = f * (1f - ContextMenuMotion.CLOSE.getInterpolation(u));
             // the button settles after the menu pours back: a small squash, ~0.35 s
             final float tw = t - 0.2f;
             wobble = tw > 0 && startFromPill ? 0.07f * f * (float) Math.exp(-tw / 0.11f) * (float) Math.sin(2 * Math.PI * tw / 0.17f) : 0f;
@@ -537,6 +573,23 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
     }
 
     private float lastMenuH, menuHVel, lastStepTime;
+
+    /**
+     * The progress the pill's content fades out and the items fade in by. Usually that of the faster side of the shape;
+     * for a host that asks for it ({@link MenuOverlayHost#isMenuContentFadeByShape()}), the progress of the sides weighted
+     * by how much each one grows: a menu about as wide as its pill hardly changes in width, its width's progress would
+     * swap the pill's text for the items before the shape has visibly grown.
+     */
+    private float contentProgress(float pw, float ph, float m) {
+        if (!startFromPill || bar == null || !bar.isMenuContentFadeByShape()) {
+            return m;
+        }
+        final float dw = Math.abs(endRect.width() - startRect.width()), dh = Math.abs(endRect.height() - startRect.height());
+        if (dw + dh < 1f) {
+            return m;
+        }
+        return Utilities.clamp01((dw * pw + dh * ph) / (dw + dh));
+    }
 
     private static float smooth(float from, float to, float x) {
         final float u = Utilities.clamp01((x - from) / (to - from));
@@ -753,11 +806,15 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
 
         // the buttons (the whole pill, or just this button) fade and shrink away inside the shape (the first ~30%),
         // come back while the items are still fading out on closing
-        final float ia = 1f - Utilities.clamp01(m / (opened ? 0.3f : 0.7f));
+        final float cm = contentProgress(pw, ph, m);
+        // a pill with text crosses over to the items longer than a button's icon, so the text is seen going
+        final boolean textPill = startFromPill && bar.isMenuContentFadeByShape();
+        final float fadeEnd = textPill ? 0.5f : 0.3f;
+        final float ia = 1f - Utilities.clamp01(cm / (opened ? fadeEnd : textPill ? 0.45f : 0.7f)); // closing: back once the items are gone
         final View icon = startFromPill ? bar.getMenuView() : item.getIconView();
         if (ia > 0.004f && icon != null) {
             computeViewRect(icon, tmpRect);
-            final float s = 1f - 0.15f * Utilities.clamp01(m / 0.3f);
+            final float s = 1f - 0.15f * Utilities.clamp01(cm / fadeEnd);
             saveFaded(canvas, tmpRect.left, tmpRect.top, tmpRect.right, tmpRect.bottom, ia);
             canvas.scale(s * (1f + wobble * 0.5f), s * (1f - wobble), tmpRect.centerX(), tmpRect.centerY());
             canvas.translate(tmpRect.left, tmpRect.top);
@@ -769,7 +826,7 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
         // closing fades them out first
         final float ca = pillBelow
             ? (opened ? smooth(0.15f, 0.6f, m) : smooth(0.6f, 1f, m))
-            : (opened ? smooth(0.25f, 0.75f, m) : smooth(0.5f, 0.95f, m));
+            : (opened ? (textPill ? smooth(0.4f, 0.85f, cm) : smooth(0.25f, 0.75f, cm)) : smooth(0.5f, 0.95f, cm));
         if (ca > 0.004f && pillBelow) {
             // the rows are rigid: they ride the shape's top centre (whole pixels once it settles), the clip reveals them
             float tx = shapeRect.centerX() - endRect.centerX(), ty = shapeRect.top - endRect.top;

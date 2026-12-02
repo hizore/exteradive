@@ -59,6 +59,7 @@ import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
+import org.telegram.ui.ActionBar.ContextMenuMotion;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.BaseCell;
@@ -67,7 +68,6 @@ import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Components.AudioVisualizerDrawable;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
-import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.MessagePreviewView;
@@ -104,9 +104,8 @@ public class TodoItemMenu extends Dialog {
     private Paint blurBitmapPaint;
     private Matrix blurMatrix;
 
-    private boolean open;
     private float openProgress;
-    private float openProgress2;
+    private float menuProgress;
 
     private final GlassSourceBitmap iBlur3SourceBitmap;
     private final BlurredBackgroundDrawableViewFactory iBlur3Factory;
@@ -159,6 +158,12 @@ public class TodoItemMenu extends Dialog {
             protected void onSizeChanged(int w, int h, int oldw, int oldh) {
                 super.onSizeChanged(w, h, oldw, oldh);
                 checkBitmapMatrix();
+            }
+
+            @Override
+            protected void onDetachedFromWindow() {
+                finishDismiss();
+                super.onDetachedFromWindow();
             }
         };
         windowView.setOnClickListener(v -> {
@@ -580,9 +585,9 @@ public class TodoItemMenu extends Dialog {
         } else {
             isReactionsAvailable = !message.isSecretMedia() && chatActivity.getChatMode() != ChatActivity.MODE_QUICK_REPLIES && !chatActivity.isSecretChat() && !chatActivity.isInScheduleMode() && message.isReactionsAvailable() && (chatActivity.chatInfo != null && (!(chatActivity.chatInfo.available_reactions instanceof TLRPC.TL_chatReactionsNone) || chatActivity.chatInfo.paid_reactions_available) || (chatActivity.chatInfo == null && !ChatObject.isChannel(chatActivity.currentChat)) || chatActivity.currentUser != null || ChatObject.isMonoForum(chatActivity.currentChat)) && !availableReacts.isEmpty();
         }
-        final boolean showMessageSeen = !isReactionsViewAvailable && !chatActivity.isInScheduleMode() && chatActivity.currentChat != null && message.isOutOwner() && message.isSent() && !message.isEditing() && !message.isSending() && !message.isSendError() && !message.isContentUnread() && !message.isUnread() && (ConnectionsManager.getInstance(chatActivity.getCurrentAccount()).getCurrentTime() - message.messageOwner.date < chatActivity.getMessagesController().chatReadMarkExpirePeriod) && (ChatObject.isMegagroup(chatActivity.currentChat) || !ChatObject.isChannel(chatActivity.currentChat)) && chatActivity.chatInfo != null && chatActivity.chatInfo.participants_count <= chatActivity.getMessagesController().chatReadMarkSizeThreshold && !(message.messageOwner.action instanceof TLRPC.TL_messageActionChatJoinedByRequest) && chatActivity.getChatMode() != ChatActivity.MODE_SAVED && message.canSetReaction() && !ChatObject.isMonoForum(chatActivity.currentChat);
+        final boolean showMessageSeen = !isReactionsViewAvailable && !chatActivity.isInScheduleMode() && chatActivity.currentChat != null && message.isOutOwner() && message.isSent() && !message.isEditing() && !message.isSending() && !message.isSendError() && !message.isContentUnread() && !message.isUnread() && (ConnectionsManager.getInstance(chatActivity.getCurrentAccount()).getCurrentTime() - message.messageOwner.date < chatActivity.getMessagesController().config.chatReadMarkExpirePeriod.get()) && (ChatObject.isMegagroup(chatActivity.currentChat) || !ChatObject.isChannel(chatActivity.currentChat)) && chatActivity.chatInfo != null && chatActivity.chatInfo.participants_count <= chatActivity.getMessagesController().config.chatReadMarkSizeThreshold.get() && !(message.messageOwner.action instanceof TLRPC.TL_messageActionChatJoinedByRequest) && chatActivity.getChatMode() != ChatActivity.MODE_SAVED && message.canSetReaction() && !ChatObject.isMonoForum(chatActivity.currentChat);
         final boolean showMessageAuthor = chatActivity.currentChat != null && !message.isOut() && ChatObject.isMonoForum(chatActivity.currentChat) && ChatObject.canManageMonoForum(chatActivity.getCurrentAccount(), chatActivity.currentChat) && -chatActivity.currentChat.linked_monoforum_id == message.getFromChatId();
-        final boolean showPrivateMessageSeen = !isReactionsViewAvailable && chatActivity.currentChat == null && chatActivity.currentEncryptedChat == null && (chatActivity.currentUser != null && !UserObject.isUserSelf(chatActivity.currentUser) && !UserObject.isReplyUser(chatActivity.currentUser) && !UserObject.isAnonymous(chatActivity.currentUser) && !chatActivity.currentUser.bot && !UserObject.isService(chatActivity.currentUser.id)) && (chatActivity.userInfo == null || !chatActivity.userInfo.read_dates_private) && !chatActivity.isInScheduleMode() && message.isOutOwner() && message.isSent() && !message.isEditing() && !message.isSending() && !message.isSendError() && !message.isContentUnread() && !message.isUnread() && (chatActivity.getConnectionsManager().getCurrentTime() - message.messageOwner.date < chatActivity.getMessagesController().pmReadDateExpirePeriod) && !(message.messageOwner.action instanceof TLRPC.TL_messageActionChatJoinedByRequest);
+        final boolean showPrivateMessageSeen = !isReactionsViewAvailable && chatActivity.currentChat == null && chatActivity.currentEncryptedChat == null && (chatActivity.currentUser != null && !UserObject.isUserSelf(chatActivity.currentUser) && !UserObject.isReplyUser(chatActivity.currentUser) && !UserObject.isAnonymous(chatActivity.currentUser) && !chatActivity.currentUser.bot && !UserObject.isService(chatActivity.currentUser.id)) && (chatActivity.userInfo == null || !chatActivity.userInfo.read_dates_private) && !chatActivity.isInScheduleMode() && message.isOutOwner() && message.isSent() && !message.isEditing() && !message.isSending() && !message.isSendError() && !message.isContentUnread() && !message.isUnread() && (chatActivity.getConnectionsManager().getCurrentTime() - message.messageOwner.date < chatActivity.getMessagesController().config.pmReadDateExpirePeriod.get()) && !(message.messageOwner.action instanceof TLRPC.TL_messageActionChatJoinedByRequest);
         final boolean showPrivateMessageEdit = (chatActivity.currentUser == null || !UserObject.isReplyUser(chatActivity.currentUser) && !UserObject.isAnonymous(chatActivity.currentUser)) && !chatActivity.isInScheduleMode() && message.isEdited() && !(message.messageOwner.action instanceof TLRPC.TL_messageActionChatJoinedByRequest);
         ItemOptions messageOptions = ItemOptions.makeOptions(containerView, chatActivity.getResourceProvider(), null, isReactionsViewAvailable || showMessageSeen);
 
@@ -822,7 +827,7 @@ public class TodoItemMenu extends Dialog {
 
             messageOptionsView.setTranslationY(myCell.getY() + myCell.getHeight() - messageOptionsView.getTop() - menuContainer.getTop());
             messageOptionsView.setAlpha(openProgress);
-            final float s = lerp(0.75f, 1.0f, openProgress);
+            final float s = lerp(ContextMenuMotion.OPEN_SCALE, 1.0f, menuProgress);
             messageOptionsView.setScaleX(s);
             messageOptionsView.setScaleY(s);
         }
@@ -841,7 +846,7 @@ public class TodoItemMenu extends Dialog {
             taskOptionsViewMaxWidth = menuContainer.getMeasuredWidth() - (taskOptionsView.getX() - page1x);
             taskOptionsView.setTranslationY(myTaskCell.getY() + (int) bottom - taskOptionsView.getTop() - menuContainer.getTop());
             taskOptionsView.setAlpha(openProgress);
-            final float s = lerp(0.75f, 1.0f, openProgress);
+            final float s = lerp(ContextMenuMotion.OPEN_SCALE, 1.0f, menuProgress);
             taskOptionsView.setScaleX(s);
             taskOptionsView.setScaleY(s);
         }
@@ -902,7 +907,7 @@ public class TodoItemMenu extends Dialog {
         prepareBlur(null);
 //        setCellInvisible = true;
         setTaskInvisible = true;
-        animateOpenTo(open = true, null);
+        animateOpenTo(true, null);
     }
 
     public boolean isShown() {
@@ -941,22 +946,26 @@ public class TodoItemMenu extends Dialog {
         }
         dismissingWithAlpha = !backIntoMessage;
         setupTranslation();
-        animateOpenTo(open = false, () -> {
-            AndroidUtilities.runOnUIThread(super::dismiss);
-            if (cell != null) {
-                cell.setVisibility(View.VISIBLE);
-                if (!fullMessage) {
-                    cell.syncTodoCheck(cell.getTodoIndex(taskId), myTaskCell);
-                }
-                cell.doNotDrawTaskId = -1;
-                cell.invalidate();
-            }
-            if (dismissListener != null) {
-                AndroidUtilities.runOnUIThread(dismissListener);
-                dismissListener = null;
-            }
-        });
+        animateOpenTo(false, () -> AndroidUtilities.runOnUIThread(super::dismiss));
         windowView.invalidate();
+    }
+
+    private void finishDismiss() {
+        dismissing = true;
+        cancelOpenAnimator();
+        setCellInvisible = setTaskInvisible = false;
+        if (cell != null) {
+            cell.setVisibility(View.VISIBLE);
+            if (myTaskCell != null && viewPager.getCurrentPosition() != 1) {
+                cell.syncTodoCheck(cell.getTodoIndex(taskId), myTaskCell);
+            }
+            cell.doNotDrawTaskId = -1;
+            cell.invalidate();
+        }
+        if (dismissListener != null) {
+            AndroidUtilities.runOnUIThread(dismissListener);
+            dismissListener = null;
+        }
     }
 
     private Runnable dismissListener;
@@ -965,51 +974,37 @@ public class TodoItemMenu extends Dialog {
     }
 
     private ValueAnimator openAnimator;
-    private ValueAnimator open2Animator;
-    private void animateOpenTo(boolean open, Runnable after) {
+
+    private void cancelOpenAnimator() {
         if (openAnimator != null) {
-            openAnimator.cancel();
+            ValueAnimator previous = openAnimator;
+            openAnimator = null;
+            previous.cancel();
         }
-        if (open2Animator != null) {
-            open2Animator.cancel();
-        }
+    }
+
+    private void animateOpenTo(boolean open, Runnable after) {
+        cancelOpenAnimator();
         setupTranslation();
-        openAnimator = ValueAnimator.ofFloat(openProgress, open ? 1 : 0);
-        openAnimator.addUpdateListener(anm -> {
-            openProgress = (float) anm.getAnimatedValue();
-            windowView.invalidate();
-            containerView.invalidate();
-            updateTranslation();
-        });
+        openAnimator = ContextMenuMotion.createProgress(open, openProgress, menuProgress, this::updateOpenProgress);
         openAnimator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                openProgress = open ? 1 : 0;
-                windowView.invalidate();
-                containerView.invalidate();
-                updateTranslation();
+                if (openAnimator != animation) return;
+                openAnimator = null;
                 if (after != null) {
                     after.run();
                 }
             }
         });
-        final long duration = !open ? 330 : 520;
-        openAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
-        openAnimator.setDuration(duration);
         openAnimator.start();
+    }
 
-        open2Animator = ValueAnimator.ofFloat(openProgress2, open ? 1 : 0);
-        open2Animator.addUpdateListener(anm -> {
-            openProgress2 = (float) anm.getAnimatedValue();
-        });
-        open2Animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                openProgress2 = open ? 1 : 0;
-            }
-        });
-        open2Animator.setDuration((long) (1.5f * duration));
-        open2Animator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
-        open2Animator.start();
+    private void updateOpenProgress(float opacity, float geometry) {
+        openProgress = opacity;
+        menuProgress = geometry;
+        windowView.invalidate();
+        containerView.invalidate();
+        updateTranslation();
     }
 }

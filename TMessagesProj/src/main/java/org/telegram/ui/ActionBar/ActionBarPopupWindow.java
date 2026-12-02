@@ -49,7 +49,6 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.R;
-import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.utils.ViewOutlineProviderImpl;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.PopupSwipeBackLayout;
@@ -66,10 +65,24 @@ public class ActionBarPopupWindow extends PopupWindow {
     private static DecelerateInterpolator decelerateInterpolator = new DecelerateInterpolator();
     private AnimatorSet windowAnimatorSet;
     private boolean animationEnabled = true;
-    private int dismissAnimationDuration = 150;
+    private boolean hasMenuAnimationStyle;
+    private int dismissAnimationDuration = ContextMenuMotion.CLOSE_DURATION;
     private boolean isClosingAnimated;
-    private int currentAccount = UserConfig.selectedAccount;
+    private View animatedView;
+    private final View.OnAttachStateChangeListener menuDetachListener = new View.OnAttachStateChangeListener() {
+        @Override
+        public void onViewAttachedToWindow(View view) {}
+
+        @Override
+        public void onViewDetachedFromWindow(View view) {
+            if (view == animatedView) {
+                resetMenuAnimation();
+            }
+        }
+    };
+    private float restingScaleX, restingScaleY, restingAlpha;
     private boolean pauseNotifications;
+    private boolean notificationsPausedForDismiss;
     private long outEmptyTime = -1;
     private boolean scaleOut;
 
@@ -112,7 +125,6 @@ public class ActionBarPopupWindow extends PopupWindow {
         private OnDispatchKeyEventListener mOnDispatchKeyEventListener;
         private float backScaleX = 1;
         private float backScaleY = 1;
-        private boolean startAnimationPending = false;
         private int backAlpha = 255;
         private int lastStartedChild = 0;
         public boolean shownFromBottom;
@@ -380,7 +392,7 @@ public class ActionBarPopupWindow extends PopupWindow {
         }
 
         private void startChildAnimation(View child) {
-            if (animationEnabled) {
+            if (animationEnabled && ContextMenuMotion.enabled()) {
                 AnimatorSet animatorSet = new AnimatorSet();
                 animatorSet.playTogether(
                         ObjectAnimator.ofFloat(child, View.ALPHA, 0f, child.isEnabled() ? 1f : 0.5f),
@@ -397,11 +409,11 @@ public class ActionBarPopupWindow extends PopupWindow {
                     }
                 });
                 animatorSet.setInterpolator(decelerateInterpolator);
-                animatorSet.start();
                 if (itemAnimators == null) {
                     itemAnimators = new ArrayList<>();
                 }
                 itemAnimators.add(animatorSet);
+                animatorSet.start();
             }
         }
 
@@ -699,7 +711,7 @@ public class ActionBarPopupWindow extends PopupWindow {
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             if (swipeBackLayout != null) {
-                swipeBackLayout.invalidateTransforms(!startAnimationPending);
+                swipeBackLayout.invalidateTransforms();
             }
         }
 
@@ -770,6 +782,18 @@ public class ActionBarPopupWindow extends PopupWindow {
         animationEnabled = value;
     }
 
+    @Override
+    public void setAnimationStyle(int animationStyle) {
+        hasMenuAnimationStyle = animationStyle == R.style.PopupAnimation
+                || animationStyle == R.style.PopupContextAnimation || animationStyle == R.style.PopupContextAnimation2;
+        // These legacy styles did a second window animation on top of the menu itself.
+        super.setAnimationStyle(hasMenuAnimationStyle ? 0 : animationStyle);
+    }
+
+    private boolean animateMenu() {
+        return (animationEnabled || hasMenuAnimationStyle) && getAnimationStyle() == 0 && ContextMenuMotion.enabled();
+    }
+
     @SuppressWarnings("PrivateAPI")
     public void setLayoutInScreen(boolean value) {
         try {
@@ -784,6 +808,7 @@ public class ActionBarPopupWindow extends PopupWindow {
     }
 
     private void init() {
+        super.setAnimationStyle(0);
         View contentView = getContentView();
         if (contentView instanceof ActionBarPopupWindowLayout && ((ActionBarPopupWindowLayout) contentView).getSwipeBack() != null) {
             setTouchInterceptor((v, e) -> {
@@ -867,6 +892,9 @@ public class ActionBarPopupWindow extends PopupWindow {
     }
 
     private void dismissDim() {
+        if (getContentView() == null) {
+            return;
+        }
         View container = getContentView().getRootView();
         Context context = getContentView().getContext();
         WindowManager wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
@@ -887,183 +915,78 @@ public class ActionBarPopupWindow extends PopupWindow {
     }
 
     @Override
-    public void showAsDropDown(View anchor, int xoff, int yoff) {
+    public void showAsDropDown(View anchor, int xoff, int yoff, int gravity) {
+        boolean wasShowing = super.isShowing();
         try {
-            super.showAsDropDown(anchor, xoff, yoff);
-            registerListener(anchor);
+            super.showAsDropDown(anchor, xoff, yoff, gravity);
+            if (!wasShowing && super.isShowing()) {
+                registerListener(anchor);
+                startAnimation();
+            }
         } catch (Exception e) {
             FileLog.e(e);
         }
     }
 
     public static AnimatorSet startAnimation(ActionBarPopupWindowLayout content) {
-        content.startAnimationPending = true;
-        content.setTranslationY(0);
-        content.setAlpha(1.0f);
-        content.setPivotX(content.getMeasuredWidth());
-        content.setPivotY(0);
-        final int count = content.getItemsCount();
-        content.positions.clear();
-        int visibleCount = 0;
-        for (int a = 0; a < count; a++) {
-            View child = content.getItemAt(a);
-            if (child instanceof GapView) {
-                continue;
-            }
-            child.setAlpha(0.0f);
-            if (child.getVisibility() != View.VISIBLE) {
-                continue;
-            }
-            content.positions.put(child, visibleCount);
-            visibleCount++;
+        float sx = content.getScaleX(), sy = content.getScaleY(), alpha = content.getAlpha();
+        if (ContextMenuMotion.enabled()) {
+            content.setScaleX(sx * ContextMenuMotion.OPEN_SCALE);
+            content.setScaleY(sy * ContextMenuMotion.OPEN_SCALE);
+            content.setAlpha(0f);
+            startAnimatedIcons(content);
         }
-        if (content.shownFromBottom) {
-            content.lastStartedChild = count - 1;
-        } else {
-            content.lastStartedChild = 0;
+        AnimatorSet animator = ContextMenuMotion.create(content, true, ContextMenuMotion.OPEN_DURATION, sx, sy, alpha);
+        animator.start();
+        return animator;
+    }
+
+    public void startAnimation() {
+        if (!super.isShowing() || animatedView != null || !animateMenu() || getContentView() == null) {
+            return;
         }
-        float finalScaleY = 1f;
-        if (content.getSwipeBack() != null) {
-            content.getSwipeBack().invalidateTransforms();
-            finalScaleY = content.backScaleY;
-        }
-        AnimatorSet windowAnimatorSet = new AnimatorSet();
-        ValueAnimator childtranslations = ValueAnimator.ofFloat(0, 1);
-        childtranslations.addUpdateListener(anm -> {
-            final int count2 = content.getItemsCount();
-            final float t = (float) anm.getAnimatedValue();
-            for (int a = 0; a < count2; a++) {
-                View child = content.getItemAt(a);
-                if (child instanceof GapView) {
-                    continue;
-                }
-                float at = AndroidUtilities.cascade(t, content.shownFromBottom ? count2 - 1 - a : a, count2, 4);
-                child.setTranslationY((1f - at) * dp(-6));
-                child.setAlpha(at * (child.isEnabled() ? 1f : 0.5f));
-            }
-        });
-        content.updateAnimation = false;
-        content.clipChildren = true;
-        windowAnimatorSet.playTogether(
-                ObjectAnimator.ofFloat(content, "backScaleY", 0.0f, finalScaleY),
-                ObjectAnimator.ofInt(content, "backAlpha", 0, 255),
-                childtranslations
-        );
-        windowAnimatorSet.setDuration(150 + 16 * visibleCount);
+        final View view = getContentView();
+        rememberMenuView(view);
+        view.setScaleX(restingScaleX * ContextMenuMotion.OPEN_SCALE);
+        view.setScaleY(restingScaleY * ContextMenuMotion.OPEN_SCALE);
+        view.setAlpha(0f);
+        startAnimatedIcons(view);
+        windowAnimatorSet = ContextMenuMotion.create(view, true, ContextMenuMotion.OPEN_DURATION, restingScaleX, restingScaleY, restingAlpha);
         windowAnimatorSet.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                content.startAnimationPending = false;
-                int count = content.getItemsCount();
-                for (int a = 0; a < count; a++) {
-                    View child = content.getItemAt(a);
-                    if (child instanceof GapView) {
-                        continue;
-                    }
-                    child.setTranslationY(0);
-                    child.setAlpha(child.isEnabled() ? 1f : 0.5f);
+                if (windowAnimatorSet == animation) {
+                    windowAnimatorSet = null;
                 }
             }
         });
         windowAnimatorSet.start();
-        return windowAnimatorSet;
-    }
-
-    public void startAnimation() {
-        startAnimation(false);
     }
 
     public void startAnimation(boolean fromStickersAlert) {
-        if (animationEnabled) {
-            if (windowAnimatorSet != null) {
-                return;
-            }
+        startAnimation();
+    }
 
-            ViewGroup viewGroup = (ViewGroup) getContentView();
-            ActionBarPopupWindowLayout content = null;
-            if (viewGroup instanceof ActionBarPopupWindowLayout) {
-                content = (ActionBarPopupWindowLayout) viewGroup;
-                content.startAnimationPending = true;
-            } else {
-                for (int i = 0; i < viewGroup.getChildCount(); i++) {
-                    if (viewGroup.getChildAt(i) instanceof ActionBarPopupWindowLayout) {
-                        content = (ActionBarPopupWindowLayout) viewGroup.getChildAt(i);
-                        content.startAnimationPending = true;
-                    }
-                }
-            }
-            content.setTranslationY(0);
-            content.setAlpha(1.0f);
-            content.setPivotX(content.getMeasuredWidth());
-            content.setPivotY(0);
-            int count = content.getItemsCount();
-            if (count > 100) {
-                int height = AndroidUtilities.displayMetrics.heightPixels;
-                int item = content.getItemAt(0).getMeasuredHeight();
-                if (item > 0) {
-                    int maxItems = height / item;
-                    if (count > maxItems) {
-                        count = maxItems;
-                    }
-                }
-            }
-            content.positions.clear();
-            int visibleCount = 0;
-            for (int a = 0; a < count; a++) {
-                View child = content.getItemAt(a);
-                child.setAlpha(0.0f);
-                if (child.getVisibility() != View.VISIBLE) {
-                    continue;
-                }
-                content.positions.put(child, visibleCount);
-                visibleCount++;
-            }
-            if (content.shownFromBottom) {
-                content.lastStartedChild = count - 1;
-            } else {
-                content.lastStartedChild = 0;
-            }
-            float finalScaleY = 1f;
-            if (content.getSwipeBack() != null) {
-                content.getSwipeBack().invalidateTransforms();
-                if (!fromStickersAlert) {
-                    finalScaleY = content.backScaleY;
-                }
-            }
-            windowAnimatorSet = new AnimatorSet();
-            windowAnimatorSet.playTogether(
-                    ObjectAnimator.ofFloat(content, "backScaleY", 0.0f, finalScaleY),
-                    ObjectAnimator.ofInt(content, "backAlpha", 0, 255));
-            windowAnimatorSet.setDuration(150 + 16 * visibleCount);
-            windowAnimatorSet.addListener(new AnimatorListenerAdapter() {
-                @Override
-                public void onAnimationEnd(Animator animation) {
-                    windowAnimatorSet = null;
-                    ViewGroup viewGroup = (ViewGroup) getContentView();
-                    ActionBarPopupWindowLayout content = null;
-                    if (viewGroup instanceof ActionBarPopupWindowLayout) {
-                        content = (ActionBarPopupWindowLayout) viewGroup;
-                        content.startAnimationPending = false;
-                    } else {
-                        for (int i = 0; i < viewGroup.getChildCount(); i++) {
-                            if (viewGroup.getChildAt(i) instanceof ActionBarPopupWindowLayout) {
-                                content = (ActionBarPopupWindowLayout) viewGroup.getChildAt(i);
-                                content.startAnimationPending = false;
-                            }
-                        }
-                    }
-                    int count = content.getItemsCount();
-                    for (int a = 0; a < count; a++) {
-                        View child = content.getItemAt(a);
-                        if (child instanceof GapView) {
-                            continue;
-                        }
-                        child.setAlpha(child.isEnabled() ? 1f : 0.5f);
-                    }
-                }
-            });
-            windowAnimatorSet.start();
+    private static void startAnimatedIcons(View view) {
+        if (view.getVisibility() != View.VISIBLE) {
+            return;
         }
+        if (view instanceof ActionBarMenuSubItem) {
+            ((ActionBarMenuSubItem) view).onItemShown();
+        } else if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                startAnimatedIcons(group.getChildAt(i));
+            }
+        }
+    }
+
+    private void rememberMenuView(View view) {
+        animatedView = view;
+        view.addOnAttachStateChangeListener(menuDetachListener);
+        restingScaleX = view.getScaleX();
+        restingScaleY = view.getScaleY();
+        restingAlpha = view.getAlpha();
     }
 
     @Override
@@ -1080,8 +1003,12 @@ public class ActionBarPopupWindow extends PopupWindow {
 
     @Override
     public void showAtLocation(View parent, int gravity, int x, int y) {
+        boolean wasShowing = super.isShowing();
         super.showAtLocation(parent, gravity, x, y);
-        unregisterListener();
+        if (!wasShowing && super.isShowing()) {
+            unregisterListener();
+            startAnimation();
+        }
     }
 
     @Override
@@ -1094,80 +1021,77 @@ public class ActionBarPopupWindow extends PopupWindow {
     }
 
     public void dismiss(boolean animated) {
+        if (!super.isShowing() || animated && isClosingAnimated && animateMenu()) {
+            return;
+        }
         setFocusable(false);
         dismissDim();
-        if (windowAnimatorSet != null) {
-            if (animated && isClosingAnimated) {
-                return;
-            }
-            windowAnimatorSet.cancel();
-            windowAnimatorSet = null;
+        cancelMenuAnimation();
+        if (!animated || !animateMenu() || getContentView() == null) {
+            finishDismiss();
+            return;
         }
-        isClosingAnimated = false;
-        if (animationEnabled && animated) {
-            isClosingAnimated = true;
-            ViewGroup viewGroup = (ViewGroup) getContentView();
-            ActionBarPopupWindowLayout content = null;
-            for (int i = 0; i < viewGroup.getChildCount(); i++) {
-                if (viewGroup.getChildAt(i) instanceof ActionBarPopupWindowLayout) {
-                    content = (ActionBarPopupWindowLayout) viewGroup.getChildAt(i);
-                }
-            }
-            if (content != null) {
-                if (content.itemAnimators != null && !content.itemAnimators.isEmpty()) {
-                    for (int a = 0, N = content.itemAnimators.size(); a < N; a++) {
-                        AnimatorSet animatorSet = content.itemAnimators.get(a);
-                        animatorSet.removeAllListeners();
-                        animatorSet.cancel();
-                    }
-                    content.itemAnimators.clear();
-                }
-            }
+        isClosingAnimated = true;
+        if (animatedView == null) {
+            rememberMenuView(getContentView());
+        }
+        if (outEmptyTime > 0) {
             windowAnimatorSet = new AnimatorSet();
-            if (outEmptyTime > 0) {
-                windowAnimatorSet.playTogether(ValueAnimator.ofFloat(0, 1f));
-                windowAnimatorSet.setDuration(outEmptyTime);
-            } else if (scaleOut) {
-                windowAnimatorSet.playTogether(
-                        ObjectAnimator.ofFloat(viewGroup, View.SCALE_Y, 0.8f),
-                        ObjectAnimator.ofFloat(viewGroup, View.SCALE_X, 0.8f),
-                        ObjectAnimator.ofFloat(viewGroup, View.ALPHA, 0.0f));
-                windowAnimatorSet.setDuration(dismissAnimationDuration);
-            } else {
-                windowAnimatorSet.playTogether(
-                        ObjectAnimator.ofFloat(viewGroup, View.TRANSLATION_Y, viewGroup.getTranslationY() + dp((content != null && content.shownFromBottom) ? 5 : -5)),
-                        ObjectAnimator.ofFloat(viewGroup, View.ALPHA, 0.0f));
-                windowAnimatorSet.setDuration(dismissAnimationDuration);
-            }
-
-            windowAnimatorSet.addListener(new AnimatorListenerAdapter() {
-                @Override
-                public void onAnimationEnd(Animator animation) {
-                    windowAnimatorSet = null;
-                    isClosingAnimated = false;
-                    setFocusable(false);
-                    try {
-                        ActionBarPopupWindow.super.dismiss();
-                    } catch (Exception ignore) {
-
-                    }
-                    unregisterListener();
-                    if (pauseNotifications) {
-                        notificationsLocker.unlock();
-                    }
-                }
-            });
-            if (pauseNotifications) {
-                notificationsLocker.lock();
-            }
-            windowAnimatorSet.start();
+            windowAnimatorSet.playTogether(ValueAnimator.ofFloat(0f, 1f));
+            windowAnimatorSet.setDuration(outEmptyTime);
         } else {
-            try {
-                super.dismiss();
-            } catch (Exception ignore) {
-
+            float scale = scaleOut ? .8f : ContextMenuMotion.OPEN_SCALE;
+            windowAnimatorSet = ContextMenuMotion.create(animatedView, false, dismissAnimationDuration,
+                    Math.min(animatedView.getScaleX(), restingScaleX * scale),
+                    Math.min(animatedView.getScaleY(), restingScaleY * scale), 0f);
+        }
+        windowAnimatorSet.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (windowAnimatorSet == animation) {
+                    windowAnimatorSet = null;
+                    finishDismiss();
+                }
             }
-            unregisterListener();
+        });
+        if (pauseNotifications) {
+            notificationsLocker.lock();
+            notificationsPausedForDismiss = true;
+        }
+        windowAnimatorSet.start();
+    }
+
+    private void finishDismiss() {
+        resetMenuAnimation();
+        try {
+            super.dismiss();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private void cancelMenuAnimation() {
+        if (windowAnimatorSet != null) {
+            AnimatorSet previous = windowAnimatorSet;
+            windowAnimatorSet = null;
+            previous.cancel();
+        }
+    }
+
+    private void resetMenuAnimation() {
+        cancelMenuAnimation();
+        isClosingAnimated = false;
+        if (animatedView != null) {
+            animatedView.removeOnAttachStateChangeListener(menuDetachListener);
+            animatedView.setScaleX(restingScaleX);
+            animatedView.setScaleY(restingScaleY);
+            animatedView.setAlpha(restingAlpha);
+            animatedView = null;
+        }
+        unregisterListener();
+        if (notificationsPausedForDismiss) {
+            notificationsPausedForDismiss = false;
+            notificationsLocker.unlock();
         }
     }
 

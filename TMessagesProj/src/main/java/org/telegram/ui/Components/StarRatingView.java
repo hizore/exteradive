@@ -71,13 +71,21 @@ public class StarRatingView extends View implements Theme.Colorable {
     private boolean isVisibleExternal;
 
     public void setVisibility(boolean isVisible) {
+        setVisibility(isVisible, true);
+    }
+
+    public void setVisibility(boolean isVisible, boolean animated) {
         isVisibleExternal = isVisible;
-        checkVisibility();
+        checkVisibility(animated);
     }
 
     private void checkVisibility() {
+        checkVisibility(true);
+    }
+
+    private void checkVisibility(boolean animated) {
         isVisible = isVisibleExternal && isVisibleInternal;
-        isVisibleAnimator.set(isVisible);
+        isVisibleAnimator.set(isVisible, !animated);
 
         setEnabled(isVisible);
         setClickable(isVisible);

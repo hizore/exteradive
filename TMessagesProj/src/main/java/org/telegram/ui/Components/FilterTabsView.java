@@ -159,34 +159,27 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
         }
 
         public int getWidth(boolean store) {
-            iconWidth = FolderIconHelper.getTotalIconWidth(titleType());
-            int width = titleWidth = (int) Math.ceil(HintView2.measureCorrectly(title, textPaint));
-            width += iconWidth;
-            int c;
             if (store) {
-                c = delegate.getTabCounter(id);
-                if (c < 0) {
-                    c = 0;
-                }
-                if (store) {
-                    counter = c;
-                }
-            } else {
-                c = counter;
+                counter = Math.max(0, delegate.getTabCounter(id));
             }
+            iconWidth = FolderIconHelper.getTotalIconWidth(titleType());
+            titleWidth = (int) Math.ceil(HintView2.measureCorrectly(title, textPaint));
+            return widthWithTitle(titleWidth);
+        }
+
+        private int widthWithTitle(int titleWidth) {
+            final int width = titleWidth + iconWidth;
 
             final int counterResultWidth;
-            if (c > 0) {
-                String counterText = String.format("%d", c);
+            if (counter > 0) {
+                String counterText = String.format("%d", counter);
                 int counterWidth = (int) Math.ceil(textCounterPaint.measureText(counterText));
                 int countWidth = Math.max(dp(TAB_COUNTER_HEIGHT - 10), counterWidth) + dp(10);
                 counterResultWidth = countWidth + (NekoConfig.tabsTitleType.Int() != NekoXConfig.TITLE_TYPE_ICON ? dp(6) : 0);
             } else {
                 counterResultWidth = !isDefault && isEditing ? dp(TAB_COUNTER_HEIGHT - 5) + (NekoConfig.tabsTitleType.Int() != NekoXConfig.TITLE_TYPE_ICON ? dp(6) : 0) : 0;
             }
-            width += counterResultWidth;
-
-            return Math.max(dp(16), width);
+            return Math.max(dp(16), width + counterResultWidth);
         }
 
         public boolean setTitle(String newTitle, ArrayList<TLRPC.MessageEntity> newEntities, boolean noanimate) {
@@ -213,7 +206,6 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
         private Tab currentTab;
         private int textHeight;
         private int tabWidth;
-        private float tabCounterVisible;
         private int currentPosition;
         private final RectF rect = new RectF();
         private CharSequence currentText;
@@ -392,7 +384,7 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
                 unreadOtherKey = Theme.key_chats_tabUnreadActiveBackground;
             }
             if (animateToKey < 0) {
-                if ((animatingIndicator || manualScrollingToId != -1) && (currentTab.id == id1 || currentTab.id == id2)) {
+                if ((isAnimatingIndicator() || manualScrollingToId != -1) && (currentTab.id == id1 || currentTab.id == id2)) {
                     textPaint.setColor(ColorUtils.blendARGB(Theme.getColor(otherKey, resourcesProvider), Theme.getColor(key, resourcesProvider), animatingIndicatorProgress));
                 } else {
                     textPaint.setColor(Theme.getColor(key, resourcesProvider));
@@ -400,7 +392,7 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
             } else {
                 int color1 = Theme.getColor(key, resourcesProvider);
                 int color2 = Theme.getColor(animateToKey, resourcesProvider);
-                if ((animatingIndicator || manualScrollingToPosition != -1) && (currentTab.id == id1 || currentTab.id == id2)) {
+                if ((isAnimatingIndicator() || manualScrollingToPosition != -1) && (currentTab.id == id1 || currentTab.id == id2)) {
                     int color3 = Theme.getColor(otherKey, resourcesProvider);
                     int color4 = Theme.getColor(animateToOtherKey, resourcesProvider);
                     textPaint.setColor(ColorUtils.blendARGB(ColorUtils.blendARGB(color3, color4, animationValue), ColorUtils.blendARGB(color1, color2, animationValue), animatingIndicatorProgress));
@@ -437,7 +429,6 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
                 countWidth = (int) (countWidth + (dp(TAB_COUNTER_HEIGHT) - countWidth) * editingStartAnimationProgress);
             }
 
-            tabCounterVisible = (countWidth != 0 && !animateCounterRemove) ? (counterText != null ? 1.0f : editingStartAnimationProgress) : 0;
             int tabType = currentTab.titleType();
             if (tabType == NekoXConfig.TITLE_TYPE_TEXT) {
                 tabWidth = currentTab.titleWidth + ((countWidth != 0 && !animateCounterRemove) ? countWidth + dp(6 * (counterText != null ? 1.0f : editingStartAnimationProgress)) : 0);
@@ -557,7 +548,7 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
                 }
                 if (Theme.hasThemeKey(unreadKey) && Theme.hasThemeKey(unreadOtherKey)) {
                     int color1 = Theme.getColor(unreadKey, resourcesProvider);
-                    if ((animatingIndicator || manualScrollingToPosition != -1) && (currentTab.id == id1 || currentTab.id == id2)) {
+                    if ((isAnimatingIndicator() || manualScrollingToPosition != -1) && (currentTab.id == id1 || currentTab.id == id2)) {
                         int color3 = Theme.getColor(unreadOtherKey, resourcesProvider);
                         counterPaint.setColor(ColorUtils.blendARGB(color3, color1, animatingIndicatorProgress));
                     } else {
@@ -952,12 +943,21 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
 
     private int currentPosition;
     private int selectedTabId = -1;
-    private int allTabsWidth;
     private boolean localIconWidthsChanged;
 
     private int additionalTabWidth;
+    private int extraTabWidth = -1;
 
-    private boolean animatingIndicator;
+    /** Overrides automatic width distribution, e.g. for the compact News tabs. */
+    public void setExtraTabWidth(int width) {
+        if (extraTabWidth != width) {
+            extraTabWidth = width;
+            tabsWidthsDirty = true;
+            requestLayout();
+        }
+    }
+
+    private ValueAnimator indicatorAnimator;
     private float animatingIndicatorProgress;
     private int manualScrollingToPosition = -1;
     private int manualScrollingToId = -1;
@@ -977,7 +977,9 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
 
     private int prevLayoutWidth;
 
-    private boolean invalidated;
+    private int measuredTabsWidth = -1;
+    private int measuredTabPadding = -1;
+    private boolean tabsWidthsDirty = true;
 
     private final CubicBezierInterpolator interpolator = CubicBezierInterpolator.EASE_OUT_QUINT;
 
@@ -985,45 +987,15 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
     private final SparseIntArray positionToStableId = new SparseIntArray(5);
     private final SparseIntArray idToPosition = new SparseIntArray(5);
     private final SparseIntArray positionToWidth = new SparseIntArray(5);
-    private final SparseIntArray positionToCount = new SparseIntArray(5);
     private final SparseIntArray positionToX = new SparseIntArray(5);
+    private final RectF selectorStart = new RectF();
+    private final RectF selectorEnd = new RectF();
 
-    private boolean animationRunning;
-    private long lastAnimationTime;
-    private float animationTime;
     private int previousPosition;
     private int previousId;
     DefaultItemAnimator itemAnimator;
     private Drawable lockDrawable;
     private int lockDrawableColor;
-
-    private final Runnable animationRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (!animatingIndicator) {
-                return;
-            }
-            long newTime = SystemClock.elapsedRealtime();
-            long dt = (newTime - lastAnimationTime);
-            if (dt > 17) {
-                dt = 17;
-            }
-            animationTime += dt / 320.0f;
-            setAnimationIdicatorProgress(interpolator.getInterpolation(animationTime));
-            if (animationTime > 1.0f) {
-                animationTime = 1.0f;
-            }
-            if (animationTime < 1.0f) {
-                AndroidUtilities.runOnUIThread(animationRunnable);
-            } else {
-                animatingIndicator = false;
-                setEnabled(true);
-                if (delegate != null) {
-                    delegate.onPageScrolled(1.0f);
-                }
-            }
-        }
-    };
 
     private float animationValue;
     private final Property<FilterTabsView, Float> COLORS = new AnimationProperties.FloatProperty<FilterTabsView>("animationValue") {
@@ -1431,11 +1403,13 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
     }
 
     public boolean isAnimatingIndicator() {
-        return animatingIndicator;
+        return indicatorAnimator != null;
     }
 
     public void stopAnimatingIndicator() {
-        animatingIndicator = false;
+        if (indicatorAnimator != null) {
+            indicatorAnimator.end();
+        }
     }
 
     BlurredBackgroundDrawable blurredBackgroundDrawable;
@@ -1445,6 +1419,15 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
     }
 
     public void scrollToTab(Tab tab, int position) {
+        if (tab == null) return;
+        stopAnimatingIndicator();
+        if (tab != getTab(position)) {
+            position = idToPosition.get(tab.id, -1);
+            tab = getTab(position);
+        }
+        if (tab == null || selectedTabId == tab.id) {
+            return;
+        }
         if (tab.isLocked) {
             if (delegate != null) {
                 delegate.onPageSelected(tab, false);
@@ -1458,17 +1441,30 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
         currentPosition = position;
         selectedTabId = tab.id;
 
-        if (animatingIndicator) {
-            AndroidUtilities.cancelRunOnUIThread(animationRunnable);
-            animatingIndicator = false;
-        }
-
-        animationTime = 0;
+        manualScrollingToPosition = -1;
+        manualScrollingToId = -1;
         animatingIndicatorProgress = 0;
-        animatingIndicator = true;
+        final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        indicatorAnimator = animator;
+        animator.setDuration(320);
+        animator.setInterpolator(interpolator);
+        animator.addUpdateListener(a -> {
+            final float progress = (float) a.getAnimatedValue();
+            if (indicatorAnimator == a && progress < 1f) {
+                setAnimationIdicatorProgress(progress);
+            }
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (indicatorAnimator != animation) return;
+                indicatorAnimator = null;
+                setEnabled(true);
+                setAnimationIdicatorProgress(1f);
+                hideAllChatsTabAfterTransition();
+            }
+        });
         setEnabled(false);
-
-        AndroidUtilities.runOnUIThread(animationRunnable, 16);
 
         if (delegate != null) {
             delegate.onPageSelected(tab, scrollingForward);
@@ -1476,8 +1472,8 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
             oldAnimatedTab = currentPosition;
         }
         scrollToChild(position);
-        if (NekoConfig.hideAllTab.Bool() && !currentTabIsDefault()) {
-            toggleAllTabs(false);
+        if (indicatorAnimator == animator) {
+            animator.start();
         }
     }
 
@@ -1492,7 +1488,7 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
         Tab defaultTab = findDefaultTab();
         if (defaultTab == null) return;
         if (defaultTab.id == getCurrentTabId()) return;
-        scrollToTab(defaultTab, defaultTab.id);
+        scrollToTab(defaultTab, idToPosition.get(defaultTab.id, -1));
     }
 
     public boolean isFirstTab() {
@@ -1509,7 +1505,6 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
     public void setAnimationIdicatorProgress(float value) {
         animatingIndicatorProgress = value;
         listView.invalidateViews();
-        listView.invalidate();
         invalidate();
         if (delegate != null) {
             delegate.onPageScrolled(value);
@@ -1538,11 +1533,12 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
     public void removeTabs() {
         tabs.clear();
         positionToId.clear();
+        positionToStableId.clear();
         idToPosition.clear();
         positionToWidth.clear();
-        positionToCount.clear();
         positionToX.clear();
-        allTabsWidth = 0;
+        tabsWidthsDirty = true;
+        scrollingToChild = -1;
     }
 
     public boolean hasTab(int id) {
@@ -1590,8 +1586,9 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
 
         tab.isDefault = isDefault;
         tab.isLocked = isLocked;
-        allTabsWidth += tab.getWidth(true) + dp(FolderIconHelper.getTabPadding());
+        tab.getWidth(true);
         tabs.add(tab);
+        tabsWidthsDirty = true;
     }
 
     public int getTabsCount() {
@@ -1637,8 +1634,8 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
             tab.localIconId = iconId;
             int delta = tab.getWidth(false) - previousWidth;
             if (delta != 0) {
-                allTabsWidth += delta;
                 localIconWidthsChanged = true;
+                tabsWidthsDirty = true;
             }
             adapter.notifyItemChanged(i, NotificationCenter.localFolderIconsChanged);
         }
@@ -1715,16 +1712,19 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
     }
 
     private void updateTabsWidths() {
-        positionToX.clear();
         positionToWidth.clear();
-        positionToCount.clear();
-        int xOffset = listViewPaddingH;
         for (int a = 0, N = tabs.size(); a < N; a++) {
-            int tabWidth = tabs.get(a).getWidth(false);
-            positionToWidth.put(a, tabWidth);
-            positionToCount.put(a, tabs.get(a).counter);
-            positionToX.put(a, xOffset + additionalTabWidth / 2);
-            xOffset += tabWidth + dp(FolderIconHelper.getTabPadding()) + additionalTabWidth;
+            positionToWidth.put(a, tabs.get(a).getWidth(false));
+        }
+        updateTabOffsets(dp(FolderIconHelper.getTabPadding()));
+    }
+
+    private void updateTabOffsets(int padding) {
+        positionToX.clear();
+        int x = listViewPaddingH;
+        for (int i = 0; i < tabs.size(); i++) {
+            positionToX.put(i, x);
+            x += positionToWidth.get(i) + padding + additionalTabWidth;
         }
     }
 
@@ -1787,77 +1787,53 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
         return result;
     }
 
-    private void drawSelector(Canvas canvas) {
-        final int height = getMeasuredHeight();
-        selectorDrawable.setAlpha((int) (255 * listView.getAlpha()));
-        float indicatorX = 0;
-        float indicatorWidth = 0;
-        float counterVisible = 0;
-        if (animatingIndicator || manualScrollingToPosition != -1) {
-            int position = layoutManager.findFirstVisibleItemPosition();
-            if (position != RecyclerListView.NO_POSITION) {
-                RecyclerListView.ViewHolder holder = listView.findViewHolderForAdapterPosition(position);
-                if (holder != null) {
-                    int idx1;
-                    int idx2;
-                    if (animatingIndicator) {
-                        idx1 = previousPosition;
-                        idx2 = currentPosition;
-                    } else {
-                        idx1 = currentPosition;
-                        idx2 = manualScrollingToPosition;
-                    }
-                    int prevX = positionToX.get(idx1);
-                    int newX = positionToX.get(idx2);
-                    int prevW = positionToWidth.get(idx1);
-                    int newW = positionToWidth.get(idx2);
-                    float prevH = positionToCount.get(idx1) != 0 ? 1 : 0;
-                    float newH = positionToCount.get(idx2) != 0 ? 1 : 0;
-                    float padding = FolderIconHelper.getTabPadding();
-                    if (additionalTabWidth != 0) {
-                        indicatorX = lerp(prevX, newX, animatingIndicatorProgress) + dp(padding / 2f);
-                    } else {
-                        int x = positionToX.get(position);
-                        indicatorX = lerp(prevX, newX, animatingIndicatorProgress) - (x - holder.itemView.getLeft()) + dp(padding / 2f);
-                    }
-                    indicatorWidth = lerp(prevW, newW, animatingIndicatorProgress);
-                    counterVisible = lerp(prevH, newH, animatingIndicatorProgress);
-                }
-            }
+    private void getTabSelectorBounds(int position, int padding, float scrollOffset, RectF bounds) {
+        final TabView tabView = (TabView) layoutManager.findViewByPosition(position);
+        float width = positionToWidth.get(position);
+        final float left;
+        if (tabView != null && tabView.currentTab == getTab(position)) {
+            width = Math.max(dp(16), tabView.animateTabWidth
+                ? lerp(tabView.animateFromTabWidth, tabView.tabWidth, tabView.changeProgress) : tabView.tabWidth);
+            final float viewWidth = tabView.animateTabWidth
+                ? lerp(tabView.animateFromTabWidth + padding, tabView.getMeasuredWidth(), tabView.changeProgress)
+                : tabView.getMeasuredWidth();
+            left = tabView.getX() + (viewWidth - width) / 2f;
         } else {
-            RecyclerListView.ViewHolder holder = listView.findViewHolderForAdapterPosition(currentPosition);
-            if (holder != null) {
-                final TabView tabView = (TabView) holder.itemView;
-                final float indicatorWidthC = tabView.animateTabWidth ?
-                        lerp(tabView.animateFromTabWidth, tabView.tabWidth, tabView.changeProgress):
-                        tabView.tabWidth;
-
-                indicatorWidth = Math.max(dp(16), indicatorWidthC);
-
-                float viewWidth = tabView.animateTabWidth ?
-                        lerp(tabView.animateFromTabWidth+ dp(20), tabView.getMeasuredWidth(), tabView.changeProgress):
-                        tabView.getMeasuredWidth();
-                indicatorX = (int) (tabView.getX() + (viewWidth - indicatorWidth) / 2);
-
-                counterVisible = tabView.tabCounterVisible;
-            }
+            left = positionToX.get(position) + scrollOffset + padding / 2f;
         }
-        if (indicatorWidth != 0) {
-            canvas.save();
-            canvas.translate(listView.getTranslationX(), 0);
-            canvas.scale(listView.getScaleX(), 1f, listView.getPivotX() + listView.getX(), listView.getPivotY());
+        bounds.set(left, 0, left + width, 0);
+    }
 
-            final float add = additionalTabWidth / 2f;
-
-            final int y = listView.getTop() + listView.getMeasuredHeight() / 2 - dp(14);
-            float internalPadding = FolderIconHelper.getTabInternalPadding();
-            float rad = AndroidUtilities.dpf2(com.exteragram.messenger.ExteraConfig.getPillRadius(14));
-            selectorDrawable.setCornerRadius(rad);
-            selectorDrawable.setBounds((int) (indicatorX - dp(internalPadding) - add), y, (int) (indicatorX + indicatorWidth + dp(internalPadding) + add), y + dp(28));
-            selectorDrawable.setAlpha(31);
-            selectorDrawable.draw(canvas);
-            canvas.restore();
+    private void drawSelector(Canvas canvas) {
+        final int start = isAnimatingIndicator() ? previousPosition : currentPosition;
+        final int end = isAnimatingIndicator() ? currentPosition : manualScrollingToPosition;
+        final int first = layoutManager.findFirstVisibleItemPosition();
+        final View anchor = layoutManager.findViewByPosition(first);
+        if (anchor == null || positionToX.indexOfKey(first) < 0) return;
+        final float scrollOffset = anchor.getLeft() - positionToX.get(first);
+        final int padding = dp(FolderIconHelper.getTabPadding()) + additionalTabWidth;
+        getTabSelectorBounds(start, padding, scrollOffset, selectorStart);
+        if (end >= 0) {
+            getTabSelectorBounds(end, padding, scrollOffset, selectorEnd);
+        } else if (layoutManager.findViewByPosition(start) == null) {
+            return;
+        } else {
+            selectorEnd.set(selectorStart);
         }
+        if (selectorStart.width() == 0 || selectorEnd.width() == 0) return;
+
+        final float inset = dp(FolderIconHelper.getTabInternalPadding()) + additionalTabWidth / 2f;
+        final float left = lerp(selectorStart.left, selectorEnd.left, animatingIndicatorProgress) - inset;
+        final float right = lerp(selectorStart.right, selectorEnd.right, animatingIndicatorProgress) + inset;
+        final int y = listView.getMeasuredHeight() / 2 - dp(14);
+        canvas.save();
+        canvas.translate(listView.getX(), listView.getY());
+        canvas.scale(listView.getScaleX(), listView.getScaleY(), listView.getPivotX(), listView.getPivotY());
+        selectorDrawable.setCornerRadius(AndroidUtilities.dpf2(com.exteragram.messenger.ExteraConfig.getPillRadius(14)));
+        selectorDrawable.setBounds(Math.round(left), y, Math.round(right), y + dp(28));
+        selectorDrawable.setAlpha(Math.round(31 * listView.getAlpha()));
+        selectorDrawable.draw(canvas);
+        canvas.restore();
     }
 
     private final Path clipPath = new Path();
@@ -1897,23 +1873,48 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        if (!tabs.isEmpty()) {
-            final int width = MeasureSpec.getSize(widthMeasureSpec) - listViewPaddingH * 2;
-            int trueTabsWidth;
-            Tab firstTab = findDefaultTab();
-            if (firstTab != null && !NekoConfig.hideAllTab.Bool()) {
-                firstTab.setTitle(LocaleController.getString(R.string.FilterAllChats), null, false);
-                int tabWidth = firstTab.getWidth(false);
-                firstTab.setTitle(allTabsWidth > width ? LocaleController.getString(R.string.FilterAllChatsShort) : LocaleController.getString(R.string.FilterAllChats), null, false);
-                trueTabsWidth = allTabsWidth - tabWidth;
-                trueTabsWidth += firstTab.getWidth(false);
-            } else {
-                trueTabsWidth = allTabsWidth;
+        final int width = MeasureSpec.getSize(widthMeasureSpec) - getPaddingLeft() - getPaddingRight() - listViewPaddingH * 2;
+        final int padding = dp(FolderIconHelper.getTabPadding());
+        if (!tabs.isEmpty() && (tabsWidthsDirty || measuredTabsWidth != width || measuredTabPadding != padding)) {
+            measureTabs(width, padding);
+        }
+        final int height = getPaddingTop() + dp(TABS_HEIGHT_DP) + getPaddingBottom() + (int) getUnreadOnlyBannerHeight();
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+    }
+
+    private void measureTabs(int width, int padding) {
+        // A height-only layout (the unread banner animating) does not change the horizontal metrics.
+        measuredTabsWidth = width;
+        measuredTabPadding = padding;
+        tabsWidthsDirty = false;
+        int naturalWidth = padding * tabs.size();
+        int defaultPosition = -1;
+        for (int i = 0; i < tabs.size(); i++) {
+            final Tab tab = tabs.get(i);
+            final int tabWidth = tab.getWidth(false);
+            positionToWidth.put(i, tabWidth);
+            naturalWidth += tabWidth;
+            if (tab.isDefault) defaultPosition = i;
+        }
+        boolean titleChanged = false;
+        if (defaultPosition >= 0 && !NekoConfig.hideAllTab.Bool() && NekoConfig.tabsTitleType.Int() != NekoXConfig.TITLE_TYPE_ICON) {
+            final Tab tab = tabs.get(defaultPosition);
+            final String fullTitle = LocaleController.getString(R.string.FilterAllChats);
+            final int otherWidth = naturalWidth - positionToWidth.get(defaultPosition);
+            final int fullWidth = tab.widthWithTitle((int) Math.ceil(HintView2.measureCorrectly(fullTitle, textPaint)));
+            titleChanged = tab.setTitle(otherWidth + fullWidth > width ? LocaleController.getString(R.string.FilterAllChatsShort) : fullTitle, null, false);
+            if (titleChanged) {
+                final int tabWidth = tab.getWidth(false);
+                positionToWidth.put(defaultPosition, tabWidth);
+                naturalWidth = otherWidth + tabWidth;
             }
-            int prevWidth = additionalTabWidth;
-            additionalTabWidth = trueTabsWidth < width ? (width - trueTabsWidth) / tabs.size() : 0;
-            if (prevWidth != additionalTabWidth) {
-                ignoreLayout = true;
+        }
+        final int previousWidth = additionalTabWidth;
+        additionalTabWidth = extraTabWidth >= 0 ? extraTabWidth : Math.max(0, width - naturalWidth) / tabs.size();
+        updateTabOffsets(padding);
+        if (previousWidth != additionalTabWidth || titleChanged) {
+            ignoreLayout = true;
+            try {
                 if (localIconWidthsChanged) {
                     adapter.notifyItemRangeChanged(0, tabs.size(), additionalTabWidth);
                 } else {
@@ -1922,14 +1923,11 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
                     adapter.notifyDataSetChanged();
                     listView.setItemAnimator(animator);
                 }
+            } finally {
                 ignoreLayout = false;
             }
-            localIconWidthsChanged = false;
-            updateTabsWidths();
-            invalidated = false;
         }
-        final int height = getPaddingTop() + dp(TABS_HEIGHT_DP) + getPaddingBottom() + (int) getUnreadOnlyBannerHeight();
-        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+        localIconWidthsChanged = false;
     }
 
     public Tab findDefaultTab() {
@@ -1964,57 +1962,67 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
         if (prevLayoutWidth != r - l) {
             prevLayoutWidth = r - l;
             scrollingToChild = -1;
-            if (animatingIndicator) {
-                AndroidUtilities.cancelRunOnUIThread(animationRunnable);
-                animatingIndicator = false;
-                setEnabled(true);
-                if (delegate != null) {
-                    delegate.onPageScrolled(1.0f);
-                }
-            }
+            stopAnimatingIndicator();
         }
     }
 
     private int oldAnimatedTab = -1;
 
     public void selectTabWithId(int id, float progress) {
-        int position = idToPosition.get(id, -1);
+        updateSwipeProgress(id, progress, progress >= 1f);
+    }
+
+    /** A drag can reach the next tab and then reverse; only a settled page changes the selection. */
+    public void setSwipeProgress(int id, float progress) {
+        updateSwipeProgress(id, progress, false);
+    }
+
+    /** Taking over a settling swipe can swap its two pages without settling or hiding the default tab. */
+    public void rebaseSwipe(int fromId, int toId, float progress) {
+        final int from = idToPosition.get(fromId, -1);
+        if (from < 0 || !hasTab(toId)) return;
+        currentPosition = from;
+        selectedTabId = fromId;
+        setSwipeProgress(toId, progress);
+    }
+
+    private void updateSwipeProgress(int id, float progress, boolean settled) {
+        final int position = idToPosition.get(id, -1);
         if (position < 0) {
             return;
         }
-        if (progress < 0) {
-            progress = 0;
-        } else if (progress > 1.0f) {
-            progress = 1.0f;
-        }
-
-        if (progress > 0) {
-            manualScrollingToPosition = position;
-            manualScrollingToId = id;
-        } else {
-            manualScrollingToPosition = -1;
-            manualScrollingToId = -1;
-        }
+        final int from = currentPosition;
+        progress = Math.max(0f, Math.min(1f, progress));
+        final int target = !settled && progress > 0f && position != from ? position : -1;
+        final boolean needsRedraw = target != manualScrollingToPosition || progress != animatingIndicatorProgress
+            || settled && selectedTabId != id;
+        manualScrollingToPosition = target;
+        manualScrollingToId = target >= 0 ? id : -1;
         animatingIndicatorProgress = progress;
-        listView.invalidateViews();
-        listView.invalidate();
-        invalidate();
-        scrollToChild(position);
-
-        if ((((progress >= 0.5f && oldAnimatedTab != position) || (progress <= 0.5f && oldAnimatedTab != currentPosition)) && manualScrollingToPosition != currentPosition)) {
-            position = progress >= 0.5f ? position : currentPosition;
-            delegate.onTabSelected(tabs.get(position), currentPosition < position, true);
-            oldAnimatedTab = position;
-        }
-
-        if (progress >= 1.0f) {
-            manualScrollingToPosition = -1;
-            manualScrollingToId = -1;
+        if (settled) {
             currentPosition = position;
             selectedTabId = id;
-            if (NekoConfig.hideAllTab.Bool() && showAllChatsTab) {
-                toggleAllTabs(false);
-            }
+        }
+        if (needsRedraw) {
+            listView.invalidateViews();
+            invalidate();
+        }
+        scrollToChild(target >= 0 ? target : currentPosition);
+
+        final int active = progress >= .5f ? position : from;
+        if (delegate != null && active != oldAnimatedTab && getTab(active) != null) {
+            final int previous = oldAnimatedTab >= 0 ? oldAnimatedTab : from;
+            oldAnimatedTab = active;
+            delegate.onTabSelected(tabs.get(active), previous < active, true);
+        }
+        if (settled) {
+            hideAllChatsTabAfterTransition();
+        }
+    }
+
+    private void hideAllChatsTabAfterTransition() {
+        if (NekoConfig.hideAllTab.Bool() && showAllChatsTab && !currentTabIsDefault() && findDefaultTab() != null) {
+            toggleAllTabs(false);
         }
     }
 
@@ -2053,6 +2061,9 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
     }
 
     public void setIsEditing(boolean value) {
+        if (isEditing != value) {
+            tabsWidthsDirty = true;
+        }
         isEditing = value;
         editingForwardAnimation = true;
         listView.invalidateViews();
@@ -2081,30 +2092,10 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
     public void checkTabsCounter() {
         boolean changed = false;
         for (int a = 0, N = tabs.size(); a < N; a++) {
-            Tab tab = tabs.get(a);
-            if (tab.counter == delegate.getTabCounter(tab.id) || delegate.getTabCounter(tab.id) < 0) {
-                continue;
-            }
-            changed = true;
-            int oldWidth = positionToWidth.get(a);
-            int width = tab.getWidth(true);
-            if (oldWidth != width || invalidated) {
-                invalidated = true;
-                requestLayout();
-                allTabsWidth = 0;
-                final FilterTabsView.Tab defaultTab = NekoConfig.hideAllTab.Bool() ? null : findDefaultTab();
-                if (defaultTab != null) {
-                    defaultTab.setTitle(LocaleController.getString(R.string.FilterAllChats), null, false);
-                }
-                for (int b = 0; b < N; b++) {
-                    allTabsWidth += tabs.get(b).getWidth(true) + dp(FolderIconHelper.getTabPadding());
-                }
-                break;
-            }
+            changed |= updateTabCounter(tabs.get(a));
         }
         if (changed) {
-            listView.setItemAnimator(itemAnimator);
-            adapter.notifyDataSetChanged();
+            refreshTabCounters();
         }
     }
 
@@ -2113,29 +2104,25 @@ public class FilterTabsView extends FrameLayout implements NotificationCenter.No
         if (position < 0 || position >= tabs.size()) {
             return;
         }
-        Tab tab = tabs.get(position);
-        if (tab.counter == delegate.getTabCounter(tab.id) || delegate.getTabCounter(tab.id) < 0) {
-            return;
+        if (updateTabCounter(tabs.get(position))) {
+            refreshTabCounters();
         }
-        listView.invalidateViews();
-        int oldWidth = positionToWidth.get(position);
-        int width = tab.getWidth(true);
-        if (oldWidth != width || invalidated) {
-            invalidated = true;
-            requestLayout();
-            listView.setItemAnimator(itemAnimator);
-            if (adapter != null) {
-                adapter.notifyDataSetChanged();
-            }
-            allTabsWidth = 0;
-            final FilterTabsView.Tab defaultTab = NekoConfig.hideAllTab.Bool() ? null : findDefaultTab();
-            if (defaultTab != null) {
-                defaultTab.setTitle(LocaleController.getString(R.string.FilterAllChats), null, false);
-            }
-            for (int b = 0, N = tabs.size(); b < N; b++) {
-                allTabsWidth += tabs.get(b).getWidth(true) + dp(FolderIconHelper.getTabPadding());
-            }
+    }
+
+    private boolean updateTabCounter(Tab tab) {
+        final int counter = delegate.getTabCounter(tab.id);
+        if (counter < 0 || counter == tab.counter) {
+            return false;
         }
+        tab.counter = counter;
+        return true;
+    }
+
+    private void refreshTabCounters() {
+        tabsWidthsDirty = true;
+        listView.setItemAnimator(itemAnimator);
+        adapter.notifyDataSetChanged();
+        requestLayout();
     }
 
     private class ListAdapter extends RecyclerListView.SelectionAdapter {

@@ -116,30 +116,24 @@ import xyz.nextalone.nagram.NaConfig;
 public class MainTabsActivity extends ViewPagerActivity implements NotificationCenter.NotificationCenterDelegate, FactorAnimator.Target {
 
     public static final int TABS_COUNT = 4;
-    private static final int POSITION_CHATS = 0;
-    private static final int POSITION_CONTACTS = 1;
-    private static final int POSITION_CALLS_OR_SETTINGS = 2;
-    private static final int POSITION_PROFILE = 3;
-
     private static final int INDEX_CHATS = 0;
-    private static final int INDEX_CONTACTS = 1;
-    private static final int INDEX_SETTINGS = 2;
-    private static final int INDEX_CALLS = 3;
-    private static final int INDEX_PROFILE = 4;
-    private static final int INDEX_FEED = 5;
+    private static final int INDEX_NEWS = 1;
+    private static final int INDEX_CONTACTS = 2;
+    private static final int INDEX_SETTINGS = 3;
+    private static final int INDEX_CALLS = 4;
+    private static final int INDEX_PROFILE = 5;
+    private static final int INDEX_FEED = 6;
 
     private int indexToPosition(int index) {
-        // return index > 2 ? index - 1 : index;
-        if (index == INDEX_CHATS) {
-            return getPositionChats();
-        } else if (index == INDEX_CONTACTS) {
-            return MainTabsHelper.isContactsTabHidden() || isFeedTabEnabled() ? -1 : getPositionContacts();
-        } else if (index == INDEX_FEED) {
-            return isFeedTabEnabled() ? getPositionContacts() : -1;
-        } else if (index == INDEX_PROFILE) {
-            return getPositionProfile();
-        } else {
-            return getPositionCallsOrSettings();
+        switch (index) {
+            case INDEX_CHATS: return getPositionChats();
+            case INDEX_NEWS: return newsTabShown ? getPositionContacts() : -1;
+            case INDEX_CONTACTS: return !newsTabShown && !isFeedTabEnabled() && !MainTabsHelper.isContactsTabHidden() ? getPositionContacts() : -1;
+            case INDEX_FEED: return isFeedTabEnabled() ? getPositionContacts() : -1;
+            case INDEX_SETTINGS: return !callsTabShown ? getPositionCallsOrSettings() : -1;
+            case INDEX_CALLS: return callsTabShown ? getPositionCallsOrSettings() : -1;
+            case INDEX_PROFILE: return getPositionProfile();
+            default: return -1;
         }
     }
 
@@ -148,7 +142,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     }
 
     private boolean hasContactsOrFeedTab() {
-        return !MainTabsHelper.isContactsTabHidden() || isFeedTabEnabled();
+        return MainTabsHelper.hasContactsOrFeedTab();
     }
 
     private int getPositionChats() {
@@ -171,13 +165,18 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         return MainTabsHelper.getFragmentsCount();
     }
 
+    /** Which pages occupy the optional slots. The fork's Feed takes precedence over News and Contacts. */
+    private boolean newsTabShown, callsTabShown;
+    private boolean secondarySlotPresent;
+    /** Pages of a kind that is no longer theirs: each is dropped once the pager rests on another page, see {@link #checkReplacedFragments}. */
+    private final boolean[] replaceFragmentAtPosition = new boolean[TABS_COUNT];
+
     private static final int ANIMATOR_ID_TABS_VISIBLE = 0;
     private final BoolAnimator animatorTabsVisible = new BoolAnimator(ANIMATOR_ID_TABS_VISIBLE,
         this, CubicBezierInterpolator.EASE_OUT_QUINT, 380, true);
 
 
     private IUpdateLayout updateLayout;
-    private boolean dropCallsFragmentAfterPageScroll;
 
     private UpdateLayoutWrapper updateLayoutWrapper;
     private app.exteraless.player.PlayerMiniView miniPlayer;
@@ -365,12 +364,18 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         blur3_updateColors();
         checkContactsTabBadge();
         checkUnreadCount(true);
+        checkOptionalTabs();
+        checkReplacedFragments(false);
 
         showAccountChangeHint();
     }
 
     private void checkContactsTabBadge() {
         if (tabsView == null || tabs[INDEX_CONTACTS] == null) {
+            return;
+        }
+        if (indexToPosition(INDEX_CONTACTS) < 0) {
+            tabs[INDEX_CONTACTS].setCounter(null, true, false);
             return;
         }
         final boolean hasPermission = ContactsController.hasContactsPermission();
@@ -406,8 +411,9 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         // отступов и без ограничения ширины
         MainTabsUiHelper.applyTabsLayoutStyle(tabsView, dp(328 + DialogsActivity.MAIN_TABS_MARGIN * 2));
 
-        tabs = new GlassTabView[6];
+        tabs = new GlassTabView[INDEX_FEED + 1];
         tabs[INDEX_CHATS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CHATS, R.string.MainTabsChats);
+        tabs[INDEX_NEWS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.NEWS, R.string.NewsTitle);
         tabs[INDEX_CONTACTS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CONTACTS, R.string.MainTabsContacts);
         tabs[INDEX_SETTINGS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.SETTINGS, R.string.Settings);
         tabs[INDEX_CALLS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CALLS, R.string.MainTabsCalls);
@@ -422,13 +428,14 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         }
 
         tabsView.addTabToIgnoreClick(tabs[INDEX_CHATS]);
+        tabsView.addTabToIgnoreClick(tabs[INDEX_NEWS]);
         tabsView.addTabToIgnoreClick(tabs[INDEX_CONTACTS]);
         tabsView.addTabToIgnoreClick(tabs[INDEX_SETTINGS]);
         tabsView.addTabToIgnoreClick(tabs[INDEX_PROFILE]);
         tabsView.addTabToIgnoreClick(tabs[INDEX_CALLS]);
         tabsView.addTabToIgnoreClick(tabs[INDEX_FEED]);
 
-        final int[] displayOrder = {INDEX_CHATS, INDEX_FEED, INDEX_CONTACTS, INDEX_SETTINGS, INDEX_CALLS, INDEX_PROFILE};
+        final int[] displayOrder = {INDEX_CHATS, INDEX_FEED, INDEX_NEWS, INDEX_CONTACTS, INDEX_SETTINGS, INDEX_CALLS, INDEX_PROFILE};
         for (int index : displayOrder) {
             final GlassTabView view = tabs[index];
             final int tabIndex = index;
@@ -461,8 +468,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             tabsView.addView(tabs[index]);
             tabsView.setViewVisible(view, true, false);
         }
-        checkUi_callTabVisible(MainTabsHelper.isCallsTabShown(currentAccount), false);
-        checkUi_contactsOrFeedTabVisible(false);
+        checkUi_optionalTabsVisible(false);
 
         selectTab(viewPager.getCurrentPosition(), false);
 
@@ -605,19 +611,10 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         if (getContext() == null || getParentActivity() == null) return false;
         final ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.menu_call_create, getString(R.string.GroupCallCreate2), () -> CallLogActivity.openCreateCall(this));
-        if (getUserConfig().showCallsTab) {
-            o.add(R.drawable.msg_archive_hide, getString(R.string.HideCallTab), () -> {
-                getUserConfig().setShowCallsTab(false);
-                checkUi_callTabVisible(false, true);
-                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.callTabsVisibleToggled);
-            });
-        } else {
-            o.add(R.drawable.menu_add_tab_24, getString(R.string.GroupCallShowInMainTabs), () -> {
-                getUserConfig().setShowCallsTab(true);
-                checkUi_callTabVisible(MainTabsHelper.isCallsTabShown(currentAccount), true);
-                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.callTabsVisibleToggled);
-            });
-        }
+        o.add(R.drawable.msg_archive_hide, getString(R.string.HideCallTab), () -> {
+            getUserConfig().setShowCallsTab(false);
+            NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.callTabsVisibleToggled);
+        });
         o.setBlur(true);
         o.translate(0, -dp(4));
         final android.graphics.drawable.Drawable bg = MainTabsUiHelper.createMainTabsScrimBackground(resourceProvider, false);
@@ -758,15 +755,15 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     }
 
     private void openFolder(int folderId) {
-        if (viewPager.getCurrentPosition() == POSITION_CHATS && dialogsActivity != null) {
+        if (viewPager.getCurrentPosition() == getPositionChats() && dialogsActivity != null) {
             dialogsActivity.scrollToFolder(folderId);
         } else {
             if (dialogsActivity == null) {
                 prepareDialogsActivity(null);
             }
             pendingFolderId = folderId;
-            selectTab(POSITION_CHATS, true);
-            viewPager.scrollToPosition(POSITION_CHATS);
+            selectTab(getPositionChats(), true);
+            viewPager.scrollToPosition(getPositionChats());
         }
     }
 
@@ -903,15 +900,11 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
         if (viewPager != null) {
             final int currentPosition = viewPager.getCurrentPosition();
-            if (getPositionCallsOrSettings() >= 0 && currentPosition != getPositionCallsOrSettings()
-                    && dropCallsFragmentAfterPageScroll) {
-                dropFragmentAtPosition(getPositionCallsOrSettings());
-                dropCallsFragmentAfterPageScroll = false;
-            }
+            checkReplacedFragments(true);
             if (getPositionProfile() >= 0 && currentPosition != getPositionProfile()) {
                 dropFragmentAtPosition(getPositionProfile());
             }
-            if (pendingFolderId != null && currentPosition == POSITION_CHATS && dialogsActivity != null) {
+            if (pendingFolderId != null && currentPosition == getPositionChats() && dialogsActivity != null) {
                 dialogsActivity.scrollToFolder(pendingFolderId);
                 pendingFolderId = null;
             }
@@ -978,18 +971,22 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
     @Override
     protected BaseFragment createBaseFragmentAt(int position) {
-        if (isFeedTabEnabled() && position == getPositionContacts()) {
-            Bundle args = new Bundle();
-            args.putBoolean("hasMainTabs", true);
-            return prepareTabFragment(new FeedActivity(args));
-        } else if (!MainTabsHelper.isContactsTabHidden() && position == getPositionContacts()) {
+        if (position == getPositionContacts() && hasContactsOrFeedTab()) {
+            if (isFeedTabEnabled()) {
+                Bundle args = new Bundle();
+                args.putBoolean("hasMainTabs", true);
+                return prepareTabFragment(new FeedActivity(args));
+            }
+            if (newsTabShown) {
+                return prepareTabFragment(new NewsActivity());
+            }
             Bundle args = new Bundle();
             args.putBoolean("needPhonebook", true);
             args.putBoolean("needFinishFragment", false);
             args.putBoolean("hasMainTabs", true);
             return prepareTabFragment(new ContactsActivity(args));
         } else if (position == getPositionCallsOrSettings()) {
-            if (MainTabsHelper.isCallsTabShown(currentAccount)) {
+            if (callsTabShown) {
                 Bundle args = new Bundle();
                 args.putBoolean("needFinishFragment", false);
                 args.putBoolean("hasMainTabs", true);
@@ -1034,11 +1031,14 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             }
 
             // Fragment positions are cached. Drop non-chats fragments to avoid mismatches after layout changes.
-            for (int pos = 1; pos <= 3; pos++) {
+            for (int pos = 1; pos < TABS_COUNT; pos++) {
                 dropFragmentAtPosition(pos);
+                replaceFragmentAtPosition[pos] = false;
             }
 
-            dropCallsFragmentAfterPageScroll = false;
+            secondarySlotPresent = hasContactsOrFeedTab();
+            newsTabShown = MainTabsHelper.isNewsTabShown(currentAccount);
+            callsTabShown = MainTabsHelper.isCallsTabShown(currentAccount);
             lastHideContacts = hideContacts;
             lastHideCalls = hideCalls;
             lastHideProfile = hideProfile;
@@ -1248,16 +1248,6 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             }
         } else if (id == NotificationCenter.needSetDayNightTheme) {
             clearAllHiddenFragments();
-        } else if (id == NotificationCenter.callTabsVisibleToggled) {
-            final boolean callTabsVisible = MainTabsHelper.isCallsTabShown(currentAccount);
-            checkUi_callTabVisible(callTabsVisible, true);
-            if (viewPager != null && viewPager.getCurrentPosition() == getPositionCallsOrSettings()) {
-                viewPager.scrollToPosition(getPositionChats());
-                selectTab(getPositionChats(), true);
-                dropCallsFragmentAfterPageScroll = true;
-            } else if (getPositionCallsOrSettings() >= 0) {
-                dropFragmentAtPosition(getPositionCallsOrSettings());
-            }
         } else if (id == NotificationCenter.mainUserInfoChanged) {
             if (tabs != null && tabs[INDEX_PROFILE] != null) {
                 tabs[INDEX_PROFILE].updateUserAvatar(currentAccount);
@@ -1266,6 +1256,72 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             rebuildContactsSlot();
         } else if (id == NotificationCenter.contactsPermissionBadgeCheck) {
             checkContactsTabBadge();
+        } else if (id == NotificationCenter.appConfigUpdated || id == NotificationCenter.currentUserPremiumStatusChanged || id == NotificationCenter.callTabsVisibleToggled) {
+            checkOptionalTabs(); // news_feed changed (or Premium, for "premium"), or the user's Calls tab
+        }
+    }
+
+    /** News or Contacts, Calls or Settings: the tabs and their pages follow the news_feed app config and the user's Calls tab setting. */
+    private void checkOptionalTabs() {
+        final boolean news = MainTabsHelper.isNewsTabShown(currentAccount);
+        final boolean calls = MainTabsHelper.isCallsTabShown(currentAccount);
+        final boolean newsChanged = news != newsTabShown, callsChanged = calls != callsTabShown;
+        if (!newsChanged && !callsChanged) {
+            return;
+        }
+        newsTabShown = news;
+        callsTabShown = calls;
+        if (newsChanged && hasContactsOrFeedTab()) replaceFragmentAtPosition[getPositionContacts()] = true;
+        if (callsChanged) replaceFragmentAtPosition[getPositionCallsOrSettings()] = true;
+        if (fragmentView != null && tabsView != null) {
+            checkUi_optionalTabsVisible(fragmentView.isAttachedToWindow());
+            checkContactsTabBadge();
+        }
+        checkReplacedFragments(false);
+    }
+
+    /**
+     * Drops the pages marked in {@link #replaceFragmentAtPosition}: each is made anew, of its new kind, when it is next opened.
+     * A page is never dropped while the pager shows it: the one the pager rests on first gives way to Chats, and while the pager
+     * moves (a swipe, or a scroll to a tab, may hold the page as one of its two) the scroll's end comes back here.
+     */
+    private void checkReplacedFragments(boolean fromScrollEnd) {
+        if (fragmentView == null || viewPager == null) {
+            // no views: the pager made with them binds the new page
+            for (int position = 0; position < replaceFragmentAtPosition.length; position++) {
+                if (replaceFragmentAtPosition[position]) {
+                    dropFragmentAtPosition(position);
+                    replaceFragmentAtPosition[position] = false;
+                }
+            }
+            return;
+        }
+        if (viewPager.isTouch() || viewPager.isManualScrolling() || viewPager.getViewPages()[1] != null) {
+            return;
+        }
+        final int currentPosition = viewPager.getCurrentPosition();
+        for (int position = 0; position < replaceFragmentAtPosition.length; position++) {
+            if (!replaceFragmentAtPosition[position]) {
+                continue;
+            }
+            if (currentPosition != position) {
+                dropFragmentAtPosition(position);
+                replaceFragmentAtPosition[position] = false;
+            } else if (fromScrollEnd) {
+                // the pager is still ending its scroll: it starts the next one after that
+                AndroidUtilities.runOnUIThread(() -> checkReplacedFragments(false));
+            } else {
+                viewPager.scrollToPosition(getPositionChats());
+                selectTab(getPositionChats(), true);
+            }
+        }
+    }
+
+    private void checkUi_optionalTabsVisible(boolean animated) {
+        if (tabsView != null) {
+            for (int index = 0; index < tabs.length; index++) {
+                tabsView.setViewVisible(tabs[index], indexToPosition(index) >= 0, animated);
+            }
         }
     }
 
@@ -1280,13 +1336,19 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             .add(NotificationCenter.fileLoadFailed)
             .add(NotificationCenter.notificationsCountUpdated)
             .add(NotificationCenter.updateInterfaces)
-            .add(NotificationCenter.callTabsVisibleToggled)
             .add(NotificationCenter.feedTabVisibleToggled)
             .add(NotificationCenter.mainUserInfoChanged)
             .add(NotificationCenter.contactsPermissionBadgeCheck)
+            .add(NotificationCenter.appConfigUpdated)
+            .add(NotificationCenter.currentUserPremiumStatusChanged)
+            .add(NotificationCenter.callTabsVisibleToggled)
             .addGlobal(NotificationCenter.appUpdateAvailable)
             .addGlobal(NotificationCenter.appUpdateLoading)
             .addGlobal(NotificationCenter.needSetDayNightTheme);
+
+        newsTabShown = MainTabsHelper.isNewsTabShown(currentAccount);
+        callsTabShown = MainTabsHelper.isCallsTabShown(currentAccount);
+        secondarySlotPresent = hasContactsOrFeedTab();
 
         return super.onFragmentCreate();
     }
@@ -1409,32 +1471,19 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabsView.setVisibility(factor > 0 ? View.VISIBLE : View.GONE);
     }
 
-    private void checkUi_callTabVisible(boolean callTabsVisible, boolean animated) {
-        if (tabsView != null) {
-            tabsView.setViewVisible(tabs[INDEX_SETTINGS], !callTabsVisible, animated);
-            tabsView.setViewVisible(tabs[INDEX_CALLS], callTabsVisible, animated);
-            tabsView.setViewVisible(tabs[INDEX_PROFILE], !MainTabsHelper.isProfileTabHidden(), animated);
-        }
-    }
-
-    private void checkUi_contactsOrFeedTabVisible(boolean animated) {
-        if (tabsView != null) {
-            final boolean feedTabVisible = isFeedTabEnabled();
-            tabsView.setViewVisible(tabs[INDEX_FEED], feedTabVisible, animated);
-            tabsView.setViewVisible(tabs[INDEX_CONTACTS], !feedTabVisible && !MainTabsHelper.isContactsTabHidden(), animated);
-        }
-    }
-
     private void rebuildContactsSlot() {
-        checkUi_contactsOrFeedTabVisible(true);
+        final boolean hadSecondarySlot = secondarySlotPresent;
+        secondarySlotPresent = hasContactsOrFeedTab();
+        lastHideContacts = MainTabsHelper.isContactsTabHidden();
+        newsTabShown = MainTabsHelper.isNewsTabShown(currentAccount);
+        callsTabShown = MainTabsHelper.isCallsTabShown(currentAccount);
+        checkUi_optionalTabsVisible(true);
+        checkContactsTabBadge();
         checkUnreadCount(false);
-        if (viewPager == null) {
-            return;
-        }
-        int currentPosition = viewPager.getCurrentPosition();
-        if (MainTabsHelper.isContactsTabHidden()) {
+        int currentPosition = viewPager == null ? getPositionChats() : viewPager.getCurrentPosition();
+        if (secondarySlotPresent != hadSecondarySlot) {
             final int contactsPosition = getPositionContacts();
-            if (isFeedTabEnabled()) {
+            if (secondarySlotPresent) {
                 if (currentPosition >= contactsPosition) {
                     currentPosition++;
                 }
@@ -1444,13 +1493,15 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
                 currentPosition--;
             }
         }
-        clearAllHiddenFragments();
-        for (int position = 0; position < getTabsCount() + 1; position++) {
+        for (int position = 1; position < TABS_COUNT; position++) {
             dropFragmentAtPosition(position);
+            replaceFragmentAtPosition[position] = false;
         }
-        viewPager.currentPosition = currentPosition;
-        viewPager.rebuild(false);
-        selectTab(currentPosition, false);
+        if (viewPager != null) {
+            viewPager.currentPosition = currentPosition;
+            viewPager.rebuild(false);
+            if (tabs != null) selectTab(currentPosition, false);
+        }
     }
 
     @Override

@@ -5,6 +5,9 @@ import org.telegram.messenger.LocaleController;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.AnimatorSet;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Color;
@@ -34,6 +37,7 @@ import android.widget.TextView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.ContextMenuMotion;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.LayoutHelper;
@@ -308,6 +312,9 @@ public class WalletWordCell extends FrameLayout {
     private final int[] tooltipWindowLocation = new int[2];
     private final ViewTreeObserver.OnGlobalLayoutListener tooltipLayoutListener = this::updateTooltipPosition;
     private final ViewTreeObserver.OnScrollChangedListener tooltipScrollListener = this::updateTooltipPosition;
+    private ViewTreeObserver tooltipObserver;
+    private AnimatorSet tooltipAnimator;
+    private boolean tooltipClosing;
     private int tooltipX, tooltipY, tooltipWidth, tooltipHeight;
     private TextView[] tooltipItems = new TextView[3];
 
@@ -331,6 +338,7 @@ public class WalletWordCell extends FrameLayout {
         Context ctx = getContext();
         if (tooltip == null) {
             tooltip = new PopupWindow(ctx);
+            tooltip.setAnimationStyle(0);
             // Let touches outside reach the scroll view without dismissing suggestions.
             tooltip.setOutsideTouchable(false);
             tooltip.setFocusable(false);
@@ -373,7 +381,7 @@ public class WalletWordCell extends FrameLayout {
                 item.setVisibility(View.GONE);
                 final int slot = i;
                 item.setOnClickListener(v -> {
-                    if (tooltipItems[slot] == null || TextUtils.isEmpty(tooltipItems[slot].getText())) {
+                    if (tooltipClosing || tooltipItems[slot] == null || TextUtils.isEmpty(tooltipItems[slot].getText())) {
                         return;
                     }
                     String word = tooltipItems[slot].getText().toString();
@@ -392,8 +400,13 @@ public class WalletWordCell extends FrameLayout {
             tooltip.setWidth(ViewGroup.LayoutParams.WRAP_CONTENT);
             tooltip.setHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
             tooltip.setOnDismissListener(() -> {
-                getViewTreeObserver().removeOnGlobalLayoutListener(tooltipLayoutListener);
-                getViewTreeObserver().removeOnScrollChangedListener(tooltipScrollListener);
+                cancelTooltipAnimation();
+                tooltipClosing = false;
+                if (tooltipObserver != null && tooltipObserver.isAlive()) {
+                    tooltipObserver.removeOnGlobalLayoutListener(tooltipLayoutListener);
+                    tooltipObserver.removeOnScrollChangedListener(tooltipScrollListener);
+                }
+                tooltipObserver = null;
             });
         }
 
@@ -419,7 +432,7 @@ public class WalletWordCell extends FrameLayout {
     }
 
     private void updateTooltipPosition() {
-        if (tooltip != null && tooltip.isShowing()) {
+        if (tooltip != null && tooltip.isShowing() && !tooltipClosing) {
             positionTooltip();
         }
     }
@@ -428,13 +441,13 @@ public class WalletWordCell extends FrameLayout {
         getWindowVisibleDisplayFrame(tooltipVisibleFrame);
         getLocationOnScreen(tooltipScreenLocation);
         getLocationInWindow(tooltipWindowLocation);
-        if (!getLocalVisibleRect(tooltipVisibleCell)) {
-            hideTooltip();
+        if (!isAttachedToWindow() || !getLocalVisibleRect(tooltipVisibleCell)) {
+            hideTooltip(false);
             return;
         }
         tooltipVisibleCell.offset(tooltipScreenLocation[0], tooltipScreenLocation[1]);
         if (!Rect.intersects(tooltipVisibleCell, tooltipVisibleFrame)) {
-            hideTooltip();
+            hideTooltip(false);
             return;
         }
 
@@ -447,7 +460,7 @@ public class WalletWordCell extends FrameLayout {
         boolean above = tooltipScreenLocation[1] + getHeight() + gap + height > tooltipVisibleFrame.bottom;
         if (above && tooltipScreenLocation[1] - gap - height < tooltipVisibleFrame.top) {
             // Neither side can fit without covering the cell or leaving the visible window.
-            hideTooltip();
+            hideTooltip(false);
             return;
         }
         int arrowIndex = above ? 1 : 0;
@@ -463,17 +476,25 @@ public class WalletWordCell extends FrameLayout {
         // showAtLocation uses window coordinates; the visible frame excludes the keyboard.
         int x = screenX + tooltipWindowLocation[0] - tooltipScreenLocation[0];
         int y = screenY + tooltipWindowLocation[1] - tooltipScreenLocation[1];
-        boolean showing = tooltip.isShowing();
-        if (showing) {
+        content.setPivotX(width / 2f);
+        content.setPivotY(above ? height : 0);
+        if (tooltip.isShowing()) {
             if (tooltipX != x || tooltipY != y || tooltipWidth != width || tooltipHeight != height) {
                 tooltip.update(x, y, width, height);
             }
+            if (tooltipClosing) animateTooltip(true);
         } else {
+            boolean animated = ContextMenuMotion.enabled();
+            content.setScaleX(animated ? ContextMenuMotion.OPEN_SCALE : 1f);
+            content.setScaleY(animated ? ContextMenuMotion.OPEN_SCALE : 1f);
+            content.setAlpha(animated ? 0f : 1f);
             tooltip.setWidth(width);
             tooltip.setHeight(height);
             tooltip.showAtLocation(this, Gravity.TOP | Gravity.LEFT, x, y);
-            getViewTreeObserver().addOnGlobalLayoutListener(tooltipLayoutListener);
-            getViewTreeObserver().addOnScrollChangedListener(tooltipScrollListener);
+            tooltipObserver = getViewTreeObserver();
+            tooltipObserver.addOnGlobalLayoutListener(tooltipLayoutListener);
+            tooltipObserver.addOnScrollChangedListener(tooltipScrollListener);
+            if (animated) animateTooltip(true);
         }
         tooltipX = x;
         tooltipY = y;
@@ -482,8 +503,42 @@ public class WalletWordCell extends FrameLayout {
     }
 
     private void hideTooltip() {
-        if (tooltip != null && tooltip.isShowing()) {
+        hideTooltip(true);
+    }
+
+    private void hideTooltip(boolean animated) {
+        if (tooltip == null || !tooltip.isShowing()) return;
+        if (!animated || !isAttachedToWindow() || !ContextMenuMotion.enabled()) {
             tooltip.dismiss();
+        } else if (!tooltipClosing) {
+            animateTooltip(false);
+        }
+    }
+
+    private void animateTooltip(boolean open) {
+        cancelTooltipAnimation();
+        tooltipClosing = !open;
+        View content = tooltip.getContentView();
+        tooltipAnimator = ContextMenuMotion.create(content, open,
+                open ? ContextMenuMotion.OPEN_DURATION : ContextMenuMotion.CLOSE_DURATION,
+                open ? 1f : Math.min(content.getScaleX(), ContextMenuMotion.OPEN_SCALE),
+                open ? 1f : Math.min(content.getScaleY(), ContextMenuMotion.OPEN_SCALE), open ? 1f : 0f);
+        tooltipAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (tooltipAnimator != animation) return;
+                tooltipAnimator = null;
+                if (!open) tooltip.dismiss();
+            }
+        });
+        tooltipAnimator.start();
+    }
+
+    private void cancelTooltipAnimation() {
+        if (tooltipAnimator != null) {
+            AnimatorSet old = tooltipAnimator;
+            tooltipAnimator = null;
+            old.cancel();
         }
     }
 
@@ -548,7 +603,7 @@ public class WalletWordCell extends FrameLayout {
 
     @Override
     protected void onDetachedFromWindow() {
+        hideTooltip(false);
         super.onDetachedFromWindow();
-        hideTooltip();
     }
 }

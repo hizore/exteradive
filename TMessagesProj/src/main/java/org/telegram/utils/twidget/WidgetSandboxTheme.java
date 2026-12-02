@@ -4,6 +4,9 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.text.TextPaint;
 
+import app.exteraless.appearance.AppearanceConfig;
+import app.exteraless.appearance.Md3ChatStyle;
+
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
@@ -79,6 +82,27 @@ public final class WidgetSandboxTheme {
     }
 
     /**
+     * The theme of a bot's profile page (docs/sdk-v1.md §2.19): the palette a Mini App gets on this screen
+     * (BotWebViewSheet#makeThemeParams), the chat's text size, the screen's side inset.
+     */
+    public static String page(Theme.ResourcesProvider resourcesProvider) {
+        boolean dark = resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark();
+        try {
+            JSONObject theme = new JSONObject();
+            theme.put("colorScheme", dark ? "dark" : "light");
+            JSONObject params = org.telegram.ui.bots.BotWebViewSheet.makeThemeParams(resourcesProvider, true);
+            if (params != null) theme.put("params", params);
+            JSONObject text = textTokens();
+            text.put("padding", "8px 16px");
+            theme.put("text", text);
+            return theme.toString();
+        } catch (Exception e) {
+            FileLog.e(e);
+            return scheme(dark);
+        }
+    }
+
+    /**
      * What {@link #build} reads, hashed: a bubble compares it when drawn and passes the theme again when the
      * chat's theme, the night mode or the text size changed (`setTheme` on every change, §5.1).
      */
@@ -86,6 +110,7 @@ public final class WidgetSandboxTheme {
         int hash = (resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark()) ? 1 : 0;
         for (int key : out ? OUT : IN) hash = 31 * hash + Theme.getColor(key, resourcesProvider);
         if (out) for (int key : GRADIENT) hash = 31 * hash + gradientColor(key, resourcesProvider);
+        if (usesMd3Surface(resourcesProvider, out)) hash = 31 * hash + Theme.getColor(Theme.key_chat_messagePanelSend, resourcesProvider);
         hash = 31 * hash + Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider);
         hash = 31 * hash + Theme.getColor(Theme.key_featuredStickers_buttonText, resourcesProvider);
         hash = 31 * hash + Theme.getColor(Theme.key_text_RedRegular, resourcesProvider);
@@ -121,6 +146,10 @@ public final class WidgetSandboxTheme {
     private static final int[] GRADIENT = {Theme.key_chat_outBubbleGradient1, Theme.key_chat_outBubbleGradient2,
             Theme.key_chat_outBubbleGradient3};
 
+    private static boolean usesMd3Surface(Theme.ResourcesProvider provider, boolean out) {
+        return AppearanceConfig.md3Chat() && (out || !Theme.isCompactMode(provider));
+    }
+
     /**
      * The bubble's fill. An outgoing bubble with a gradient (MessageDrawable) has no single colour: the gradient
      * spans the chat's height and moves under the bubble as it scrolls, so the widget's area shows all of it over
@@ -128,11 +157,15 @@ public final class WidgetSandboxTheme {
      */
     private static int fill(Theme.ResourcesProvider resourcesProvider, boolean out) {
         int bubble = Theme.getColor(out ? OUT[0] : IN[0], resourcesProvider);
+        boolean md3 = usesMd3Surface(resourcesProvider, out);
+        int accent = md3 ? Theme.getColor(Theme.key_chat_messagePanelSend, resourcesProvider) : 0;
+        if (md3) bubble = Md3ChatStyle.bubbleSurface(bubble, accent, out);
         if (!out || gradientColor(GRADIENT[0], resourcesProvider) == 0) return bubble;
         int r = Color.red(bubble), g = Color.green(bubble), b = Color.blue(bubble), n = 1;
         for (int key : GRADIENT) {
             int color = gradientColor(key, resourcesProvider);
             if (color == 0) continue;
+            if (md3) color = Md3ChatStyle.outgoingGradientStop(color, accent);
             r += Color.red(color);
             g += Color.green(color);
             b += Color.blue(color);

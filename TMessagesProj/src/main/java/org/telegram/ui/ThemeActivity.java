@@ -69,6 +69,7 @@ import org.telegram.messenger.Utilities;
 import org.telegram.messenger.time.SunDate;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
+import org.telegram.ui.Dictation.DictationAsr;
 import org.telegram.ui.Dictation.SpeechSettingsActivity;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.SimpleActionBarMenu;
@@ -273,6 +274,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
     @Keep
     private int stickersRow;
     private int speechRow;
+    private final Runnable speechModelsChanged = this::updateSpeechRow;
     private int stickersInfoRow;
     private int stickersSectionRow, mediaSoundSectionRow, otherSectionRow;
     private int mediaSoundHeaderRow, otherHeaderRow;
@@ -842,7 +844,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
             browserRow = rowCount++;
             liteModeRow = rowCount++;
             stickersRow = rowCount++;
-            if (org.telegram.ui.Dictation.DictationAsr.isSupported()) speechRow = rowCount++; // [DICTATION] only with the server's models
+            if (DictationAsr.isDictationSupported(currentAccount)) speechRow = rowCount++;
             stickersSectionRow = rowCount++;
 
             mediaSoundHeaderRow = rowCount++;
@@ -990,6 +992,12 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         updateMenuItem();
     }
 
+    private void updateSpeechRow() {
+        if (listAdapter != null && (speechRow >= 0) != DictationAsr.isDictationSupported(currentAccount)) {
+            updateRows(true);
+        }
+    }
+
     @Override
     public boolean onFragmentCreate() {
         NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.locationPermissionGranted);
@@ -1006,6 +1014,7 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         getNotificationCenter().addWeakObserver(this, NotificationCenter.themeUploadError);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.webBrowserSettingsUpdate);
         if (currentType == THEME_TYPE_BASIC) {
+            DictationAsr.addListener(speechModelsChanged);
             Theme.loadRemoteThemes(currentAccount, true);
             Theme.checkCurrentRemoteTheme(true);
         }
@@ -1014,6 +1023,9 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
 
     @Override
     public void onFragmentDestroy() {
+        if (currentType == THEME_TYPE_BASIC) {
+            DictationAsr.removeListener(speechModelsChanged);
+        }
         super.onFragmentDestroy();
         stopLocationUpdate();
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.locationPermissionGranted);
@@ -1093,6 +1105,9 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
         } else if (id == NotificationCenter.contentSettingsLoaded || id == NotificationCenter.appConfigUpdated) {
             if (sensitiveContentRow >= 0) {
                 listAdapter.notifyItemChanged(sensitiveContentRow);
+            }
+            if (id == NotificationCenter.appConfigUpdated && currentType == THEME_TYPE_BASIC) {
+                updateSpeechRow();
             }
         }
     }
@@ -1730,9 +1745,9 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
 
     public static void verifyAge(Context context, int currentAccount, Utilities.Callback<Boolean> done, Theme.ResourcesProvider resourcesProvider) {
         final MessagesController messagesController = MessagesController.getInstance(currentAccount);
-        final String username = messagesController.verifyAgeBotUsername;
-        final String country = messagesController.verifyAgeCountry;
-        final int minAge = messagesController.verifyAgeMin;
+        final String username = messagesController.config.verifyAgeBotUsername.get();
+        final String country = messagesController.config.verifyAgeCountry.get();
+        final int minAge = messagesController.config.verifyAgeMin.get();
         if (TextUtils.isEmpty(username) || !messagesController.config.needAgeVideoVerification.get()) {
             done.run(true);
             return;
@@ -2496,10 +2511,6 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                         } else {
                             Theme.ThemeAccent accent = accentsAdapter.themeAccents.get(position);
 
-                            if (!TextUtils.isEmpty(accent.patternSlug) && accent.id != Theme.DEFALT_THEME_ACCENT_ID) {
-                                Theme.PatternsLoader.createLoader(false);
-                            }
-
                             if (currentTheme.currentAccentId != accent.id) {
                                 Theme.switchThemeWithReveal(currentTheme, currentType == THEME_TYPE_NIGHT, accent.id, view1);
                                 EmojiThemes.saveCustomTheme(currentTheme, accent.id);
@@ -2874,8 +2885,9 @@ public class ThemeActivity extends BaseFragment implements NotificationCenter.No
                         cell.imageLeft = 20;
                     } else if (position == speechRow) {
                         cell.setColors(Theme.key_dialogIcon, Theme.key_windowBackgroundWhiteBlackText);
-                        cell.setTextAndIcon(LocaleController.getString(R.string.SpeechToTextTitle), R.drawable.msg2_speech, false);
-                        cell.setSubtitle(LocaleController.getString(R.string.SpeechToTextSettingsSubtitle));
+                        // [SPEECH-SETTINGS-ROW] user 11-27: the row is named as its page (Transcription); its second line says what is inside
+                        cell.setTextAndIcon(LocaleController.getString(R.string.SpeechToTextPageTitle), R.drawable.msg2_speech, false);
+                        cell.setSubtitle(LocaleController.getString(R.string.SpeechToTextDictationRowSubtitle));
                         cell.offsetFromImage = 64;
                         cell.heightDp = 60;
                         cell.imageLeft = 20;

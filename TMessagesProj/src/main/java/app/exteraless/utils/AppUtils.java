@@ -25,12 +25,7 @@ public final class AppUtils {
     }
 
     /**
-     * Сторона видеокружка. Апстрим берёт значение из серверного конфига телеграма
-     * (`MessagesController.roundVideoSize`, дефолт 384); exteraGram этот конфиг
-     * игнорирует и всегда пишет 512
-     *
-     * Берём максимум из двух, чтобы серверное значение могло только повысить сторону,
-     * но не вернуть нас к 384.
+     * Сторона видеокружка: старый серверный конфиг может повысить её, но не уменьшить ниже 512.
      */
     public static int getRoundVideoResolution(int serverValue) {
         return Math.max(ROUND_VIDEO_RESOLUTION, serverValue);

@@ -10,6 +10,9 @@ import android.graphics.drawable.Drawable;
 import android.view.MotionEvent;
 import android.view.View;
 
+import app.exteraless.appearance.AppearanceConfig;
+import app.exteraless.appearance.Md3ChatStyle;
+
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
@@ -23,6 +26,7 @@ import org.telegram.ui.Cells.ChatMessageTransitionParams;
 import org.telegram.ui.Cells.TextSelectionHelper;
 
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.Arrays;
 import org.telegram.utils.twidget.WidgetMedia;
 import org.telegram.utils.twidget.WidgetSandboxMessage;
 import org.telegram.utils.twidget.WidgetSandboxSession;
@@ -108,7 +112,8 @@ public final class RichWidgetBlock extends RichMessageLayout.RichBlock
      * plus ChatMessageCell's extra text inset) less the 2 dp photos keep, see RichMediaBlock.
      */
     public static int bleed() {
-        int extra = SharedConfig.bubbleRadius >= 15 ? dp(2) : SharedConfig.bubbleRadius >= 11 ? dp(1) : 0;
+        int radius = AppearanceConfig.md3Chat() ? Md3ChatStyle.BUBBLE_RADIUS : SharedConfig.bubbleRadius;
+        int extra = radius >= 15 ? dp(2) : radius >= 11 ? dp(1) : 0;
         return dp(9) + extra - dp(2);
     }
 
@@ -181,7 +186,7 @@ public final class RichWidgetBlock extends RichMessageLayout.RichBlock
 
     /** The backing's padding on each side of the time (ChatMessageCell#drawTimeInternal over media). */
     public static int timePadding() {
-        return dp(SharedConfig.bubbleRadius >= 10 ? 6 : 4);
+        return dp(AppearanceConfig.md3Chat() || SharedConfig.bubbleRadius >= 10 ? 6 : 4);
     }
 
     /**
@@ -457,6 +462,12 @@ public final class RichWidgetBlock extends RichMessageLayout.RichBlock
 
     /** Photo corners (RichMediaBlock): the bubble's radius on top when first, small elsewhere. */
     private void cornerRadii() {
+        ChatMessageCell cell = root.getCell();
+        if (cell != null && cell.getMd3MediaCorners(radii)) {
+            if (!first || root.hasNameOffset()) Arrays.fill(radii, 0, 4, dp(Md3ChatStyle.JOIN_RADIUS));
+            if (!timeOver) Arrays.fill(radii, 4, 8, dp(Md3ChatStyle.JOIN_RADIUS));
+            return;
+        }
         int radius = SharedConfig.bubbleRadius > 2 ? dp(SharedConfig.bubbleRadius - 2) : dp(SharedConfig.bubbleRadius);
         int near = Math.min(dp(3), radius);
         float topLeft = first && !root.hasNameOffset() && (root.isOut() || !root.isPinnedTop()) ? radius : near;

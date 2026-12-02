@@ -2547,13 +2547,25 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
         setBackground(null);
     }
 
-    private boolean doNotDrawChild;
+    private boolean inProfileHeaderTransition;
+    private ChatAvatarContainer profileTransitionTitles;
 
-    public void setSkipDrawChild(boolean skip) {
-        if (doNotDrawChild != skip) {
-            doNotDrawChild = skip;
-            invalidate();
+    /**
+     * The visible glass pill of the title (the chat's avatar and name) as last drawn, in this bar's coordinates: what a
+     * screen opened from the title grows out of (BotProfileWidgetActivity). False when the bar draws none.
+     */
+    public boolean getCenterGlassRect(Rect out) {
+        if (glassDrawable == null || glassOnlyBack || !drawGlassTitle) {
+            return false;
         }
+        glassDrawable.getBoundsWithPaddingInset(out);
+        return out.width() > 0 && out.height() > 0;
+    }
+
+    public void setProfileHeaderTransition(boolean active, ChatAvatarContainer titles) {
+        inProfileHeaderTransition = active;
+        profileTransitionTitles = active ? titles : null;
+        invalidate();
     }
 
     private float searchFactor;
@@ -2696,8 +2708,14 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
         final int s = dp(46);
 
         final float actionModeFactor = getActionModeFactor();
+        // Read after layout, on each transition frame: the buttons can move and fade without a new layout pass.
+        final RectF actions = glassMode && actionMode != null && actionMode.getVisibility() == VISIBLE && (actionModeVisible || actionModeFactor > 0)
+                ? actionMode.getItemsBounds() : null;
+        final boolean selectionPill = actions != null && !actions.isEmpty();
         final int menuWidthA = hasForcedMenuWidth ? forcedMenuWidth : (int) animatorMenuItemsWidth.getFactor();
         final int menuWidth = hasForcedMenuMinWidth ? Math.max((int) (forcedMenuMinWidth * (1f - searchFactor)), menuWidthA) : menuWidthA;
+        final int actionsLeft = selectionPill ? (int) Math.floor(actionMode.getX() + actions.left) : 0;
+        final int actionsRight = selectionPill ? (int) Math.ceil(actionMode.getX() + actions.right) : 0;
 
         final boolean hasBackButton = backButtonImageView != null && backButtonImageView.getVisibility() == View.VISIBLE;
 
@@ -2713,7 +2731,7 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
                     glassDrawable.draw(canvas);
                 }
             } else {
-                final int menuWidthWithPadding = menuWidth + ((hasForcedMenuWidth || hasForcedMenuMinWidth) ? (menuWidth > 0 ? p : 0) : (int) (p * animatorHasMenuItems.getFloatValue()));
+                final int menuWidthWithPadding = selectionPill ? getWidth() - actionsLeft : menuWidth + ((hasForcedMenuWidth || hasForcedMenuMinWidth) ? (menuWidth > 0 ? p : 0) : (int) (p * animatorHasMenuItems.getFloatValue()));
                 final int rightOffset = lerp(menuWidthWithPadding, Math.max(menuWidthWithPadding, p + s), chatAvatarContainer == null ? 0f : 1f - animatorAvatarContainerHasAvatar.getFloatValue());
 
                 final int leftDefault = lerp(hasBackButton ? s + p : 0, s + p, chatAvatarContainer == null? 0f : 1f - animatorAvatarContainerHasAvatar.getFloatValue());
@@ -2753,13 +2771,13 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
             glassDrawableBack.setBounds(0, t, s + p * 2, b);
             glassDrawableBack.draw(canvas);
         }
-        if (glassDrawableMenu != null && menuWidth > 0 && !glassOnlyBack && !doNotDrawGlassMenu && !isMenuPillInOverlay()) {
-            int menuLeft = getWidth() - Math.max(s, menuWidth) - p * 2;
+        if (glassDrawableMenu != null && !glassOnlyBack && (selectionPill || menuWidth > 0 && !doNotDrawGlassMenu && !isMenuPillInOverlay())) {
+            int menuLeft = selectionPill ? actionsLeft - p : getWidth() - Math.max(s, menuWidth) - p * 2;
             int menuTop = t;
-            int menuRight = getWidth();
+            int menuRight = selectionPill ? actionsRight + p : getWidth();
             int menuBottom = b;
             final ChatAvatarContainer avatarContainer = findGlassAvatarContainer();
-            final View avatarView = getGlassMenuAvatarView(avatarContainer);
+            final View avatarView = selectionPill ? null : getGlassMenuAvatarView(avatarContainer);
             if (avatarView != null) {
                 final float cx = avatarContainer.getLeft() + avatarContainer.getTranslationX()
                         + avatarView.getLeft() + avatarView.getWidth() / 2f;
@@ -2776,8 +2794,8 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
                 }
             }
             if (avatarContainer != null && avatarContainer.isAvatarCentered()) {
-                final float outer = glassAvatarRadius;
-                final float inner = menuRight - menuLeft <= menuBottom - menuTop ? glassAvatarRadius : dp(23);
+                final float outer = selectionPill ? dp(23) : glassAvatarRadius;
+                final float inner = menuRight - menuLeft <= menuBottom - menuTop ? outer : dp(23);
                 if (outer != glassMenuAppliedOuterRadius || inner != glassMenuAppliedInnerRadius) {
                     glassMenuAppliedOuterRadius = outer;
                     glassMenuAppliedInnerRadius = inner;
@@ -2785,7 +2803,7 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
                 }
             }
             glassDrawableMenu.setBounds(menuLeft, menuTop, menuRight, menuBottom);
-            glassDrawableMenu.setAlpha(hasForcedMenuWidth ? 255 : (int) (255 * animatorHasMenuItems.getFloatValue()));
+            glassDrawableMenu.setAlpha(selectionPill || hasForcedMenuWidth ? 255 : (int) (255 * animatorHasMenuItems.getFloatValue()));
             glassDrawableMenu.draw(canvas);
         }
 
@@ -2800,7 +2818,14 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
         }
 
         isAnimationsAllowed = true;
-        if (doNotDrawChild) {
+        if (inProfileHeaderTransition) {
+            if (profileTransitionTitles != null && profileTransitionTitles.getParent() == this && profileTransitionTitles.getVisibility() == VISIBLE) {
+                drawChild(canvas, profileTransitionTitles, getDrawingTime());
+            }
+            // the back button stays until the header of the next screen comes in over it
+            if (backButtonImageView != null && backButtonImageView.getVisibility() == VISIBLE) {
+                drawChild(canvas, backButtonImageView, getDrawingTime());
+            }
             return;
         }
 

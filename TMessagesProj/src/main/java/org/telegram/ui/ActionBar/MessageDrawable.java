@@ -30,6 +30,9 @@ import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
+import app.exteraless.appearance.AppearanceConfig;
+import app.exteraless.appearance.Md3ChatStyle;
+
 public class MessageDrawable extends Drawable {
 
     private Shader gradientShader;
@@ -66,6 +69,7 @@ public class MessageDrawable extends Drawable {
     public static MotionBackgroundDrawable[] motionBackground = new MotionBackgroundDrawable[3];
 
     public Integer overrideColor = null;
+    private int widgetBubbleColor;
     public boolean shadow = true;
     private int[] currentShadowDrawableRadius = new int[]{-1, -1, -1, -1};
     private Bitmap[] shadowDrawableBitmap = new Bitmap[4];
@@ -86,6 +90,10 @@ public class MessageDrawable extends Drawable {
             {0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff}
     };
     private boolean[][] backgroundDrawableNoTail = new boolean[4][4];
+    private final boolean[][] backgroundDrawableMd3 = new boolean[4][4];
+    private final float[] md3Corners = new float[8];
+    private int md3TintColor;
+    private PorterDuffColorFilter md3TintFilter;
 
     public static final int TYPE_TEXT = 0;
     public static final int TYPE_MEDIA = 1;
@@ -135,6 +143,11 @@ public class MessageDrawable extends Drawable {
         this(type, out, selected, null);
     }
 
+    /** TYPE_MEDIA bubbles have no tail inset: the body spans the bounds minus the padding on both sides */
+    public boolean isMediaType() {
+        return currentType == TYPE_MEDIA;
+    }
+
     public MessageDrawable(int type, boolean out, boolean selected, Theme.ResourcesProvider resourcesProvider) {
         super();
         this.resourcesProvider = resourcesProvider;
@@ -151,12 +164,38 @@ public class MessageDrawable extends Drawable {
     private boolean renderingBackgroundCache;
 
     private boolean isCompact() {
-        return Theme.isCompactMode(resourcesProvider) && currentType != TYPE_PREVIEW && overrideColor == null;
+        return Theme.isCompactMode(resourcesProvider) && currentType != TYPE_PREVIEW && overrideColor == null && widgetBubbleColor == 0;
     }
 
-    private int getCompactOutColor() {
+    public boolean isMd3Bubble() {
+        return currentType != TYPE_PREVIEW && overrideColor == null && AppearanceConfig.md3Chat();
+    }
+
+    private int md3ShapeKey() {
+        return isMd3Bubble() ? 1 | (isOut ? 2 : 0) | (isTopNear ? 4 : 0) | (isBottomNear ? 8 : 0)
+                | (botButtonsBottom ? 16 : 0) | (currentType == TYPE_MEDIA ? 32 : 0) : 0;
+    }
+
+    private int md3Surface(int color) {
+        return widgetBubbleColor != 0 ? color : Md3ChatStyle.bubbleSurface(color, getColor(Theme.key_chat_messagePanelSend), isOut);
+    }
+
+    /** Already resolved by WidgetSandboxTheme so the embed and its chat bubble share a surface. */
+    public void setWidgetBubbleColor(int color) {
+        widgetBubbleColor = color;
+    }
+
+    private int solidBubbleColor(boolean selected) {
+        if (overrideColor != null) return overrideColor;
+        if (widgetBubbleColor != 0) return selected ? Theme.blendOver(widgetBubbleColor, getColor(Theme.key_chat_outBubbleGradientSelectedOverlay)) : widgetBubbleColor;
+        if (isOut && isCompact()) return getCompactOutColor(selected);
+        return getColor(isOut ? (selected ? Theme.key_chat_outBubbleSelected : Theme.key_chat_outBubble)
+                : (selected ? Theme.key_chat_inBubbleSelected : Theme.key_chat_inBubble));
+    }
+
+    private int getCompactOutColor(boolean selected) {
         int color = getColor(Theme.key_chat_compact_outBackground);
-        if (isSelected) {
+        if (selected) {
             color = ColorUtils.setAlphaComponent(color, Math.min(0xFF, Color.alpha(color) * 2));
         }
         return ColorUtils.compositeColors(color, getColor(Theme.key_chat_compact_background));
@@ -232,14 +271,14 @@ public class MessageDrawable extends Drawable {
         int gradientColor2;
         int gradientColor3;
         boolean animatedGradient;
-        if (overrideColor != null) {
-            color = overrideColor;
+        if (overrideColor != null || widgetBubbleColor != 0) {
+            color = solidBubbleColor(isSelected);
             gradientColor1 = 0;
             gradientColor2 = 0;
             gradientColor3 = 0;
             animatedGradient = false;
         } else if (isOut && isCompact()) {
-            color = getCompactOutColor();
+            color = getCompactOutColor(isSelected);
             gradientColor1 = 0;
             gradientColor2 = 0;
             gradientColor3 = 0;
@@ -259,6 +298,15 @@ public class MessageDrawable extends Drawable {
         }
         if (gradientColor1 != 0) {
             color = getColor(Theme.key_chat_outBubble);
+        }
+        if (widgetBubbleColor == 0 && isMd3Bubble()) {
+            int accent = getColor(Theme.key_chat_messagePanelSend);
+            color = Md3ChatStyle.bubbleSurface(color, accent, isOut);
+            if (gradientColor1 != 0) {
+                gradientColor1 = Md3ChatStyle.outgoingGradientStop(gradientColor1, accent);
+                gradientColor2 = Md3ChatStyle.outgoingGradientStop(gradientColor2, accent);
+                gradientColor3 = Md3ChatStyle.outgoingGradientStop(gradientColor3, accent);
+            }
         }
         int num = 0;
         if (themePreview) {
@@ -401,25 +449,18 @@ public class MessageDrawable extends Drawable {
         } else {
             idx2 = 0;
         }
-        int color;
-        if (overrideColor != null) {
-            color = overrideColor;
-        } else if (isOut && isCompact()) {
-            color = getCompactOutColor();
-        } else if (isSelected) {
-            color = getColor(isOut ? Theme.key_chat_outBubbleSelected : Theme.key_chat_inBubbleSelected);
-        } else {
-            color = getColor(isOut ? Theme.key_chat_outBubble : Theme.key_chat_inBubble);
-        }
-
-        boolean drawWithShadow = shadow && gradientShader == null && !isSelected && !isCrossfadeBackground && !isCompact();
+        final boolean md3 = isMd3Bubble();
+        final int surface = solidBubbleColor(isSelected);
+        final int color = md3 ? md3Surface(surface) : surface;
+        boolean drawWithShadow = shadow && gradientShader == null && !isSelected && !isCrossfadeBackground && !isCompact() && !md3;
         int shadowColor = getColor(isOut ? Theme.key_chat_outBubbleShadow : Theme.key_chat_inBubbleShadow);
         boolean noTail = oeRemoveMessageTail();
-        if (lastDrawWithShadow != drawWithShadow || currentBackgroundDrawableRadius[idx2][idx] != newRad || (drawWithShadow && shadowDrawableColor[idx] != shadowColor) || backgroundDrawableColor[idx2][idx] != color || backgroundDrawableNoTail[idx2][idx] != noTail) {
+        if (lastDrawWithShadow != drawWithShadow || currentBackgroundDrawableRadius[idx2][idx] != newRad || (drawWithShadow && shadowDrawableColor[idx] != shadowColor) || backgroundDrawableColor[idx2][idx] != color || backgroundDrawableNoTail[idx2][idx] != noTail || backgroundDrawableMd3[idx2][idx] != md3) {
             backupRect.set(getBounds());
             renderingBackgroundCache = true;
             try {
-                Bitmap bitmap = Bitmap.createBitmap(dp(50), dp(40), Bitmap.Config.ARGB_8888);
+                // The stretch band must be inside the straight edges, even at the large expressive radius.
+                Bitmap bitmap = Bitmap.createBitmap(dp(md3 ? 64 : 50), dp(md3 ? 52 : 40), Bitmap.Config.ARGB_8888);
                 Canvas canvas = new Canvas(bitmap);
 
                 if (drawWithShadow) {
@@ -458,6 +499,7 @@ public class MessageDrawable extends Drawable {
                 }
                 backgroundDrawableColor[idx2][idx] = color;
                 backgroundDrawableNoTail[idx2][idx] = noTail;
+                backgroundDrawableMd3[idx2][idx] = md3;
             } catch (Throwable ignore) {
 
             } finally {
@@ -500,7 +542,7 @@ public class MessageDrawable extends Drawable {
     }
 
     public Drawable getShadowDrawable() {
-        if (isCrossfadeBackground || isCompact()) {
+        if (isCrossfadeBackground || isCompact() || isMd3Bubble()) {
             return null;
         }
         if (gradientShader == null && !isSelected && crossfadeFromDrawable == null) {
@@ -585,11 +627,20 @@ public class MessageDrawable extends Drawable {
     }
 
     public void drawCached(Canvas canvas, PathDrawParams patchDrawCacheParams, Paint paintToUse) {
+        drawCached(canvas, patchDrawCacheParams, paintToUse, isSelected ? 1f : 0f, 0);
+    }
+
+    /** Selection and send transitions change the fill in one pass, above a single glass layer. */
+    public void drawMd3State(Canvas canvas, PathDrawParams cache, float selection, int tint) {
+        drawCached(canvas, cache, null, selection, tint);
+    }
+
+    private void drawCached(Canvas canvas, PathDrawParams patchDrawCacheParams, Paint paintToUse, float selection, int tint) {
         this.pathDrawCacheParams = patchDrawCacheParams;
         if (crossfadeFromDrawable != null) {
             crossfadeFromDrawable.pathDrawCacheParams = patchDrawCacheParams;
         }
-        draw(canvas, paintToUse);
+        draw(canvas, paintToUse, selection, tint);
         this.pathDrawCacheParams = null;
         if (crossfadeFromDrawable != null) {
             crossfadeFromDrawable.pathDrawCacheParams = null;
@@ -613,11 +664,18 @@ public class MessageDrawable extends Drawable {
     }
 
     public void draw(Canvas canvas, Paint paintToUse) {
+        draw(canvas, paintToUse, isSelected ? 1f : 0f, 0);
+    }
+
+    private void draw(Canvas canvas, Paint paintToUse, float selection, int tint) {
         if (!isOut && isCompact() && !renderingBackgroundCache) {
             return;
         }
         Rect bounds = getBounds();
-        if (paintToUse == null && paint.getStyle() == Paint.Style.FILL && gradientShader == null && overrideRoundRadius == 0 && overrideRounding <= 0) {
+        // A short expressive bubble clamps its large corners to its actual height. A stretched
+        // nine-patch would scale the two axes differently and leave a glass rim outside the fill.
+        final boolean md3 = isMd3Bubble();
+        if (!md3 && paintToUse == null && paint.getStyle() == Paint.Style.FILL && gradientShader == null && overrideRoundRadius == 0 && overrideRounding <= 0) {
             Drawable background = getBackgroundDrawable();
             if (background != null) {
                 // exteradive: «стекло» под полупрозрачным баблом (текст не задевается).
@@ -660,6 +718,13 @@ public class MessageDrawable extends Drawable {
         int smallRad = dp(6);
 
         Paint p = paintToUse == null ? paint : paintToUse;
+        if (md3 && paintToUse == null && gradientShader == null) {
+            int surface = selection <= 0f ? solidBubbleColor(false) : selection >= 1f ? solidBubbleColor(true)
+                    : ColorUtils.blendARGB(solidBubbleColor(false), solidBubbleColor(true), selection);
+            p.setColor(Theme.multAlpha(md3Surface(surface), (alpha / 255f) * oeOpacityFactor));
+        } else if (md3 && paintToUse == null && gradientShader != null && selection > 0f) {
+            tint = Theme.multAlpha(getColor(Theme.key_chat_outBubbleGradientSelectedOverlay), selection);
+        }
 
         if (paintToUse == null && gradientShader != null) {
             matrix.reset();
@@ -681,26 +746,36 @@ public class MessageDrawable extends Drawable {
         boolean invalidatePath;
         if (pathDrawCacheParams != null) {
             path = pathDrawCacheParams.path;
-            invalidatePath = pathDrawCacheParams.invalidatePath(bounds, drawFullBottom, drawFullTop);
+            invalidatePath = pathDrawCacheParams.invalidatePath(bounds, drawFullBottom, drawFullTop, md3ShapeKey(), overrideRoundRadius, overrideRounding);
         } else {
             path = this.path;
             invalidatePath = true;
         }
-        if (invalidatePath || overrideRoundRadius != 0) {
+        if (invalidatePath) {
             generatePath(path, bounds, padding, rad, smallRad, nearRad, top, drawFullBottom, drawFullTop, paintToUse != null);
         }
 
         // exteradive: «стекло» под полупрозрачным баблом — рисуется по тому же
         // path, каким ложится фон и текст, в отрисовке самой ячейки (статично).
-        Paint oeGlass = oeBuildGlassPaint(canvas);
+        Paint oeGlass = paintToUse == null ? oeBuildGlassPaint(canvas) : null;
         if (oeGlass != null) {
             canvas.drawPath(path, oeGlass);
         }
 
-        canvas.drawPath(path, p);
-        if (gradientShader != null && isSelected && paintToUse == null) {
+        if (Color.alpha(tint) != 0) {
+            if (md3TintFilter == null || md3TintColor != tint) {
+                md3TintFilter = new PorterDuffColorFilter(md3TintColor = tint, PorterDuff.Mode.SRC_ATOP);
+            }
+            ColorFilter previous = p.getColorFilter();
+            p.setColorFilter(md3TintFilter);
+            canvas.drawPath(path, p);
+            p.setColorFilter(previous);
+        } else {
+            canvas.drawPath(path, p);
+        }
+        if (!md3 && gradientShader != null && isSelected && paintToUse == null) {
             int color = getColor(Theme.key_chat_outBubbleGradientSelectedOverlay);
-            selectedPaint.setColor(ColorUtils.setAlphaComponent(color, (int) (Color.alpha(color) * alpha / 255f)));
+            selectedPaint.setColor(ColorUtils.setAlphaComponent(color, (int) (Color.alpha(color) * (alpha / 255f) * oeOpacityFactor)));
             canvas.drawPath(path, selectedPaint);
         }
     }
@@ -798,12 +873,12 @@ public class MessageDrawable extends Drawable {
         boolean invalidatePath;
         if (pathDrawCacheParams != null) {
             path = pathDrawCacheParams.path;
-            invalidatePath = pathDrawCacheParams.invalidatePath(bounds, drawFullBottom, drawFullTop);
+            invalidatePath = pathDrawCacheParams.invalidatePath(bounds, drawFullBottom, drawFullTop, md3ShapeKey(), overrideRoundRadius, overrideRounding);
         } else {
             path = this.path;
             invalidatePath = true;
         }
-        if (invalidatePath || overrideRoundRadius != 0) {
+        if (invalidatePath) {
             generatePath(path, bounds, padding, rad, smallRad, nearRad, top, drawFullBottom, drawFullTop, true);
         }
         return path;
@@ -811,6 +886,18 @@ public class MessageDrawable extends Drawable {
 
     private void generatePath(Path path, Rect bounds, int padding, int rad, int smallRad, int nearRad, int top, boolean drawFullBottom, boolean drawFullTop, boolean customPaint) {
         path.rewind();
+        if (isMd3Bubble()) {
+            int side = currentType == TYPE_MEDIA ? padding : dp(8);
+            rect.set(bounds.left + (isOut ? padding : side), bounds.top + padding,
+                    bounds.right - (isOut ? side : padding), bounds.bottom - padding);
+            if (rect.isEmpty()) return;
+            float half = Math.min(rect.width(), rect.height()) * .5f;
+            Md3ChatStyle.bubbleCorners(md3Corners, isOut, isTopNear, isBottomNear, botButtonsBottom,
+                    md3Radius(Md3ChatStyle.BUBBLE_RADIUS, half), md3Radius(Md3ChatStyle.JOIN_RADIUS, half),
+                    md3Radius(Md3ChatStyle.END_RADIUS, half));
+            path.addRoundRect(rect, md3Corners, Path.Direction.CW);
+            return;
+        }
         int heightHalf = (bounds.height() - padding) >> 1;
         if (rad > heightHalf) {
             rad = heightHalf;
@@ -954,6 +1041,11 @@ public class MessageDrawable extends Drawable {
         path.close();
     }
 
+    private float md3Radius(int radiusDp, float half) {
+        return overrideRoundRadius != 0 ? Math.min(half, overrideRoundRadius)
+                : AndroidUtilities.lerp(Math.min(half, dp(radiusDp)), half, overrideRounding);
+    }
+
     public void setDrawFullBubble(boolean drawFullBuble) {
         this.drawFullBubble = drawFullBuble;
     }
@@ -970,9 +1062,9 @@ public class MessageDrawable extends Drawable {
                 selectedPaint.setAlpha((int) (Color.alpha(getColor(Theme.key_chat_outBubbleGradientSelectedOverlay)) * (alpha / 255.0f) * oeOpacityFactor));
             }
         }
-        if (gradientShader == null) {
+        if (gradientShader == null && !isMd3Bubble()) {
             Drawable background = getBackgroundDrawable();
-            if (background.getAlpha() != oeFactorAlpha) {
+            if (background != null && background.getAlpha() != oeFactorAlpha) {
                 background.setAlpha(oeFactorAlpha);
             }
         }
@@ -1031,9 +1123,22 @@ public class MessageDrawable extends Drawable {
         /** openExtera: чтобы кэш пути сбрасывался при переключении «убрать хвостик». */
         boolean lastNoTail = oeRemoveMessageTail();
 
+        private int lastShape;
+        private int lastRadiusOverride;
+        private float lastRounding;
+
         public boolean invalidatePath(Rect bounds, boolean drawFullBottom, boolean drawFullTop) {
+            return invalidatePath(bounds, drawFullBottom, drawFullTop, 0, 0, 0f);
+        }
+
+        private boolean invalidatePath(Rect bounds, boolean drawFullBottom, boolean drawFullTop, int shape, int radiusOverride, float rounding) {
             boolean oeNoTail = oeRemoveMessageTail();
-            boolean invalidate = lastNoTail != oeNoTail || lastRect.isEmpty() || lastRect.top != bounds.top || lastRect.bottom != bounds.bottom || lastRect.right != bounds.right || lastRect.left != bounds.left || lastDrawFullTop != drawFullTop || lastDrawFullBottom != drawFullBottom || !drawFullTop || !drawFullBottom;
+            boolean invalidate = lastShape != shape || lastRadiusOverride != radiusOverride || lastRounding != rounding
+                    || lastNoTail != oeNoTail || !lastRect.equals(bounds) || lastRect.isEmpty()
+                    || lastDrawFullTop != drawFullTop || lastDrawFullBottom != drawFullBottom || !drawFullTop || !drawFullBottom;
+            lastShape = shape;
+            lastRadiusOverride = radiusOverride;
+            lastRounding = rounding;
             lastNoTail = oeNoTail;
             lastDrawFullTop = drawFullTop;
             lastDrawFullBottom = drawFullBottom;

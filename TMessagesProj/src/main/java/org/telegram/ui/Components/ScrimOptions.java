@@ -52,6 +52,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.RichMessageLayout;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
+import org.telegram.ui.ActionBar.ContextMenuMotion;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
@@ -224,7 +225,7 @@ public class ScrimOptions extends Dialog {
     public void dismissFast() {
         if (dismissing) return;
         dismissing = true;
-        animateOpenTo(false, 2f, () -> {
+        animateOpenTo(false, .5f, () -> {
             AndroidUtilities.runOnUIThread(super::dismiss);
         });
         windowView.invalidate();
@@ -234,63 +235,53 @@ public class ScrimOptions extends Dialog {
     private void animateOpenTo(boolean open, Runnable after) {
         animateOpenTo(open, 1f, after);
     }
-    private void animateOpenTo(boolean open, float durationScale, Runnable after) {
-        if (openAnimator != null) {
-            openAnimator.cancel();
-        }
+    @Override
+    public void onDetachedFromWindow() {
+        cancelOpenAnimator();
+        dismissing = true;
+        super.onDetachedFromWindow();
+    }
 
-        final boolean animateOptions = false; // open && optionsView != null && optionsView instanceof ActionBarPopupWindow.ActionBarPopupWindowLayout;
-//        if (animateOptions) {
-//            ActionBarPopupWindow.startAnimation((ActionBarPopupWindow.ActionBarPopupWindowLayout) optionsView);
-//        }
-        openAnimator = ValueAnimator.ofFloat(openProgress, open ? 1 : 0);
+    private void cancelOpenAnimator() {
+        if (openAnimator != null) {
+            ValueAnimator previous = openAnimator;
+            openAnimator = null;
+            previous.cancel();
+        }
+    }
+
+    private void animateOpenTo(boolean open, float durationScale, Runnable after) {
+        cancelOpenAnimator();
+        final float from = openProgress;
+        final float fromScale = optionsView == null ? 1f : from == 0f ? ContextMenuMotion.OPEN_SCALE : optionsView.getScaleX();
+        openAnimator = ValueAnimator.ofFloat(0f, 1f);
+        openAnimator.setInterpolator(input -> input);
         openAnimator.addUpdateListener(anm -> {
-            openProgress = (float) anm.getAnimatedValue();
-            if (!animateOptions) {
-                optionsView.setScaleX(AndroidUtilities.lerp(.8f, 1f, openProgress));
-                optionsView.setScaleY(AndroidUtilities.lerp(.8f, 1f, openProgress));
+            float t = (float) anm.getAnimatedValue();
+            openProgress = AndroidUtilities.lerp(from, open ? 1f : 0f,
+                    (open ? ContextMenuMotion.OPACITY_IN : ContextMenuMotion.CLOSE).getInterpolation(t));
+            if (optionsView != null) {
+                float scale = AndroidUtilities.lerp(fromScale, open ? 1f : ContextMenuMotion.OPEN_SCALE,
+                        (open ? ContextMenuMotion.OPEN : ContextMenuMotion.CLOSE).getInterpolation(t));
+                optionsView.setScaleX(scale);
+                optionsView.setScaleY(scale);
                 optionsView.setAlpha(openProgress);
             }
-//            if (scrimCell != null && !isGroup) {
-//                scrimCell.setTranslationX(scrimDrawableTx * openProgress);
-//                scrimCell.setTranslationY(scrimDrawableTy * openProgress);
-//                scrimCell.invalidate();
-//                scrimCell.invalidateOutbounds();
-//                if (scrimCell.getParent() instanceof View) {
-//                    ((View) scrimCell.getParent()).invalidate();
-//                }
-//            }
             windowView.invalidate();
             containerView.invalidate();
         });
         openAnimator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                openProgress = open ? 1 : 0;
-                if (!animateOptions) {
-                    optionsView.setScaleX(AndroidUtilities.lerp(.8f, 1f, openProgress));
-                    optionsView.setScaleY(AndroidUtilities.lerp(.8f, 1f, openProgress));
-                    optionsView.setAlpha(openProgress);
-                }
-//                if (scrimCell != null && !isGroup) {
-//                    scrimCell.setTranslationX(scrimDrawableTx * openProgress);
-//                    scrimCell.setTranslationY(scrimDrawableTy * openProgress);
-//                    scrimCell.invalidate();
-//                    scrimCell.invalidateOutbounds();
-//                    if (scrimCell.getParent() instanceof View) {
-//                        ((View) scrimCell.getParent()).invalidate();
-//                    }
-//                }
-                windowView.invalidate();
-                containerView.invalidate();
+                if (openAnimator != animation) return;
+                openAnimator = null;
                 if (after != null) {
                     AndroidUtilities.runOnUIThread(after);
                 }
             }
         });
-        final long duration = 350;
-        openAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
-        openAnimator.setDuration(duration);
+        int duration = open ? ContextMenuMotion.OPEN_DURATION : ContextMenuMotion.CLOSE_DURATION;
+        openAnimator.setDuration(ContextMenuMotion.enabled() ? (long) (duration * durationScale) : 0);
         openAnimator.start();
     }
 

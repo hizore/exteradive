@@ -53,7 +53,7 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.ui.ActionBar.ActionBarPopupWindow;
+import org.telegram.ui.ActionBar.ContextMenuMotion;
 import org.telegram.ui.ActionBar.AdjustPanLayoutHelper;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
@@ -1789,13 +1789,13 @@ public class MessageSendPreview extends Dialog implements NotificationCenter.Not
     private ValueAnimator openAnimator;
     private void animateOpenTo(boolean open, Runnable after) {
         if (openAnimator != null) {
-            openAnimator.cancel();
+            ValueAnimator previous = openAnimator;
+            openAnimator = null;
+            previous.cancel();
         }
 
-        final boolean animateOptions = open && optionsView != null && optionsView instanceof ActionBarPopupWindow.ActionBarPopupWindowLayout;
-        if (animateOptions) {
-            ActionBarPopupWindow.startAnimation((ActionBarPopupWindow.ActionBarPopupWindowLayout) optionsView);
-        }
+        final float from = openProgress;
+        final float fromScale = optionsView == null ? 1f : from == 0f ? ContextMenuMotion.OPEN_SCALE : optionsView.getScaleX();
         if (!open) {
             hideEffectSelector();
         }
@@ -1805,12 +1805,18 @@ public class MessageSendPreview extends Dialog implements NotificationCenter.Not
         chatListView.invalidate();
         firstOpenFrame = true;
         firstOpenFrame2 = true;
-        openAnimator = ValueAnimator.ofFloat(openProgress, open ? 1 : 0);
+        openAnimator = ValueAnimator.ofFloat(0f, 1f);
+        openAnimator.setInterpolator(input -> input);
         openAnimator.addUpdateListener(anm -> {
-            openProgress = (float) anm.getAnimatedValue();
+            float t = (float) anm.getAnimatedValue();
+            openProgress = AndroidUtilities.lerp(from, open ? 1f : 0f, CubicBezierInterpolator.EASE_OUT_QUINT.getInterpolation(t));
             effectsView.setAlpha(openProgress);
             chatListView.setAlpha(openProgress);
-            if (!animateOptions && optionsView != null) {
+            if (optionsView != null) {
+                float scale = AndroidUtilities.lerp(fromScale, open ? 1f : ContextMenuMotion.OPEN_SCALE,
+                        (open ? ContextMenuMotion.OPEN : ContextMenuMotion.CLOSE).getInterpolation(t));
+                optionsView.setScaleX(scale);
+                optionsView.setScaleY(scale);
                 optionsView.setAlpha(openProgress);
             }
             windowView.invalidate();
@@ -1819,6 +1825,8 @@ public class MessageSendPreview extends Dialog implements NotificationCenter.Not
         openAnimator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
+                if (openAnimator != animation) return;
+                openAnimator = null;
                 openProgress = open ? 1 : 0;
                 firstOpenFrame = false;
                 firstOpenFrame2 = false;
@@ -1843,7 +1851,7 @@ public class MessageSendPreview extends Dialog implements NotificationCenter.Not
                 if (!open && sendButton != null) {
                     sendButton.setAlpha(0f);
                 }
-                if (!animateOptions && optionsView != null) {
+                if (optionsView != null) {
                     optionsView.setAlpha(openProgress);
                 }
                 chatListView.invalidate();
@@ -1861,9 +1869,7 @@ public class MessageSendPreview extends Dialog implements NotificationCenter.Not
                 }
             }
         });
-        final long duration = 350;
-        openAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
-        openAnimator.setDuration(duration);
+        openAnimator.setDuration(ContextMenuMotion.enabled() ? 350 : 0);
         openAnimator.start();
     }
 

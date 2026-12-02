@@ -165,6 +165,8 @@ public class OpenExteraAppearanceActivity extends BaseNekoSettingsActivity {
     private int md3SliderRow;
     private int md3SwitchRow;
     private int md3ChatHeaderRow;
+    private int md3ChatRow;
+    private int md3ChatListRow;
     private int md3NavBarRow;
     private int md3ListItemsRow;
     private int md3PlayerRow;
@@ -271,13 +273,16 @@ public class OpenExteraAppearanceActivity extends BaseNekoSettingsActivity {
             md3SliderRow = addRow("md3Slider");
             md3SwitchRow = addRow("md3Switch");
             md3ChatHeaderRow = addRow("md3ChatHeader");
+            md3ChatRow = addRow("md3Chat");
+            md3ChatListRow = addRow("md3ChatList");
             md3NavBarRow = addRow("md3NavBar");
             md3ListItemsRow = addRow("md3ListItems");
             md3PlayerRow = addRow("md3Player");
             md3MiniPlayerRow = addRow("md3MiniPlayer");
             md3QrScannerRow = addRow("md3QrScanner");
         } else {
-            md3LoadingRow = md3SliderRow = md3SwitchRow = md3ChatHeaderRow = md3NavBarRow = md3ListItemsRow = -1;
+            md3LoadingRow = md3SliderRow = md3SwitchRow = md3ChatHeaderRow = md3ChatRow = md3ChatListRow = -1;
+            md3NavBarRow = md3ListItemsRow = -1;
             md3PlayerRow = md3MiniPlayerRow = md3QrScannerRow = -1;
         }
         iosGroupRow = addRow("iosStyles");
@@ -397,7 +402,7 @@ public class OpenExteraAppearanceActivity extends BaseNekoSettingsActivity {
      *
      * rebuildAllFragmentViews(false, ...) намеренно пропускает последний фрагмент
      * стека — то есть ровно тот, который открыт. Свои строки поэтому обновляем
-     * сами: галочки внутри группы и счётчик «N/8» ставятся при привязке, а стиль
+     * сами: галочки внутри группы и счётчик ставятся при привязке, а стиль
      * переключателей и слайдеров читается при отрисовке.
      */
     private void notifyRow(int row) {
@@ -730,6 +735,14 @@ public class OpenExteraAppearanceActivity extends BaseNekoSettingsActivity {
         } else if (position == md3ChatHeaderRow) {
             AppearanceConfig.newChatHeaderStyle.setConfigBool(!AppearanceConfig.newChatHeaderStyle.Bool());
             rebuildAllAndSelf(view, AppearanceConfig.newChatHeaderStyle.Bool());
+            return;
+        } else if (position == md3ChatRow) {
+            boolean enable = !AppearanceConfig.md3Chat.Bool();
+            AppearanceConfig.md3Chat.setConfigBool(enable);
+            rebuildAllAndSelf(view, enable);
+            return;
+        } else if (position == md3ChatListRow) {
+            rebuildAllAndSelf(view, AppearanceConfig.md3ChatList.toggleConfigBool());
             return;
         } else if (position == md3NavBarRow) {
             boolean enable = !AppearanceConfig.newNavigationBarStyle.Bool();
@@ -1347,6 +1360,12 @@ public class OpenExteraAppearanceActivity extends BaseNekoSettingsActivity {
                     } else if (position == md3ChatHeaderRow) {
                         cell.setText(getString(R.string.OEAppearanceNewChatHeaderStyle), "",
                                 AppearanceConfig.newChatHeaderStyle.Bool(), true, true);
+                    } else if (position == md3ChatRow) {
+                        cell.setText(getString(R.string.OEAppearanceMd3Chat), "",
+                                AppearanceConfig.md3Chat.Bool(), true, true);
+                    } else if (position == md3ChatListRow) {
+                        cell.setText(getString(R.string.OEAppearanceMd3ChatList), "",
+                                AppearanceConfig.md3ChatList.Bool(), true, true);
                     } else if (position == md3NavBarRow) {
                         cell.setText(getString(R.string.OEAppearanceNewNavigationBarStyle), "",
                                 AppearanceConfig.newNavigationBarStyle.Bool(), true, true);
@@ -1512,8 +1531,8 @@ public class OpenExteraAppearanceActivity extends BaseNekoSettingsActivity {
             } else if (position == md3GroupRow || position == iosGroupRow) {
                 return TYPE_EXPANDABLE_SWITCH;
             } else if (position == md3LoadingRow || position == md3SliderRow
-                    || position == md3SwitchRow || position == md3ChatHeaderRow
-                    || position == md3NavBarRow || position == md3ListItemsRow
+                    || position == md3SwitchRow || position == md3ChatHeaderRow || position == md3ChatRow
+                    || position == md3ChatListRow || position == md3NavBarRow || position == md3ListItemsRow
                     || position == md3PlayerRow || position == md3MiniPlayerRow
                     || position == md3QrScannerRow
                     || position == iosNavBarRow || position == iosChatHeaderRow) {
@@ -1528,8 +1547,7 @@ public class OpenExteraAppearanceActivity extends BaseNekoSettingsActivity {
         }
     }
 
-    /** Сколько стилей MD3 включено. Счётчик «N/9» рядом с шевроном. */
-    private static final int MD3_STYLE_COUNT = 9;
+    private static final int MD3_STYLE_COUNT = 11;
     /** Значение селектора NagramX, соответствующее Material Design 3. */
     private static final int STYLE_MD3 = 2;
 
@@ -1549,6 +1567,8 @@ public class OpenExteraAppearanceActivity extends BaseNekoSettingsActivity {
         if (isMd3(NaConfig.INSTANCE.getSliderStyle().Int())) n++;
         if (isMd3Switch(NaConfig.INSTANCE.getSwitchStyle().Int())) n++;
         if (AppearanceConfig.newChatHeaderStyle.Bool()) n++;
+        if (AppearanceConfig.md3Chat.Bool()) n++;
+        if (AppearanceConfig.md3ChatList.Bool()) n++;
         if (AppearanceConfig.newNavigationBarStyle.Bool()) n++;
         if (AppearanceConfig.m3ListItems.Bool()) n++;
         if (AppearanceConfig.md3Player.Bool()) n++;
@@ -1606,6 +1626,8 @@ public class OpenExteraAppearanceActivity extends BaseNekoSettingsActivity {
         boolean enable = md3SelectedCount() == 0;
         AppearanceConfig.newLoadingStyle.setConfigBool(enable);
         AppearanceConfig.newChatHeaderStyle.setConfigBool(enable);
+        AppearanceConfig.md3Chat.setConfigBool(enable);
+        AppearanceConfig.md3ChatList.setConfigBool(enable);
         AppearanceConfig.newNavigationBarStyle.setConfigBool(enable);
         AppearanceConfig.m3ListItems.setConfigBool(enable);
         AppearanceConfig.md3Player.setConfigBool(enable);
@@ -1621,7 +1643,7 @@ public class OpenExteraAppearanceActivity extends BaseNekoSettingsActivity {
         if (avatarCornersPreviewCell != null) {
             avatarCornersPreviewCell.invalidate();
         }
-        // Перезапуск не нужен: все восемь стилей читаются при отрисовке или при создании вьюх.
+        // Перезапуск не нужен: стили читаются при отрисовке или при создании вьюх.
         rebuildAll();
         rebuildRowsAndNotify();
     }

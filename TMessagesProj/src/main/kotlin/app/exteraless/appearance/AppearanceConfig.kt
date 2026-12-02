@@ -239,6 +239,24 @@ object AppearanceConfig {
     val newChatHeaderStyle =
         addConfig("OEAppearanceNewChatHeaderStyle", ConfigItem.configTypeBool, false)
 
+    @JvmField
+    val md3Chat = addConfig("OEAppearanceMd3Chat", ConfigItem.configTypeBool, false)
+
+    @JvmStatic
+    fun md3Chat(): Boolean {
+        ensureLoaded()
+        return md3Chat.Bool()
+    }
+
+    @JvmField
+    val md3ChatList = addConfig("OEAppearanceMd3ChatList", ConfigItem.configTypeBool, false)
+
+    @JvmStatic
+    fun md3ChatList(): Boolean {
+        ensureLoaded()
+        return md3ChatList.Bool()
+    }
+
     /** M3-нижняя панель вкладок. Дефолт false, как в exteraGram. */
     @JvmField
     val newNavigationBarStyle =

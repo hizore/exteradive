@@ -2742,7 +2742,6 @@ public class EmojiView extends FrameLayout implements
             if (needStickers) {
                 stickerSettingsButton = new ImageView(context);
                 stickerSettingsButton.setImageResource(R.drawable.smiles_tab_settings);
-                stickerSettingsButton.setColorFilter(new PorterDuffColorFilter(glassDesign ? getGlassIconColor(0.6f) : getThemedColor(Theme.key_chat_emojiPanelBackspace), PorterDuff.Mode.MULTIPLY));
                 stickerSettingsButton.setScaleType(ImageView.ScaleType.CENTER);
                 stickerSettingsButton.setFocusable(true);
                 stickerSettingsButton.setContentDescription(getString(R.string.Settings));
@@ -2755,15 +2754,14 @@ public class EmojiView extends FrameLayout implements
                 });
             }
 
-            typeTabs = new PagerSlidingTabStrip(context, resourcesProvider);
+            typeTabs = new PagerSlidingTabStrip(context, resourcesProvider, true);
+            typeTabs.setHorizontalScrollBarEnabled(false);
+            typeTabs.setOverScrollMode(OVER_SCROLL_NEVER);
+            typeTabs.setPadding(dp(2), 0, dp(2), 0);
             typeTabs.setViewPager(pager);
-            typeTabs.setShouldExpand(false);
-            typeTabs.setIndicatorHeight(AndroidUtilities.dp(3));
-            typeTabs.setIndicatorColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chat_emojiPanelIconSelected), 20));
-            typeTabs.setUnderlineHeight(0);
-            typeTabs.setTabPaddingLeftRight(AndroidUtilities.dp(11));
-            typeTabs.setPadding(dp(4), dp(11), dp(4), dp(11));
-            bottomTabContainer.addView(typeTabs, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 48, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM));
+            updateBottomControlColors();
+            // Leave both action targets clear even with large text and long localized labels.
+            bottomTabContainer.addView(typeTabs, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 48, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM, 52, 0, 52, 0));
             typeTabs.setOnPageChangeListener(new ViewPager.OnPageChangeListener() {
                 @Override
                 public void onPageScrolled(int position, float positionOffset, int positionOffsetPixels) {
@@ -2975,19 +2973,6 @@ public class EmojiView extends FrameLayout implements
                 .setPadding(dp(6)));
         }
 
-        if (typeTabs != null) {
-            typeTabs.setBackground(factory.create(typeTabs)
-                .setColorProvider(BlurredBackgroundProviderImpl.emojiViewButton(resourcesProvider))
-                .setRadius(dp(18))
-                .setPadding(dp(6)));
-        }
-
-        if (stickerSettingsButton != null) {
-            stickerSettingsButton.setBackground(factory.create(stickerSettingsButton)
-                .setColorProvider(BlurredBackgroundProviderImpl.emojiViewButton(resourcesProvider))
-                .setRadius(dp(18))
-                .setPadding(dp(6)));
-        }
     }
 
 
@@ -6002,8 +5987,14 @@ public class EmojiView extends FrameLayout implements
         if (blurredBackgroundSourceColor != null) {
             blurredBackgroundSourceColor.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
         }
-        if (typeTabs != null) {
-            typeTabs.setIndicatorColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_chat_emojiPanelIconSelected), 20));
+        updateBottomControlColors();
+    }
+
+    private void updateBottomControlColors() {
+        if (typeTabs == null) return;
+        typeTabs.updateColors();
+        if (stickerSettingsButton != null) {
+            typeTabs.styleSegmentAction(stickerSettingsButton);
         }
     }
 
@@ -6098,9 +6089,6 @@ public class EmojiView extends FrameLayout implements
                 Theme.setSelectorDrawableColor(backspaceButton.getBackground(), getThemedColor(Theme.key_chat_emojiPanelBackground), false);
                 Theme.setSelectorDrawableColor(backspaceButton.getBackground(), getThemedColor(Theme.key_chat_emojiPanelBackground), true);
             }
-        }
-        if (stickerSettingsButton != null && iconFilterChanged) {
-            stickerSettingsButton.setColorFilter(new PorterDuffColorFilter(iconFilterColor, PorterDuff.Mode.MULTIPLY));
         }
         if (searchButton != null && iconFilterChanged) {
             searchButton.setColorFilter(new PorterDuffColorFilter(iconFilterColor, PorterDuff.Mode.MULTIPLY));

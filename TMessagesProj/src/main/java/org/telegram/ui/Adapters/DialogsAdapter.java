@@ -32,6 +32,11 @@ import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager.widget.ViewPager;
 
+import app.exteraless.appearance.AppearanceConfig;
+import app.exteraless.appearance.Md3ChatListStyle;
+import app.exteraless.appearance.Md3ChatListStyle.Group;
+import app.exteraless.appearance.Md3ChatListStyle.Shape;
+
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.ChatObject;
@@ -85,6 +90,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
 
 public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements DialogCell.DialogCellDelegate {
@@ -138,7 +144,6 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     RecyclerListView recyclerListView;
     private PullForegroundDrawable pullForegroundDrawable;
     ArrayList<ItemInternal> itemInternals = new ArrayList<>();
-    ArrayList<ItemInternal> oldItems = new ArrayList<>();
 
     private Drawable arrowDrawable;
 
@@ -426,6 +431,9 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
                         isForumCell == itemInternal.isForumCell &&
                         pinned == itemInternal.pinned;
             }
+            if (viewType == VIEW_TYPE_DIALOG_COMMUNITY) {
+                return dialogId == itemInternal.dialogId;
+            }
             if (viewType == VIEW_TYPE_HEADER_2) {
                 return dialog != null && itemInternal.dialog != null && dialog.id == itemInternal.dialog.id && dialog.isFolder == itemInternal.dialog.isFolder;
             }
@@ -537,6 +545,43 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
         return dialogsListFrozen;
     }
 
+    private boolean usesMd3ChatList() {
+        return !isOnlySelect && (dialogsType == DialogsActivity.DIALOGS_TYPE_DEFAULT
+                || dialogsType == DialogsActivity.DIALOGS_TYPE_FOLDER1 || dialogsType == DialogsActivity.DIALOGS_TYPE_FOLDER2)
+                && AppearanceConfig.md3ChatList();
+    }
+
+    private static Group groupAt(List<ItemInternal> rows, int position) {
+        if (position < 0 || position >= rows.size()) return Group.NONE;
+        ItemInternal row = rows.get(position);
+        if (row.viewType == VIEW_TYPE_DIALOG_COMMUNITY) return Group.CHATS;
+        if (row.viewType != VIEW_TYPE_DIALOG || row.dialog == null) return Group.NONE;
+        if (row.dialog instanceof TLRPC.TL_dialogFolder) return Group.ARCHIVE;
+        return row.pinned ? Group.PINNED : Group.CHATS;
+    }
+
+    private static Shape shapeAt(List<ItemInternal> rows, int position) {
+        return Md3ChatListStyle.shape(groupAt(rows, position - 1), groupAt(rows, position), groupAt(rows, position + 1));
+    }
+
+    private void bindChatListCard(DialogCell cell, int position) {
+        if (usesMd3ChatList()) {
+            cell.setChatListCard(groupAt(itemInternals, position), shapeAt(itemInternals, position));
+        } else {
+            cell.setChatListCard(Group.NONE, Shape.NONE);
+        }
+    }
+
+    private static final Object PAYLOAD_CHAT_LIST_CARD = new Object();
+
+    public static boolean isChatListCardUpdate(List<?> payloads) {
+        if (payloads.isEmpty()) return false;
+        for (Object payload : payloads) {
+            if (payload != PAYLOAD_CHAT_LIST_CARD) return false;
+        }
+        return true;
+    }
+
     public ViewPager getArchiveHintCellPager() {
         return archiveHintCell != null ? archiveHintCell.getViewPager() : null;
     }
@@ -555,12 +600,12 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
             return;
         }
         isCalculatingDiff = true;
-        oldItems = new ArrayList<>();
-        oldItems.addAll(itemInternals);
+        final ArrayList<ItemInternal> oldItems = new ArrayList<>(itemInternals);
         updateItemList();
         ArrayList<ItemInternal> newItems = new ArrayList<>(itemInternals);
         itemInternals = oldItems;
 
+        final boolean md3 = usesMd3ChatList();
         DiffUtil.Callback callback = new DiffUtil.Callback() {
             @Override
             public int getOldListSize() {
@@ -579,7 +624,13 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
 
             @Override
             public boolean areContentsTheSame(int oldItemPosition, int newItemPosition) {
-                return oldItems.get(oldItemPosition).viewType == newItems.get(newItemPosition).viewType;
+                return oldItems.get(oldItemPosition).viewType == newItems.get(newItemPosition).viewType
+                        && (!md3 || shapeAt(oldItems, oldItemPosition) == shapeAt(newItems, newItemPosition));
+            }
+
+            @Override
+            public Object getChangePayload(int oldItemPosition, int newItemPosition) {
+                return PAYLOAD_CHAT_LIST_CARD;
             }
         };
         if (itemInternals.size() < 50 || !ALLOW_UPDATE_IN_BACKGROUND) {
@@ -934,7 +985,17 @@ public class DialogsAdapter extends RecyclerListView.SelectionAdapter implements
     }
 
     @Override
+    public void onBindViewHolder(RecyclerView.ViewHolder holder, int i, List payloads) {
+        if (holder.itemView instanceof DialogCell && isChatListCardUpdate(payloads)) {
+            bindChatListCard((DialogCell) holder.itemView, i);
+        } else {
+            onBindViewHolder(holder, i);
+        }
+    }
+
+    @Override
     public void onBindViewHolder(RecyclerView.ViewHolder holder, int i) {
+        if (holder.itemView instanceof DialogCell) bindChatListCard((DialogCell) holder.itemView, i);
         switch (holder.getItemViewType()) {
             case VIEW_TYPE_FORWARD_TO_STORIES_CELL: {
                 TLRPC.Dialog nextDialog = (TLRPC.Dialog) getItem(i + 1);

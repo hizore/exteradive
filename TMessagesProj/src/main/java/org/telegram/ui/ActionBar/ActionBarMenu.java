@@ -12,6 +12,7 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.find;
 
 import android.content.Context;
+import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.util.Log;
 import android.view.MotionEvent;
@@ -744,24 +745,48 @@ public class ActionBarMenu extends LinearLayout {
         return width;
     }
 
-    public int getItemsWidth() {
-        float mLeft = Float.POSITIVE_INFINITY;
-        float mRight = Float.NEGATIVE_INFINITY;
-        boolean found = false;
+    private final RectF itemsBounds = new RectF();
+    private final ArrayList<View> disappearingActions = new ArrayList<>();
 
+    @Override
+    public void startViewTransition(View view) {
+        super.startViewTransition(view);
+        if (isActionMode && view instanceof ActionBarMenuItem && !disappearingActions.contains(view)) {
+            disappearingActions.add(view);
+        }
+    }
 
+    @Override
+    public void endViewTransition(View view) {
+        super.endViewTransition(view);
+        if (disappearingActions.remove(view)) {
+            parentActionBar.invalidate();
+        }
+    }
+
+    RectF getItemsBounds() {
+        itemsBounds.setEmpty();
         for (int a = 0, N = getChildCount(); a < N; a++) {
             final View view = getChildAt(a);
-            if (view instanceof ActionBarMenuItem && view.getVisibility() == View.VISIBLE && view.getAlpha() > 0f && view.getWidth() > 0) {
-                final float left = view.getX();
-                final float right = left + view.getWidth();
-                mLeft = Math.min(mLeft, left);
-                mRight = Math.max(mRight, right);
-                found = true;
+            // LayoutTransition lays out a newly available action (e.g. Edit) at alpha zero.
+            if (view instanceof ActionBarMenuItem && view.getVisibility() == VISIBLE && (isActionMode || view.getAlpha() > 0f)) {
+                includeItem(view);
             }
         }
+        // ViewGroup still draws a GONE or removed child until its disappearing transition ends.
+        for (int i = 0; i < disappearingActions.size(); i++) {
+            View view = disappearingActions.get(i);
+            if (view.getAlpha() > 0f) includeItem(view);
+        }
+        return itemsBounds;
+    }
 
-        return found ? (int)(mRight - mLeft) : 0;
+    private void includeItem(View item) {
+        itemsBounds.union(item.getX(), item.getY(), item.getX() + item.getWidth(), item.getY() + item.getHeight());
+    }
+
+    public int getItemsWidth() {
+        return (int) getItemsBounds().width();
     }
 
     @Override

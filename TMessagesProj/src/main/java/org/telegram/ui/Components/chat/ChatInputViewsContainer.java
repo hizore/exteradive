@@ -24,6 +24,9 @@ import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.inset.InAppKeyboardInsetView;
 import org.telegram.ui.Components.inset.WindowInsetsProvider;
 
+import app.exteraless.appearance.AppearanceConfig;
+import app.exteraless.appearance.Md3ChatStyle;
+
 public class ChatInputViewsContainer extends FrameLayout implements Theme.Colorable {
     public static final int INPUT_BUBBLE_RADIUS = 22;
     public static final int INPUT_KEYBOARD_RADIUS = 29;
@@ -35,9 +38,19 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
     private final View fadeView;
     private final FrameLayout inputIslandBubbleContainer;
     private final FrameLayout inAppKeyboardBubbleContainer;
+    public final int inputBubbleRadius;
+
+    public static int chatFieldRadius() {
+        return AppearanceConfig.md3Chat() ? Md3ChatStyle.FIELD_RADIUS : INPUT_BUBBLE_RADIUS;
+    }
 
     public ChatInputViewsContainer(@NonNull Context context) {
+        this(context, INPUT_BUBBLE_RADIUS);
+    }
+
+    public ChatInputViewsContainer(@NonNull Context context, int inputBubbleRadius) {
         super(context);
+        this.inputBubbleRadius = inputBubbleRadius;
 
         inputIslandBubbleContainer = new FrameLayout(context);
         addView(inputIslandBubbleContainer,
@@ -82,13 +95,14 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
     }
 
     public IslandDrawer dictationDrawer; // [DICTATION]
+    public IslandDrawer voiceRimDrawer; // [VOICE-RIM-WAVES] Night: the recording's light pulses along the island's rim
     public IslandDrawer aiGlowDrawer; // [AI-ALWAYS] subtle Night glint around the island while the AI rewrite runs
     public BlurredBackgroundDrawable blurredBackgroundDrawable;
     private BlurredBackgroundDrawable underKeyboardBackgroundDrawable;
     public void setInputIslandBubbleDrawable(BlurredBackgroundDrawable drawable) {
         blurredBackgroundDrawable = drawable;
         blurredBackgroundDrawable.setPadding(dp(7));
-        blurredBackgroundDrawable.setRadius(dp(INPUT_BUBBLE_RADIUS));
+        blurredBackgroundDrawable.setRadius(dp(inputBubbleRadius));
     }
 
     public void setUnderKeyboardBackgroundDrawable(BlurredBackgroundDrawable drawable) {
@@ -288,6 +302,9 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
             blurredBackgroundDrawable.draw(canvas);
         if (dictationDrawer != null && drawInputBackground) { // [DICTATION] glow above the island's glass, under its content
             dictationDrawer.draw(canvas, blurredBackgroundDrawable.getPaddedBounds());
+        }
+        if (voiceRimDrawer != null && drawInputBackground) { // [VOICE-RIM-WAVES] the same slot: above the glass, under the content
+            voiceRimDrawer.draw(canvas, blurredBackgroundDrawable.getPaddedBounds());
         }
         if (aiGlowDrawer != null && drawInputBackground) { // [AI-ALWAYS]
             aiGlowDrawer.draw(canvas, blurredBackgroundDrawable.getPaddedBounds());

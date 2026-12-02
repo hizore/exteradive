@@ -57,3 +57,61 @@ class BubbleOverlayTest {
     path.write_text(java)
     subprocess.run(["javac", str(path)], check=True, capture_output=True, text=True)
     subprocess.run(["java", "-cp", str(tmp_path), "BubbleOverlayTest"], check=True, capture_output=True, text=True)
+
+
+def test_md3_selection_does_not_stack_translucent_bubbles(tmp_path):
+    cell = Path("TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java").read_text(encoding="utf-8")
+
+    def method(signature):
+        start = cell.index("    " + signature)
+        return cell[start:cell.index("\n    }", start) + len("\n    }")]
+
+    # Record source-over coverage at the centre of the bubble as the cell animates selection.
+    source = """
+class SelectionOpacityTest {
+    static class SharedConfig { static int bubbleOpacity; static boolean bubbleOpacityOut; }
+    static class Message {
+        boolean outgoing; int media;
+        boolean isOutOwner() { return outgoing; }
+        boolean isVideo() { return media == 1; }
+        boolean isGif() { return media == 2; }
+    }
+    static class Canvas {
+        float coverage, selection;
+        void over(float alpha, float state) { coverage += alpha * (1f - coverage); selection = state; }
+    }
+    final Message currentMessageObject = new Message();
+    class Bubble {
+        int alpha; boolean selected;
+        boolean isMd3Bubble() { return true; }
+        void setAlpha(int value) { alpha = value; }
+        void drawCached(Canvas canvas, Object cache) { canvas.over(alpha / 255f * oeComputeOpacityFactor(), selected ? 1 : 0); }
+        void drawMd3State(Canvas canvas, Object cache, float progress, int tint) { canvas.over(alpha / 255f * oeComputeOpacityFactor(), progress); }
+    }
+    final Object backgroundCacheParams = new Object();
+    final Bubble currentBackgroundDrawable = new Bubble(), currentBackgroundSelectedDrawable = new Bubble();
+    OPACITY
+    SELECTION
+    void run() {
+        currentBackgroundSelectedDrawable.selected = true;
+        for (boolean out : new boolean[]{false, true}) for (boolean applyOut : new boolean[]{false, true})
+        for (int opacity : new int[]{0, 37, 100}) for (int media = 0; media < 3; media++) {
+            currentMessageObject.outgoing = out; currentMessageObject.media = media;
+            SharedConfig.bubbleOpacity = opacity; SharedConfig.bubbleOpacityOut = applyOut;
+            float factor = media != 0 || (out && !applyOut) ? 1f : opacity / 100f;
+            for (float alpha : new float[]{.55f, 1f}) for (float progress : new float[]{0, .2f, .75f, 1}) {
+                Canvas canvas = new Canvas();
+                drawBubbleSelection(canvas, alpha, progress);
+                float expected = (int)(255 * alpha) / 255f * factor;
+                if (Math.abs(canvas.coverage - expected) > .0001f || canvas.selection != progress)
+                    throw new AssertionError("coverage=" + canvas.coverage + " expected=" + expected + " selection=" + progress);
+            }
+        }
+    }
+    public static void main(String[] args) { new SelectionOpacityTest().run(); }
+}
+""".replace("OPACITY", method("public float oeComputeOpacityFactor()")) \
+        .replace("SELECTION", method("private void drawBubbleSelection("))
+    runner = tmp_path / "SelectionOpacityTest.java"
+    runner.write_text(source, encoding="utf-8")
+    subprocess.run(["java", "-Dfile.encoding=UTF-8", str(runner)], check=True)

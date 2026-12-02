@@ -12,16 +12,20 @@ public final class SystemUtils {
     }
 
     public static int getRoundVideoResolution() {
-        return AppUtils.getRoundVideoResolution(
-                MessagesController.getInstance(UserConfig.selectedAccount).roundVideoSize);
+        return AppUtils.getRoundVideoResolution(legacyRoundVideoSetting("roundVideoSize", 384));
     }
 
     public static int getRoundVideoBitrate() {
-        return MessagesController.getInstance(UserConfig.selectedAccount).roundVideoBitrate;
+        return legacyRoundVideoSetting("roundVideoBitrate", 1000);
     }
 
     public static int getRoundAudioBitrate() {
-        return MessagesController.getInstance(UserConfig.selectedAccount).roundAudioBitrate;
+        return legacyRoundVideoSetting("roundAudioBitrate", 64);
+    }
+
+    private static int legacyRoundVideoSetting(String key, int defaultValue) {
+        // Telegram 13.4 no longer exposes round_video_encoding. Keep the legacy recorder's saved values.
+        return MessagesController.getMainSettings(UserConfig.selectedAccount).getInt(key, defaultValue);
     }
 
     public static long getRoundVideoMaxDurationMs() {

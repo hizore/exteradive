@@ -59,6 +59,11 @@ public class SaveToGallerySettingsHelper {
     }
 
     public static boolean needSave(int flag, FilePathDatabase.FileMeta metaData, MessageObject messageObject, int currentAccount) {
+        // A sent-file reference can be used without a MessageObject (e.g. after reusing an upload).
+        // It is still outgoing and must not be copied to public storage or scanned into the gallery.
+        if (metaData.outgoing || (messageObject != null && messageObject.isSecretMedia())) {
+            return false;
+        }
         SharedSettings settings;
         if (flag == SharedConfig.SAVE_TO_GALLERY_FLAG_PEER) {
             settings = user;
@@ -169,9 +174,6 @@ public class SaveToGallerySettingsHelper {
         private boolean needSave(FilePathDatabase.FileMeta meta, MessageObject messageObject, int currentAccount) {
             LongSparseArray<DialogException> exceptions = UserConfig.getInstance(currentAccount).getSaveGalleryExceptions(type);
             DialogException exception = exceptions.get(meta.dialogId);
-            if (messageObject != null && (messageObject.isOutOwner() || messageObject.isSecretMedia())) {
-                return false;
-            }
             boolean isVideo = (messageObject != null && messageObject.isVideo()) || meta.messageType == MessageObject.TYPE_VIDEO;
             long size = messageObject != null ? messageObject.getSize() : meta.messageSize;
             boolean needSaveVideo = saveVideo;

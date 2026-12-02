@@ -22,7 +22,6 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
-import android.animation.ObjectAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -354,14 +353,10 @@ public final class FloatingToolbar {
         private final AnimatedVectorDrawable mToOverflow;
         private final OverflowPanelViewHelper mOverflowPanelViewHelper;
 
-        private final Interpolator mLogAccelerateInterpolator;
-        private final Interpolator mFastOutSlowInInterpolator;
         private final Interpolator mLinearOutSlowInInterpolator;
         private final Interpolator mFastOutLinearInInterpolator;
 
-        private final AnimatorSet mShowAnimation;
-        private final AnimatorSet mDismissAnimation;
-        private final AnimatorSet mHideAnimation;
+        private AnimatorSet mPopupAnimation;
         private final AnimationSet mOpenOverflowAnimation;
         private final AnimationSet mCloseOverflowAnimation;
         private final Rect mViewPortOnScreen = new Rect();
@@ -419,8 +414,6 @@ public final class FloatingToolbar {
             mLineHeight = dp(48);
             mIconTextSpacing = dp(8);
 
-            mLogAccelerateInterpolator = new LogAccelerateInterpolator();
-            mFastOutSlowInInterpolator = AnimationUtils.loadInterpolator(mContext, android.R.interpolator.fast_out_slow_in);
             mLinearOutSlowInInterpolator = AnimationUtils.loadInterpolator(mContext, android.R.interpolator.linear_out_slow_in);
             mFastOutLinearInInterpolator = AnimationUtils.loadInterpolator(mContext, android.R.interpolator.fast_out_linear_in);
 
@@ -493,30 +486,23 @@ public final class FloatingToolbar {
 
             Animation.AnimationListener mOverflowAnimationListener = createOverflowAnimationListener();
             mOpenOverflowAnimation = new AnimationSet(true);
+            // These are layout dimensions, so use the spring that never overshoots the available space.
+            mOpenOverflowAnimation.setInterpolator(ContextMenuMotion.CLOSE::getInterpolation);
             mOpenOverflowAnimation.setAnimationListener(mOverflowAnimationListener);
             mCloseOverflowAnimation = new AnimationSet(true);
+            mCloseOverflowAnimation.setInterpolator(ContextMenuMotion.CLOSE::getInterpolation);
             mCloseOverflowAnimation.setAnimationListener(mOverflowAnimationListener);
-            mShowAnimation = createEnterAnimation(mContentContainer);
-            mDismissAnimation = createExitAnimation(mContentContainer, 150, new AnimatorListenerAdapter() {
-                @Override
-                public void onAnimationEnd(Animator animation) {
-                    NotificationCenter.getInstance(UserConfig.selectedAccount).doOnIdle(() -> {
-                        mPopupWindow.dismiss();
-                        mContentContainer.removeAllViews();
-                    });
-                }
-            });
-            mHideAnimation = createExitAnimation(mContentContainer, 0, new AnimatorListenerAdapter() {
-                @Override
-                public void onAnimationEnd(Animator animation) {
-                    NotificationCenter.getInstance(UserConfig.selectedAccount).doOnIdle(() -> {
-                        mPopupWindow.dismiss();
-                    });
-                }
-            });
         }
 
         private void onBackPressed() {
+            if (!ContextMenuMotion.enabled()) {
+                cancelOverflowAnimations();
+                mIsOverflowOpen = !mIsOverflowOpen;
+                updateOverflowButtonClickListener();
+                setPanelsStatesAtRestingPosition();
+                setContentAreaAsTouchableSurface();
+                return;
+            }
             if (mIsOverflowOpen) {
                 mOverflowButtonIcon.setImageDrawable(mToOverflow);
                 mToOverflow.start();
@@ -570,19 +556,23 @@ public final class FloatingToolbar {
             }
             mHidden = false;
             mDismissed = false;
-            cancelDismissAndHideAnimations();
+            cancelPopupAnimation();
             cancelOverflowAnimations();
             refreshCoordinatesAndOverflowDirection(contentRectOnScreen);
             preparePopupContent();
             try {
-                mPopupWindow.showAtLocation(mParent, Gravity.NO_GRAVITY, mCoordsOnWindow.x, mCoordsOnWindow.y);
+                if (mPopupWindow.isShowing()) {
+                    mPopupWindow.update(mCoordsOnWindow.x, mCoordsOnWindow.y, mPopupWindow.getWidth(), mPopupWindow.getHeight());
+                } else {
+                    mPopupWindow.showAtLocation(mParent, Gravity.NO_GRAVITY, mCoordsOnWindow.x, mCoordsOnWindow.y);
+                }
             } catch (WindowManager.BadTokenException e) {
                 FileLog.e(e);
                 mDismissed = true;
                 return;
             }
             setTouchableSurfaceInsetsComputer();
-            runShowAnimation();
+            animatePopup(true, false);
         }
 
         public void dismiss() {
@@ -591,9 +581,8 @@ public final class FloatingToolbar {
             }
             mHidden = false;
             mDismissed = true;
-            mHideAnimation.cancel();
-            runDismissAnimation();
             setZeroTouchableSurface();
+            animatePopup(false, true);
         }
 
         public void hide() {
@@ -601,8 +590,8 @@ public final class FloatingToolbar {
                 return;
             }
             mHidden = true;
-            runHideAnimation();
             setZeroTouchableSurface();
+            animatePopup(false, false);
         }
 
         public boolean isShowing() {
@@ -679,21 +668,42 @@ public final class FloatingToolbar {
             mCoordsOnWindow.set(Math.max(0, x - windowLeftOnScreen), Math.max(0, y - windowTopOnScreen));
         }
 
-        private void runShowAnimation() {
-            mShowAnimation.start();
+        private void animatePopup(boolean open, boolean clearContent) {
+            cancelPopupAnimation();
+            if (open && ContextMenuMotion.enabled()) {
+                mContentContainer.setScaleX(ContextMenuMotion.OPEN_SCALE);
+                mContentContainer.setScaleY(ContextMenuMotion.OPEN_SCALE);
+                mContentContainer.setAlpha(0f);
+            }
+            final float scale = open ? 1f : ContextMenuMotion.OPEN_SCALE;
+            mPopupAnimation = ContextMenuMotion.create(mContentContainer, open,
+                    open ? ContextMenuMotion.OPEN_DURATION : ContextMenuMotion.CLOSE_DURATION,
+                    scale, scale, open ? 1f : 0f);
+            mPopupAnimation.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    if (mPopupAnimation != animation) return;
+                    if (open) {
+                        mPopupAnimation = null;
+                        return;
+                    }
+                    NotificationCenter.getInstance(UserConfig.selectedAccount).doOnIdle(() -> {
+                        if (mPopupAnimation != animation || isShowing()) return;
+                        mPopupAnimation = null;
+                        if (clearContent) mContentContainer.removeAllViews();
+                        mPopupWindow.dismiss();
+                    });
+                }
+            });
+            mPopupAnimation.start();
         }
 
-        private void runDismissAnimation() {
-            mDismissAnimation.start();
-        }
-
-        private void runHideAnimation() {
-            mHideAnimation.start();
-        }
-
-        private void cancelDismissAndHideAnimations() {
-            mDismissAnimation.cancel();
-            mHideAnimation.cancel();
+        private void cancelPopupAnimation() {
+            if (mPopupAnimation != null) {
+                AnimatorSet old = mPopupAnimation;
+                mPopupAnimation = null;
+                old.cancel();
+            }
         }
 
         private void cancelOverflowAnimations() {
@@ -753,12 +763,10 @@ public final class FloatingToolbar {
                     mOverflowButtonShadow.setAlpha(interpolatedTime);
                 }
             };
-            widthAnimation.setInterpolator(mLogAccelerateInterpolator);
-            widthAnimation.setDuration(getAdjustedDuration(250));
-            heightAnimation.setInterpolator(mFastOutSlowInInterpolator);
-            heightAnimation.setDuration(getAdjustedDuration(250));
-            overflowButtonAnimation.setInterpolator(mFastOutSlowInInterpolator);
-            overflowButtonAnimation.setDuration(getAdjustedDuration(250));
+            final int duration = getAdjustedDuration(ContextMenuMotion.OPEN_DURATION);
+            widthAnimation.setDuration(duration);
+            heightAnimation.setDuration(duration);
+            overflowButtonAnimation.setDuration(duration);
             mOpenOverflowAnimation.getAnimations().clear();
             mOpenOverflowAnimation.addAnimation(widthAnimation);
             mOpenOverflowAnimation.addAnimation(heightAnimation);
@@ -821,12 +829,10 @@ public final class FloatingToolbar {
                     mOverflowButtonShadow.setAlpha(1f - interpolatedTime);
                 }
             };
-            widthAnimation.setInterpolator(mFastOutSlowInInterpolator);
-            widthAnimation.setDuration(getAdjustedDuration(250));
-            heightAnimation.setInterpolator(mLogAccelerateInterpolator);
-            heightAnimation.setDuration(getAdjustedDuration(250));
-            overflowButtonAnimation.setInterpolator(mFastOutSlowInInterpolator);
-            overflowButtonAnimation.setDuration(getAdjustedDuration(250));
+            final int duration = getAdjustedDuration(ContextMenuMotion.CLOSE_DURATION);
+            widthAnimation.setDuration(duration);
+            heightAnimation.setDuration(duration);
+            overflowButtonAnimation.setDuration(duration);
             mCloseOverflowAnimation.getAnimations().clear();
             mCloseOverflowAnimation.addAnimation(widthAnimation);
             mCloseOverflowAnimation.addAnimation(heightAnimation);
@@ -1376,20 +1382,6 @@ public final class FloatingToolbar {
             }
         }
 
-        private final class LogAccelerateInterpolator implements Interpolator {
-            private final int BASE = 100;
-            private final float LOGS_SCALE = 1f / computeLog(1, BASE);
-
-            private float computeLog(float t, int base) {
-                return (float) (1 - Math.pow(base, -t));
-            }
-
-            @Override
-            public float getInterpolation(float t) {
-                return 1 - computeLog(1 - t, BASE) * LOGS_SCALE;
-            }
-        }
-
         private final class OverflowPanelViewHelper {
             private final View mCalculator;
             private final int mIconTextSpacing;
@@ -1625,21 +1617,6 @@ public final class FloatingToolbar {
         content.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         popupContentHolder.addView(content);
         return popupWindow;
-    }
-
-    private static AnimatorSet createEnterAnimation(View view) {
-        AnimatorSet animation = new AnimatorSet();
-        animation.playTogether(
-                ObjectAnimator.ofFloat(view, View.ALPHA, 0, 1).setDuration(150));
-        return animation;
-    }
-
-    private static AnimatorSet createExitAnimation(View view, int startDelay, Animator.AnimatorListener listener) {
-        AnimatorSet animation = new AnimatorSet();
-        animation.playTogether(ObjectAnimator.ofFloat(view, View.ALPHA, 1, 0).setDuration(100));
-        animation.setStartDelay(startDelay);
-        animation.addListener(listener);
-        return animation;
     }
 
 }

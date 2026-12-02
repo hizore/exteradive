@@ -73,6 +73,7 @@ import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLoader;
+import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
@@ -595,6 +596,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
     private static Paint scrimPaint;
 
     private Runnable delayedOpenAnimationRunnable;
+    private boolean chatTransition;
 
     private boolean inBubbleMode;
 
@@ -2323,7 +2325,87 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         containerViewBack.setVisibility(View.INVISIBLE);
     }
 
+    private static final int CHAT_TRANSITION_DURATION = 235;
+
+    private void applyChatTransitionFrame(boolean open, float fraction) {
+        // Closing swaps the container references, but the chat still draws on top.
+        LayoutContainer chat = open ? containerView : containerViewBack;
+        LayoutContainer previous = open ? containerViewBack : containerView;
+        // Expressive spatial motion is lightly damped; the opacity never overshoots.
+        float spatial = ContextMenuMotion.spring(fraction, .86, 8);
+        float offset = open ? 1f - spatial : spatial;
+        float scale = lerp(1f, .96f, offset);
+        chat.setScaleX(scale);
+        chat.setScaleY(scale);
+        chat.setTranslationX(dp(32) * (LocaleController.isRTL ? -1 : 1) * offset);
+        chat.setTranslationY(dp(8) * offset);
+        if (open) {
+            chat.setAlpha(ContextMenuMotion.OPACITY_IN.getInterpolation(Math.min(1f, fraction * 1.8f)));
+            previous.setAlpha(1f - MathUtils.clamp((fraction - .2f) * 1.8f, 0f, 1f));
+        } else {
+            // Bring the previous screen in before the moving chat uncovers its edges.
+            previous.setAlpha(ContextMenuMotion.OPACITY_IN.getInterpolation(Math.min(1f, fraction * 3f)));
+            chat.setAlpha(1f - fraction * fraction * (3f - 2f * fraction));
+        }
+        if (USE_ACTIONBAR_CROSSFADE) {
+            swipeProgress = MathUtils.clamp(offset, 0f, 1f);
+            invalidateActionBars();
+        }
+    }
+
+    private void startChatTransition(boolean open) {
+        animationProgress = 0f;
+        applyChatTransitionFrame(open, 0f);
+        ValueAnimator motion = ValueAnimator.ofFloat(0f, 1f);
+        motion.setInterpolator(input -> input);
+        motion.addUpdateListener(animator -> {
+            float fraction = (float) animator.getAnimatedValue();
+            animationProgress = fraction;
+            applyChatTransitionFrame(open, fraction);
+            if (newFragment != null) {
+                newFragment.onTransitionAnimationProgress(true, fraction);
+            }
+            if (oldFragment != null) {
+                oldFragment.onTransitionAnimationProgress(false, fraction);
+            }
+        });
+        currentAnimation = new AnimatorSet();
+        currentAnimation.playTogether(motion);
+        currentAnimation.setDuration(CHAT_TRANSITION_DURATION);
+        currentAnimation.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (currentAnimation == animation) {
+                    onAnimationEndCheck(false);
+                }
+            }
+        });
+        currentAnimation.start();
+    }
+
+    private void resetChatTransition() {
+        if (!chatTransition) {
+            return;
+        }
+        chatTransition = false;
+        resetChatContainer(containerView);
+        resetChatContainer(containerViewBack);
+        swipeProgress = 0f;
+    }
+
+    private static void resetChatContainer(View view) {
+        view.setAlpha(1f);
+        view.setScaleX(1f);
+        view.setScaleY(1f);
+        view.setTranslationX(0f);
+        view.setTranslationY(0f);
+    }
+
     private void startLayoutAnimation(final boolean open, final boolean first, final boolean preview) {
+        if (first && chatTransition) {
+            startChatTransition(open);
+            return;
+        }
         if (first) {
             animationProgress = 0.0f;
             lastFrameTime = System.nanoTime() / 1000000;
@@ -2624,7 +2706,8 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         if (parentActivity.getCurrentFocus() != null && fragment.hideKeyboardOnShow() && !preview) {
             AndroidUtilities.hideKeyboard(parentActivity.getCurrentFocus());
         }
-        boolean needAnimation = preview || !forceWithoutAnimation && MessagesController.getGlobalMainSettings().getBoolean("view_animations", true);
+        boolean needAnimation = preview || !forceWithoutAnimation && (fragment instanceof ChatActivity
+                ? ContextMenuMotion.enabled() : MessagesController.getGlobalMainSettings().getBoolean("view_animations", true));
 
         final BaseFragment currentFragment = !fragmentsStack.isEmpty() ? fragmentsStack.get(fragmentsStack.size() - 1) : null;
 
@@ -2852,7 +2935,10 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     animation = fragment.onCustomTransitionAnimation(true, () -> onAnimationEndCheck(false));
                 }
                 if (animation == null) {
-                    if (USE_SPRING_ANIMATION) {
+                    chatTransition = !preview && fragment instanceof ChatActivity;
+                    if (chatTransition) {
+                        applyChatTransitionFrame(true, 0f);
+                    } else if (USE_SPRING_ANIMATION) {
                         if (preview) {
                             containerView.setAlpha(0.0f);
                             containerView.setTranslationX(0.0f);
@@ -3358,7 +3444,10 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     animation = currentFragment.onCustomTransitionAnimation(false, () -> onAnimationEndCheck(false));
                 }
                 if (animation == null) {
-                    startLayoutAnimation(false, true, inPreviewMode || transitionAnimationPreviewMode);
+                    final boolean preview = inPreviewMode || transitionAnimationPreviewMode;
+                    chatTransition = !preview && !predictiveBackInProgress && currentFragment instanceof ChatActivity
+                            && ContextMenuMotion.enabled();
+                    startLayoutAnimation(false, true, preview);
                 } else {
                     currentAnimation = animation;
                     if (Bulletin.getVisibleBulletin() != null && Bulletin.getVisibleBulletin().isShowing()) {
@@ -3879,6 +3968,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                 currentAnimation = null;
                 animatorSet.cancel();
             }
+            resetChatTransition();
             transitionAnimationInProgress = false;
             layoutToIgnore = null;
             transitionAnimationPreviewMode = false;
@@ -3912,6 +4002,11 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
 
     private void onOpenAnimationEnd() {
         if (transitionAnimationInProgress && onOpenAnimationEndRunnable != null) {
+            if (delayedOpenAnimationRunnable != null) {
+                AndroidUtilities.cancelRunOnUIThread(delayedOpenAnimationRunnable);
+                delayedOpenAnimationRunnable = null;
+            }
+            resetChatTransition();
             transitionAnimationInProgress = false;
             layoutToIgnore = null;
             transitionAnimationPreviewMode = false;

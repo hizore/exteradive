@@ -2726,8 +2726,21 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
             canvas.translate(selectorView.getX() - selectorRect.left, selectorView.getY() - selectorRect.top);
             selectorDrawable.setAlpha((int) (0xFF * selectorView.getAlpha()));
         }
+        final Path outline = getSelectorOutline(selectorView);
+        if (outline != null) {
+            final Rect bounds = selectorDrawable.getBounds();
+            canvas.translate(bounds.left, bounds.top);
+            canvas.clipPath(outline);
+            canvas.translate(-bounds.left, -bounds.top);
+        }
         drawSelector(canvas);
         canvas.restore();
+    }
+
+    /** Optional outline in row-local coordinates for a list-drawn press or highlight. */
+    @Nullable
+    protected Path getSelectorOutline(View child) {
+        return null;
     }
 
     private void drawSelector(Canvas canvas) {

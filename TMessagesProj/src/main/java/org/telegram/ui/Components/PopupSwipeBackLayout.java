@@ -25,9 +25,10 @@ import androidx.core.view.GestureDetectorCompat;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
-import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.ActionBarMenuSlider;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
+import org.telegram.ui.ActionBar.ContextMenuMotion;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 
@@ -129,6 +130,10 @@ public class PopupSwipeBackLayout extends FrameLayout {
      */
     public void addOnSwipeBackProgressListener(OnSwipeBackProgressListener onSwipeBackProgressListener) {
         onSwipeBackProgressListeners.add(onSwipeBackProgressListener);
+    }
+
+    public void removeOnSwipeBackProgressListener(OnSwipeBackProgressListener listener) {
+        onSwipeBackProgressListeners.remove(listener);
     }
 
     /**
@@ -334,11 +339,11 @@ public class PopupSwipeBackLayout extends FrameLayout {
      */
     private void animateToState(float f, float flingVal) {
         ValueAnimator val = ValueAnimator.ofFloat(transitionProgress, f).setDuration((long) (DURATION * Math.max(0.5f, Math.abs(transitionProgress - f) - Math.min(0.2f, flingVal))));
-        val.setInterpolator(CubicBezierInterpolator.DEFAULT);
-        int selectedAccount = UserConfig.selectedAccount;
+        val.setInterpolator(f > transitionProgress ? ContextMenuMotion.OPEN : ContextMenuMotion.CLOSE);
+        if (!ContextMenuMotion.enabled()) val.setDuration(0);
         notificationsLocker.lock();
         val.addUpdateListener(animation -> {
-            transitionProgress = (float) animation.getAnimatedValue();
+            transitionProgress = Utilities.clamp01((float) animation.getAnimatedValue());
             invalidateTransforms();
         });
         val.addListener(new AnimatorListenerAdapter() {

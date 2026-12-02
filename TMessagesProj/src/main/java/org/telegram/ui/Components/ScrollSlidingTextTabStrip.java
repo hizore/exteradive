@@ -15,16 +15,13 @@ import static org.telegram.messenger.AndroidUtilities.lerp;
 import android.animation.LayoutTransition;
 import android.animation.ValueAnimator;
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.os.SystemClock;
 import android.text.Layout;
 import android.text.TextUtils;
@@ -548,17 +545,14 @@ public class ScrollSlidingTextTabStrip extends HorizontalScrollView implements T
             tab.setGravity(Gravity.CENTER);
             tab.setTextAlignment(TEXT_ALIGNMENT_CENTER);
             if (material3Segments) {
-                tab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-                tab.setTypeface(AndroidUtilities.getTypeface("fonts/rmedium.ttf"));
-                tab.setIncludeFontPadding(false);
+                Material3SegmentDrawable.styleLabel(tab);
             } else {
                 tab.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
                 tab.setTypeface(AndroidUtilities.bold());
+                tab.setSingleLine();
+                tab.setMaxLines(1);
             }
-            tab.setSingleLine();
-            tab.setMaxLines(1);
-            if (material3Segments) tab.setEllipsize(TextUtils.TruncateAt.END);
-            final int sidePadding = dp(material3Segments ? 14 : 16);
+            final int sidePadding = dp(material3Segments ? Material3SegmentDrawable.LABEL_PADDING_DP : 16);
             tab.setPadding(sidePadding, 0, sidePadding, 0);
             tab.setOnClickListener(v -> {
                 scrollTo(id, tabsContainer.indexOfChild(v), v);
@@ -572,7 +566,7 @@ public class ScrollSlidingTextTabStrip extends HorizontalScrollView implements T
         text = Emoji.replaceEmoji(text, tab.getPaint().getFontMetricsInt(), false);
         tab.setText(text);
         final int textWidth = (int) Math.ceil(HintView2.measureCorrectly(text, tab.getPaint()));
-        final int tabWidth = material3Segments ? Math.max(dp(56), textWidth + 2 * dp(14)) : textWidth + dp(32);
+        final int tabWidth = material3Segments ? Math.max(dp(Material3SegmentDrawable.MIN_WIDTH_DP), textWidth + 2 * dp(Material3SegmentDrawable.LABEL_PADDING_DP)) : textWidth + dp(32);
         tabsContainer.addView(tab, LayoutHelper.createLinear(0, LayoutHelper.MATCH_PARENT));
         allTextWidth += tabWidth;
         positionToWidth.put(position, tabWidth);
@@ -680,26 +674,12 @@ public class ScrollSlidingTextTabStrip extends HorizontalScrollView implements T
 
     private void applyTabSelection(TextView tab, float progress) {
         if (material3Segments) {
-            Material3TabBackground background = (Material3TabBackground) tab.getBackground();
-            background.fill.setColor(ColorUtils.blendARGB(material3Colors.surfaceLow, material3Colors.primaryContainer, progress));
-            background.fill.setStroke(dp(1), ColorUtils.blendARGB(material3Colors.outlineVariant, material3Colors.primary, progress));
-            background.fill.setCornerRadius(AndroidUtilities.dpf2(8f + 12f * progress));
-            tab.setTextColor(ColorUtils.blendARGB(material3Colors.onSurfaceVariant, material3Colors.onPrimaryContainer, progress));
+            final int ink = ((Material3SegmentDrawable) tab.getBackground()).setSelection(progress);
+            if (tab.getCurrentTextColor() != ink) tab.setTextColor(ink);
         } else {
             final int selected = processColor(Theme.getColor(activeTextColorKey, resourcesProvider));
             final int unselected = processColor(Theme.getColor(unactiveTextColorKey, resourcesProvider));
             tab.setTextColor(ColorUtils.blendARGB(unselected, selected, progress));
-        }
-    }
-
-    private static final class Material3TabBackground extends InsetDrawable {
-        private final GradientDrawable fill;
-        private final RippleDrawable ripple;
-
-        Material3TabBackground(GradientDrawable fill) {
-            super(new RippleDrawable(ColorStateList.valueOf(Color.TRANSPARENT), fill, null), dp(2), dp(5), dp(2), dp(5));
-            this.fill = fill;
-            ripple = (RippleDrawable) getDrawable();
         }
     }
 
@@ -717,15 +697,16 @@ public class ScrollSlidingTextTabStrip extends HorizontalScrollView implements T
         for (int a = 0; a < count; a++) {
             TextView tab = (TextView) tabsContainer.getChildAt(a);
             if (material3Segments) {
-                final Material3TabBackground background;
-                if (tab.getBackground() instanceof Material3TabBackground) {
-                    background = (Material3TabBackground) tab.getBackground();
+                final Material3SegmentDrawable background;
+                if (tab.getBackground() instanceof Material3SegmentDrawable) {
+                    background = (Material3SegmentDrawable) tab.getBackground();
                 } else {
-                    background = new Material3TabBackground(new GradientDrawable());
+                    background = new Material3SegmentDrawable(2);
                     tab.setBackground(background);
-                    tab.setPadding(dp(14), 0, dp(14), 0);
+                    final int padding = dp(Material3SegmentDrawable.LABEL_PADDING_DP);
+                    tab.setPadding(padding, 0, padding, 0);
                 }
-                background.ripple.setColor(ColorStateList.valueOf(Theme.multAlpha(material3Colors.onSurface, .12f)));
+                background.setPalette(material3Colors, 255);
             } else {
                 tab.setBackground(new InsetDrawable(
                         Theme.createSelectorDrawable(Theme.multAlpha(processColor(Theme.getColor(activeTextColorKey, resourcesProvider)), .15f), Theme.RIPPLE_MASK_ROUNDRECT_6DP, dp(14)),

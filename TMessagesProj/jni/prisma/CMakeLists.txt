@@ -16,15 +16,15 @@ endif()
 
 # Build against full source overrides without changing the submodule checkout.
 set(PRISMA_CORE_DIR "${CMAKE_CURRENT_BINARY_DIR}/source")
+set(PRISMA_SOURCE_OVERRIDES Highlight.cpp Highlight.h SyntaxHighlighter.cpp)
 file(MAKE_DIRECTORY "${PRISMA_CORE_DIR}")
 foreach(source IN ITEMS Highlight.cpp Highlight.h LanguageTree.cpp LanguageTree.h
         SyntaxHighlighter.cpp SyntaxHighlighter.h TokenList.cpp TokenList.h UnicodeEscapes.h)
-    configure_file("${PRISMA_SOURCE_DIR}/libprisma/${source}"
-        "${PRISMA_CORE_DIR}/${source}" COPYONLY)
-endforeach()
-foreach(source IN ITEMS Highlight.cpp Highlight.h SyntaxHighlighter.cpp)
-    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/libprisma/${source}"
-        "${PRISMA_CORE_DIR}/${source}" COPYONLY)
+    set(input "${PRISMA_SOURCE_DIR}/libprisma/${source}")
+    if(source IN_LIST PRISMA_SOURCE_OVERRIDES)
+        set(input "${CMAKE_CURRENT_SOURCE_DIR}/libprisma/${source}")
+    endif()
+    configure_file("${input}" "${PRISMA_CORE_DIR}/${source}" COPYONLY)
 endforeach()
 
 add_library(prisma STATIC

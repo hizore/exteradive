@@ -32,6 +32,7 @@ import android.view.View;
 import android.view.animation.LinearInterpolator;
 
 import androidx.core.graphics.ColorUtils;
+import app.exteraless.appearance.Md3ChatStyle;
 import org.telegram.ui.recyclerview.ChatListItemAnimator;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -111,6 +112,7 @@ public class TextMessageEnterTransition implements MessageEnterTransitionContain
     private AnimationNotificationsLocker notificationsLocker = new AnimationNotificationsLocker();
     MessageObject.TextLayoutBlock textLayoutBlock;
     Drawable fromMessageDrawable;
+    private int fromMd3Color;
     ChatActivityEnterView enterView;
     private AnimatedEmojiSpan.EmojiGroupedSpans animatedEmojiStack;
 
@@ -415,7 +417,12 @@ public class TextMessageEnterTransition implements MessageEnterTransitionContain
         if (SharedConfig.getDevicePerformanceClass() == SharedConfig.PERFORMANCE_CLASS_HIGH) {
             MessageDrawable drawable = messageView.getCurrentBackgroundDrawable(true);
             if (drawable != null) {
-                fromMessageDrawable = drawable.getTransitionDrawable(getThemedColor(Theme.key_chat_messagePanelBackground));
+                int color = getThemedColor(Theme.key_chat_messagePanelBackground);
+                if (drawable.isMd3Bubble()) {
+                    fromMd3Color = Md3ChatStyle.tonalSurface(color, getThemedColor(Theme.key_chat_messagePanelSend), 10);
+                } else {
+                    fromMessageDrawable = drawable.getTransitionDrawable(color);
+                }
             }
         }
     }
@@ -516,20 +523,26 @@ public class TextMessageEnterTransition implements MessageEnterTransitionContain
 
             if (alphaProgress != 1f && fromMessageDrawable != null) {
                 fromMessageDrawable.setBounds((int) drawableX, (int) drawableTop, drawableRight, (int) drawableBottom);
+                fromMessageDrawable.setAlpha((int) (255 * drawable.oeOpacityFactor));
                 fromMessageDrawable.draw(canvas);
             }
 
             if (shadowDrawable != null) {
-                shadowDrawable.setAlpha((int) (255 * progressX));
+                shadowDrawable.setAlpha((int) (255 * progressX * drawable.oeOpacityFactor));
                 shadowDrawable.setBounds((int) drawableX, (int) drawableTop, drawableRight, (int) drawableBottom);
                 shadowDrawable.draw(canvas);
                 shadowDrawable.setAlpha(255);
             }
 
-            drawable.setAlpha((int) (255 * alphaProgress));
+            final boolean tintFromInput = fromMd3Color != 0 && drawable.isMd3Bubble();
+            drawable.setAlpha(tintFromInput ? 255 : (int) (255 * alphaProgress));
             drawable.setBounds((int) drawableX, (int) drawableTop, drawableRight, (int) drawableBottom);
             drawable.setDrawFullBubble(true);
-            drawable.draw(canvas);
+            if (tintFromInput && alphaProgress < 1f) {
+                drawable.drawMd3State(canvas, null, 0f, Theme.multAlpha(fromMd3Color, 1f - alphaProgress));
+            } else {
+                drawable.draw(canvas);
+            }
             drawable.setDrawFullBubble(false);
             drawable.setAlpha(255);
         }

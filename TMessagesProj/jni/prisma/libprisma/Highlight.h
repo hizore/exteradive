@@ -61,28 +61,33 @@ public:
           m_alias(alias),
           m_inside(inside) {}
 
-    std::string_view match(bool& success, size_t& pos, std::string_view text) const {
+    bool search(size_t pos, std::string_view text, size_t& start, size_t& length, size_t& lookbehindLength) const {
         boost::cmatch m;
 
         auto flags = boost::regex_constants::match_not_dot_newline;
-        auto match =
-            boost::regex_search(text.data() + pos, text.data() + text.size(), m, m_regex, flags);
-        if (match) {
-            success = true;
-            pos += m.position();
-
-            if (m_lookbehind && m[1].matched) {
-                // change the match to remove the text matched by the Prism lookbehind group
-                auto lookbehindLength = m[1].length();
-                pos += lookbehindLength;
-
-                return text.substr(pos, m[0].length() - lookbehindLength);
-            }
-
-            return text.substr(pos, m[0].length());
+        if (pos > 0) {
+            // A search at a nonzero lastIndex can still see the preceding character.
+            flags |= boost::regex_constants::match_prev_avail;
+        }
+        if (!boost::regex_search(text.data() + pos, text.data() + text.size(), m, m_regex, flags)) {
+            return false;
         }
 
-        return {};
+        start = pos + m.position();
+        length = m[0].length();
+        lookbehindLength = m_lookbehind && m[1].matched ? m[1].length() : 0;
+        return true;
+    }
+
+    std::string_view match(bool& success, size_t& pos, std::string_view text) const {
+        size_t start, length, lookbehindLength;
+        success = search(pos, text, start, length, lookbehindLength);
+        if (!success) {
+            return {};
+        }
+
+        pos = start + lookbehindLength;
+        return text.substr(pos, length - lookbehindLength);
     }
 
     bool lookbehind() const { return m_lookbehind; }

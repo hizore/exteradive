@@ -10,8 +10,10 @@ package org.telegram.ui.Components;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Paint.Style;
+import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.RippleDrawable;
 import android.util.TypedValue;
@@ -32,7 +34,10 @@ import androidx.viewpager.widget.ViewPager.OnPageChangeListener;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.ui.ActionBar.Theme;
+
+import app.exteraless.player.PlayerColors;
 
 public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.Colorable {
 
@@ -42,10 +47,24 @@ public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.
             if (tabsContainer == null) {
                 return;
             }
+            if (material3Segments) {
+                final int seed = PlayerColors.fallbackSeed(resourcesProvider);
+                final boolean dark = PlayerColors.isDark(resourcesProvider);
+                if (segmentPalette == null || segmentSeed != seed || segmentPalette.dark != dark) {
+                    segmentSeed = seed;
+                    segmentPalette = PlayerColors.fromSeed(seed, dark);
+                }
+                segmentAlpha = Math.min(Color.alpha(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider)),
+                        Color.alpha(Theme.getColor(Theme.key_chat_emojiPanelBackground, resourcesProvider)));
+            }
             for (int i = 0; i < tabsContainer.getChildCount(); ++i) {
                 final View child = tabsContainer.getChildAt(i);
-                // the tabs re-read their (glass) colors in setSelected
-                child.setSelected(child.isSelected());
+                if (material3Segments && child instanceof TextTab) {
+                    ((TextTab) child).refreshSegmentPalette();
+                } else {
+                    // Glass tabs re-read colors in setSelected.
+                    child.setSelected(child.isSelected());
+                }
             }
         } catch (Exception e) {
             FileLog.e(e);
@@ -86,11 +105,19 @@ public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.
     private int tabPadding = AndroidUtilities.dp(24);
 
     private final Theme.ResourcesProvider resourcesProvider;
+    private final boolean material3Segments;
+    private int segmentSeed, segmentAlpha;
+    private PlayerColors segmentPalette;
     private int lastScrollX = 0;
 
     public PagerSlidingTabStrip(Context context, Theme.ResourcesProvider resourcesProvider) {
+        this(context, resourcesProvider, false);
+    }
+
+    public PagerSlidingTabStrip(Context context, Theme.ResourcesProvider resourcesProvider, boolean material3Segments) {
         super(context);
         this.resourcesProvider = resourcesProvider;
+        this.material3Segments = material3Segments;
 
         setFillViewport(true);
         setWillNotDraw(false);
@@ -122,6 +149,8 @@ public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.
 
     public void notifyDataSetChanged() {
         tabsContainer.removeAllViews();
+        currentPosition = pager.getCurrentItem();
+        currentPositionOffset = 0f;
         tabCount = pager.getAdapter().getCount();
         for (int i = 0; i < tabCount; i++) {
             if (pager.getAdapter() instanceof IconTabProvider) {
@@ -136,6 +165,7 @@ public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.
             }
         }
         updateTabStyles();
+        if (material3Segments) updateColors();
         getViewTreeObserver().addOnGlobalLayoutListener(new OnGlobalLayoutListener() {
             @Override
             public void onGlobalLayout() {
@@ -193,9 +223,17 @@ public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.
 
     private void addTab(final int position, CharSequence text) {
         TextTab tab = new TextTab(getContext(), position);
-        tab.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        tab.setTypeface(AndroidUtilities.bold());
-        tab.setTextColor(getGlassIconColor(0.6f));
+        if (material3Segments) {
+            Material3SegmentDrawable.styleLabel(tab);
+            tab.setMinWidth(AndroidUtilities.dp(Material3SegmentDrawable.MIN_WIDTH_DP));
+            tab.setBackground(new Material3SegmentDrawable(2));
+            tab.segmentProgress.force(position == currentPosition);
+        } else {
+            tab.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+            tab.setTypeface(AndroidUtilities.bold());
+            tab.setTextColor(getGlassIconColor(0.6f));
+            ScaleStateListAnimator.apply(tab, .025f, 1.2f);
+        }
         tab.setFocusable(true);
         tab.setGravity(Gravity.CENTER);
 //        if (Build.VERSION.SDK_INT >= 21) {
@@ -204,7 +242,6 @@ public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.
 //            tab.setBackground(rippleDrawable);
 //        }
         tab.setText(text);
-        ScaleStateListAnimator.apply(tab, .025f, 1.2f);
         tab.setOnClickListener(v -> {
             if (pager.getAdapter() instanceof IconTabProvider) {
                 if (!((IconTabProvider) pager.getAdapter()).canScrollToTab(position)) {
@@ -226,6 +263,9 @@ public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.
             if (shouldExpand) {
                 v.setPadding(0, 0, 0, 0);
                 v.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, 1.0F));
+            } else if (material3Segments) {
+                final int padding = AndroidUtilities.dp(Material3SegmentDrawable.LABEL_PADDING_DP);
+                v.setPadding(padding, 0, padding, 0);
             } else if (pager.getAdapter() instanceof IconTabProvider) {
                 int padding = ((IconTabProvider) pager.getAdapter()).getTabPadding(i);
                 v.setPadding(padding, 0, padding, 0);
@@ -253,6 +293,15 @@ public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.
         if (child == null) {
             return;
         }
+        if (material3Segments) {
+            float center = (child.getLeft() + child.getRight()) * .5f;
+            if (position == currentPosition && currentPositionOffset > 0f) {
+                final View next = getTab(position + 1);
+                if (next != null) center = AndroidUtilities.lerp(center, (next.getLeft() + next.getRight()) * .5f, currentPositionOffset);
+            }
+            scrollTo(Math.round(center + tabsContainer.getLeft() - getWidth() * .5f), 0);
+            return;
+        }
         int newScrollX = child.getLeft() + offset;
         if (position > 0 || offset > 0) {
             newScrollX -= scrollOffset;
@@ -270,6 +319,19 @@ public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.
     protected void onDraw(@NonNull Canvas canvas) {
 
         if (isInEditMode() || tabCount == 0) {
+            super.onDraw(canvas);
+            return;
+        }
+        if (material3Segments) {
+            final float page = currentPosition + currentPositionOffset;
+            final boolean snap = currentPositionOffset != 0f || !SharedConfig.animationsEnabled();
+            for (int i = 0; i < tabCount; i++) {
+                final View tab = tabsContainer.getChildAt(i);
+                if (tab instanceof TextTab) {
+                    final TextTab textTab = (TextTab) tab;
+                    textTab.setSelectedProgress(textTab.segmentProgress.set(segmentSelection(i, page), snap));
+                }
+            }
             super.onDraw(canvas);
             return;
         }
@@ -320,6 +382,10 @@ public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.
         super.onDraw(canvas);
     }
 
+    private static float segmentSelection(int position, float page) {
+        return Math.max(0f, 1f - Math.abs(position - page));
+    }
+
     private class PageListener implements OnPageChangeListener {
 
         @Override
@@ -364,9 +430,21 @@ public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.
     }
 
     public void onSizeChanged(int paramInt1, int paramInt2, int paramInt3, int paramInt4) {
-        if (!shouldExpand) {
+        if (!shouldExpand && !material3Segments) {
             post(PagerSlidingTabStrip.this::notifyDataSetChanged);
         }
+    }
+
+    void styleSegmentAction(ImageView button) {
+        final Material3SegmentDrawable background;
+        if (button.getBackground() instanceof Material3SegmentDrawable) {
+            background = (Material3SegmentDrawable) button.getBackground();
+        } else {
+            background = new Material3SegmentDrawable(5);
+            button.setBackground(background);
+        }
+        background.setPalette(segmentPalette, segmentAlpha);
+        button.setColorFilter(background.setSelection(0f), PorterDuff.Mode.SRC_IN);
     }
 
     public void setIndicatorColor(int indicatorColor) {
@@ -456,6 +534,8 @@ public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.
     private class TextTab extends TextView {
 
         final int position;
+        final AnimatedFloat segmentProgress = material3Segments
+                ? new AnimatedFloat(PagerSlidingTabStrip.this, 220, CubicBezierInterpolator.EASE_OUT_QUINT) : null;
         public TextTab(Context context, int position) {
             super(context);
             this.position = position;
@@ -472,16 +552,24 @@ public class PagerSlidingTabStrip extends HorizontalScrollView implements Theme.
         @Override
         public void setSelected(boolean selected) {
             super.setSelected(selected);
+            if (material3Segments) return;
             Drawable background = getBackground();
             if (background != null) {
                 Theme.setSelectorDrawableColor(background, getGlassIconColor(selected ? 0.1f : 0.05f), true);
             }
 
-            setTextColor(getGlassIconColor(selected ? 0.8f : 0.6f));
+            setSelectedProgress(selected ? 1f : 0f);
+        }
+
+        void refreshSegmentPalette() {
+            ((Material3SegmentDrawable) getBackground()).setPalette(segmentPalette, segmentAlpha);
+            setSelectedProgress(segmentProgress.get());
         }
 
         public void setSelectedProgress(float progress) {
-            setTextColor(getGlassIconColor(AndroidUtilities.lerp(0.6f, 0.8f, progress)));
+            final int color = material3Segments ? ((Material3SegmentDrawable) getBackground()).setSelection(progress)
+                    : getGlassIconColor(AndroidUtilities.lerp(0.6f, 0.8f, progress));
+            if (getCurrentTextColor() != color) setTextColor(color);
         }
     }
 }

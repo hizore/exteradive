@@ -56,6 +56,7 @@ public class GroupMedia {
 
     private GroupedMessages layout;
     public final ArrayList<MediaHolder> holders = new ArrayList<>();
+    private final float[] bubbleCorners = new float[8];
 
     public int x, y;
     public int maxWidth;
@@ -234,6 +235,10 @@ public class GroupMedia {
         final int minRad = dp(4);
         final int rad = dp(SharedConfig.bubbleRadius - (SharedConfig.bubbleRadius > 2 ? 2 : 0));
         final int nearRad = Math.min(dp(3), rad);
+        final boolean md3 = cell.getMd3MediaCorners(bubbleCorners);
+        if (!md3) {
+            Arrays.fill(bubbleCorners, rad);
+        }
         for (int i = 0; i < holders.size(); ++i) {
             final MediaHolder holder = holders.get(i);
             final GroupedMessagePosition pos = layout.getPosition(holder.media);
@@ -258,19 +263,19 @@ public class GroupMedia {
 
             int tl, tr, bl, br;
 
-            tl = (pos.flags & POSITION_FLAG_TOP) != 0 && (pos.flags & POSITION_FLAG_LEFT) != 0 && !top ? rad : minRad;
-            tr = (pos.flags & POSITION_FLAG_TOP) != 0 && (pos.flags & POSITION_FLAG_RIGHT) != 0 && !top ? rad : minRad;
-            bl = (pos.flags & POSITION_FLAG_BOTTOM) != 0 && (pos.flags & POSITION_FLAG_LEFT) != 0 && !bottom ? rad : minRad;
-            br = (pos.flags & POSITION_FLAG_BOTTOM) != 0 && (pos.flags & POSITION_FLAG_RIGHT) != 0 && !bottom ? rad : minRad;
+            tl = (pos.flags & POSITION_FLAG_TOP) != 0 && (pos.flags & POSITION_FLAG_LEFT) != 0 && !top ? (int) bubbleCorners[0] : minRad;
+            tr = (pos.flags & POSITION_FLAG_TOP) != 0 && (pos.flags & POSITION_FLAG_RIGHT) != 0 && !top ? (int) bubbleCorners[2] : minRad;
+            bl = (pos.flags & POSITION_FLAG_BOTTOM) != 0 && (pos.flags & POSITION_FLAG_LEFT) != 0 && !bottom ? (int) bubbleCorners[6] : minRad;
+            br = (pos.flags & POSITION_FLAG_BOTTOM) != 0 && (pos.flags & POSITION_FLAG_RIGHT) != 0 && !bottom ? (int) bubbleCorners[4] : minRad;
 
-            if (!bottom) {
+            if (!md3 && !bottom) {
                 if (messageObject.isOutOwner()) {
                     br = minRad;
                 } else {
                     bl = minRad;
                 }
             }
-            if (!top && cell.pinnedTop) {
+            if (!md3 && !top && cell.pinnedTop) {
                 if (messageObject.isOutOwner()) {
                     tr = nearRad;
                 } else {

@@ -13,7 +13,6 @@ import org.webrtc.ContextUtils;
 import org.webrtc.VideoSink;
 
 import java.util.Arrays;
-import java.util.List;
 
 @OptIn(markerClass = UnstableApi.class)
 public final class Instance {
@@ -96,11 +95,11 @@ public final class Instance {
         instance = null;
     }
 
-    public static NativeInstance makeInstance(String version, Config config, String persistentStateFilePath, Endpoint[] endpoints, Proxy proxy, int networkType, EncryptionKey encryptionKey, VideoSink remoteSink, long videoCapturer, NativeInstance.AudioLevelsCallback audioLevelsCallback) {
+    public static NativeInstance makeInstance(String version, Config config, String persistentStateFilePath, Endpoint[] endpoints, Proxy proxy, int networkType, EncryptionKey encryptionKey, VideoSink remoteSink, long videoCapturer, NativeInstance.AudioLevelsCallback audioLevelsCallback, int audioDeviceMode, String opusDnnWeightsPath) {
         if (!"2.4.4".equals(version)) {
             ContextUtils.initialize(ApplicationLoader.applicationContext);
         }
-        instance = NativeInstance.make(version, config, persistentStateFilePath, endpoints, proxy, networkType, encryptionKey, remoteSink, videoCapturer, audioLevelsCallback);
+        instance = NativeInstance.make(version, config, persistentStateFilePath, endpoints, proxy, networkType, encryptionKey, remoteSink, videoCapturer, audioLevelsCallback, audioDeviceMode, opusDnnWeightsPath);
         setGlobalServerConfig(globalServerConfig.jsonObject.toString());
         setBufferSize(bufferSize);
         return instance;
@@ -115,10 +114,6 @@ public final class Instance {
 
     public static int getConnectionMaxLayer() {
         return 92;
-    }
-
-    public static String getVersion() {
-        return instance != null ? instance.getVersion() : null;
     }
 
     private static void checkHasDelegate() {

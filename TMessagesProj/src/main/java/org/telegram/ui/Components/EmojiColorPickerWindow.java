@@ -2,49 +2,32 @@ package org.telegram.ui.Components;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
 
-import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.util.Pair;
-import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewTreeObserver;
 import android.view.WindowManager;
-import android.widget.PopupWindow;
-
-import com.google.zxing.common.detector.MathUtils;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.CompoundEmoji;
 import org.telegram.messenger.Emoji;
-import org.telegram.messenger.FileLog;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
+import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.Theme;
 
-import java.lang.reflect.Field;
-
-public class EmojiColorPickerWindow extends PopupWindow {
-
-    private ViewTreeObserver.OnScrollChangedListener mSuperScrollListener;
-    private ViewTreeObserver mViewTreeObserver;
-
-    private static Field superListenerField;
-    private static final ViewTreeObserver.OnScrollChangedListener NOP = () -> {};
+public class EmojiColorPickerWindow extends ActionBarPopupWindow {
 
     public EmojiColorPickerView pickerView;
     private boolean isCompound;
 
     public static EmojiColorPickerWindow create(Context context, Theme.ResourcesProvider resourcesProvider) {
-        EmojiColorPickerView view = new EmojiColorPickerView(context, resourcesProvider);
-        EmojiColorPickerWindow window = new EmojiColorPickerWindow(view);
-        window.init();
-        return window;
+        return new EmojiColorPickerWindow(new EmojiColorPickerView(context, resourcesProvider));
     }
 
     private EmojiColorPickerWindow(EmojiColorPickerView view) {
@@ -53,7 +36,7 @@ public class EmojiColorPickerWindow extends PopupWindow {
 
         setOutsideTouchable(true);
         setClippingEnabled(true);
-        setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
+        setInputMethodMode(INPUT_METHOD_NOT_NEEDED);
         setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED);
         pickerView.setFocusableInTouchMode(true);
         pickerView.setOnKeyListener((v, keyCode, event) -> {
@@ -108,6 +91,8 @@ public class EmojiColorPickerWindow extends PopupWindow {
 
     public void setupArrow(int arrowX) {
         pickerView.setArrowX(arrowX);
+        pickerView.setPivotX(arrowX);
+        pickerView.setPivotY(getPopupHeight());
     }
 
     public void setEmoji(String emoji) {
@@ -373,83 +358,4 @@ public class EmojiColorPickerWindow extends PopupWindow {
         }
     }
 
-    @SuppressLint("SoonBlockedPrivateApi")
-    private void init() {
-        if (superListenerField == null) {
-            Field f = null;
-            try {
-                f = PopupWindow.class.getDeclaredField("mOnScrollChangedListener");
-                f.setAccessible(true);
-            } catch (Exception ignore) {}
-            superListenerField = f;
-        }
-        if (superListenerField != null) {
-            try {
-                mSuperScrollListener = (ViewTreeObserver.OnScrollChangedListener) superListenerField.get(this);
-                superListenerField.set(this, NOP);
-            } catch (Exception e) {
-                mSuperScrollListener = null;
-            }
-        }
-    }
-
-    private void unregisterListener() {
-        if (mSuperScrollListener != null && mViewTreeObserver != null) {
-            if (mViewTreeObserver.isAlive()) {
-                mViewTreeObserver.removeOnScrollChangedListener(mSuperScrollListener);
-            }
-            mViewTreeObserver = null;
-        }
-    }
-
-    private void registerListener(View anchor) {
-        if (mSuperScrollListener != null) {
-            ViewTreeObserver vto = (anchor.getWindowToken() != null) ? anchor.getViewTreeObserver() : null;
-            if (vto != mViewTreeObserver) {
-                if (mViewTreeObserver != null && mViewTreeObserver.isAlive()) {
-                    mViewTreeObserver.removeOnScrollChangedListener(mSuperScrollListener);
-                }
-                if ((mViewTreeObserver = vto) != null) {
-                    vto.addOnScrollChangedListener(mSuperScrollListener);
-                }
-            }
-        }
-    }
-
-    @Override
-    public void showAsDropDown(View anchor, int xoff, int yoff) {
-        try {
-            super.showAsDropDown(anchor, xoff, yoff);
-            registerListener(anchor);
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-    }
-
-    @Override
-    public void update(View anchor, int xoff, int yoff, int width, int height) {
-        super.update(anchor, xoff, yoff, width, height);
-        registerListener(anchor);
-    }
-
-    @Override
-    public void update(View anchor, int width, int height) {
-        super.update(anchor, width, height);
-        registerListener(anchor);
-    }
-
-    @Override
-    public void showAtLocation(View parent, int gravity, int x, int y) {
-        super.showAtLocation(parent, gravity, x, y);
-        unregisterListener();
-    }
-
-    @Override
-    public void dismiss() {
-        setFocusable(false);
-        try {
-            super.dismiss();
-        } catch (Exception ignore) {}
-        unregisterListener();
-    }
 }

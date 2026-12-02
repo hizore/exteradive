@@ -62,6 +62,7 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
+import org.telegram.ui.ActionBar.ContextMenuMotion;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
@@ -1571,12 +1572,8 @@ public class ItemOptions {
                     dimAnimator = null;
                 }
             });
-            if (allowMoveScrim) {
-                dimAnimator.setDuration(380);
-                dimAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
-            } else {
-                dimAnimator.setDuration(150);
-            }
+            dimAnimator.setDuration(ContextMenuMotion.enabled() ? (allowMoveScrim ? 380 : 150) : 0);
+            dimAnimator.setInterpolator(ContextMenuMotion.OPACITY_IN);
             dimAnimator.start();
         }
         if (allowMoveScrim && dimView != null) {
@@ -2069,12 +2066,8 @@ public class ItemOptions {
                 }
             }
         });
-        if (allowMoveScrim) {
-            dimAnimator.setDuration(380);
-            dimAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
-        } else {
-            dimAnimator.setDuration(150);
-        }
+        dimAnimator.setDuration(ContextMenuMotion.enabled() ? (allowMoveScrim ? 380 : ContextMenuMotion.CLOSE_DURATION) : 0);
+        dimAnimator.setInterpolator(ContextMenuMotion.CLOSE);
         dimAnimator.start();
     }
 

@@ -49,7 +49,7 @@ public class FileLoader extends BaseController {
             String str = (String) parentObject;
             if (str.startsWith("sent_")) {
                 if (sentPattern == null) {
-                    sentPattern = Pattern.compile("sent_.*_([0-9]+)_([0-9]+)_([0-9]+)_([0-9]+)");
+                    sentPattern = Pattern.compile("sent_.*_([0-9]+)_(-?[0-9]+)_([0-9]+)_([0-9]+)(_incoming)?");
                 }
                 try {
                     Matcher matcher = sentPattern.matcher(str);
@@ -59,6 +59,8 @@ public class FileLoader extends BaseController {
                         fileMeta.dialogId = Long.parseLong(matcher.group(2));
                         fileMeta.messageType = Integer.parseInt(matcher.group(3));
                         fileMeta.messageSize = Long.parseLong(matcher.group(4));
+                        // The auto-download queue also uses sent_ references to renew file references.
+                        fileMeta.outgoing = matcher.group(5) == null;
                         return fileMeta;
                     }
                 } catch (Exception e) {
@@ -72,6 +74,7 @@ public class FileLoader extends BaseController {
             fileMeta.dialogId = messageObject.getDialogId();
             fileMeta.messageType = messageObject.type;
             fileMeta.messageSize = messageObject.getSize();
+            fileMeta.outgoing = messageObject.isOut() || messageObject.isOutOwner();
             return fileMeta;
         } else if (parentObject instanceof TL_stories.StoryItem) {
             TL_stories.StoryItem storyItem = (TL_stories.StoryItem) parentObject;
