@@ -3,6 +3,7 @@ package org.telegram.ui.Components;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.TransitionDrawable;
 
 import androidx.annotation.Nullable;
 
@@ -69,6 +70,7 @@ public class ChatActivityEnterViewAnimatedIconView extends RLottieImageView {
     private static int staticResourceFor(State state) {
         switch (state) {
             case VOICE: return R.drawable.input_mic_pressed;
+            case DICTATION: return R.drawable.input_dictation;
             case VIDEO: return R.drawable.input_video_pressed;
             case STICKER: return R.drawable.msg_sticker;
             case KEYBOARD: return R.drawable.input_keyboard;
@@ -82,16 +84,21 @@ public class ChatActivityEnterViewAnimatedIconView extends RLottieImageView {
         if (animate && state == currentState) {
             return;
         }
+        final State fromState = currentState;
+        currentState = state;
+        if (state == State.DICTATION || fromState == State.DICTATION) {
+            setDictationIcon(fromState, state, animate);
+            updateContentDescription(state);
+            return;
+        }
         if (useStaticIcons()) {
-            currentState = state;
             animatingState = null;
             stopAnimation();
             setImageResource(staticResourceFor(state));
             return;
         }
-        State fromState = currentState;
-        currentState = state;
         if (!animate || fromState == null || getState(fromState, currentState) == null) {
+            animatingState = null;
             if (currentState == State.MENU) {
                 stopAnimation();
                 setImageResource(R.drawable.ic_ab_other);
@@ -123,14 +130,46 @@ public class ChatActivityEnterViewAnimatedIconView extends RLottieImageView {
                 drawable.setProgress(0, false);
             }
             drawable.setAutoRepeat(0);
-            drawable.setOnAnimationEndListener(() -> animatingState = null);
+            drawable.setOnAnimationEndListener(() -> {
+                if (animatingState == transitState) {
+                    animatingState = null;
+                }
+            });
             setAnimation(drawable);
-            AndroidUtilities.runOnUIThread(drawable::start);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (animatingState == transitState && getDrawable() == drawable) {
+                    drawable.start();
+                }
+            });
         }
 
+        updateContentDescription(state);
+    }
+
+    private void setDictationIcon(State fromState, State state, boolean animate) {
+        animatingState = null;
+        clearAnimationDrawable();
+        if (!animate || fromState == null || fromState == state) {
+            setImageResource(staticResourceFor(state));
+            return;
+        }
+        // Use only the two selected glyphs, not a frame left over from an interrupted Lottie morph.
+        final TransitionDrawable transition = new TransitionDrawable(new Drawable[]{
+                getResources().getDrawable(staticResourceFor(fromState)).mutate(),
+                getResources().getDrawable(staticResourceFor(state)).mutate()
+        });
+        transition.setCrossFadeEnabled(true);
+        setImageDrawable(transition);
+        transition.startTransition(200);
+    }
+
+    private void updateContentDescription(State state) {
         switch (state) {
             case VOICE:
                 setContentDescription(LocaleController.getString(R.string.AccDescrVoiceMessage));
+                break;
+            case DICTATION:
+                setContentDescription(LocaleController.getString(R.string.AccDescrHoldToDictate));
                 break;
             case VIDEO:
                 setContentDescription(LocaleController.getString(R.string.AccDescrVideoMessage));
@@ -233,6 +272,7 @@ public class ChatActivityEnterViewAnimatedIconView extends RLottieImageView {
 
     public enum State {
         VOICE,
+        DICTATION,
         VIDEO,
         STICKER,
         KEYBOARD,

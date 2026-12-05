@@ -210,6 +210,7 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
     private Camera2Session[] camera2Sessions = new Camera2Session[2];
     private Camera2Session camera2SessionCurrent;
     private volatile app.exteraless.camera.CameraXSession cameraXSession;
+    private float cameraXRearLensRatio = Float.NaN;
     private app.exteraless.camera.CameraXSession.CameraLifecycle camLifecycle;
     private boolean needDrawFlickerStub;
     private volatile long legacyCameraSwitchStartedNs;
@@ -370,6 +371,7 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
         zoomSlider = new app.exteraless.camera.InstantCameraZoomSlider(context, resourcesProvider);
         zoomSlider.setOpenAlpha(0f);
         zoomSlider.setOnCameraZoomChangeListener(this::onZoomSliderChanged);
+        zoomSlider.setOnRearLensChangeListener(this::selectCameraXRearLens);
         addView(zoomSlider, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
 
 
@@ -859,6 +861,7 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
         cameraReady = false;
         selectedCamera = null;
         if (!fromPaused) {
+            cameraXRearLensRatio = Float.NaN;
             int cameraMode = NaConfig.INSTANCE.getCameraInVideoMessages().Int();
             if (cameraMode != 2) {
                 isFrontface = (cameraMode == 0); // 0 = front, 1 = rear
@@ -1343,6 +1346,21 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
         }
     }
 
+    private void selectCameraXRearLens(float ratio) {
+        final app.exteraless.camera.CameraXSession session = cameraXSession;
+        if (cameraThread == null || flipAnimationInProgress || session == null || !session.canSelectRearLens(ratio)) return;
+        resetZoomOnCameraSwitch();
+        if (ratio == session.getRearLensRatio()) {
+            final float base = session.getBaseZoomRatio();
+            zoomSlider.setCameraXZoomRatio(base);
+            pinchScale = base;
+            return;
+        }
+        zoomSlider.beginCameraSwitch();
+        cameraReady = false;
+        session.selectRearLens(ratio);
+    }
+
     private void releaseCameraXSession() {
         final app.exteraless.camera.CameraXSession session = cameraXSession;
         if (session == null) {
@@ -1620,7 +1638,7 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                     final app.exteraless.camera.CameraXSession session =
                             new app.exteraless.camera.CameraXSession(camLifecycle, surfaceProvider);
                     cameraXSession = session;
-                    session.initCamera(getContext(), isFrontface, bothCameras, () -> {
+                    session.initCamera(getContext(), isFrontface, bothCameras, cameraXRearLensRatio, () -> {
                         if (cameraXSession != session) {
                             return;
                         }
@@ -1631,6 +1649,7 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                             cameraThread.flipSurfaces();
                         }
                         bothCameras = dual;
+                        if (!isFrontface && session.isReady()) cameraXRearLensRatio = session.getRearLensRatio();
                         if (cameraThread != null) {
                             cameraThread.setOrientation();
                         }
@@ -1933,6 +1952,9 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 }
                 finish();
                 return false;
+            }
+            if (useCameraX && app.exteraless.chats.ChatsConfig.extendedFramesPerSecond.Bool()) {
+                EGL14.eglSwapInterval(EGL14.eglGetCurrentDisplay(), 0);
             }
 
             updateScale();
@@ -2501,11 +2523,9 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
         private static final int IFRAME_INTERVAL = 1;
 
         /**
-         * Реальная частота кадров для энкодера. Перенос из exteraGram 12.9.0,
-         * InstantCameraView.java:2429: 60 отдаётся только если драйвер подтвердил
-         * расширенный диапазон, иначе кадры снимутся в 60, а запишутся как 30.
+         * Configure once for the fastest requested input; the first lens may run at 30 fps
+         * and a later lens at 60. The MP4 timeline always uses the frames' timestamps.
          */
-        /** Частота, с которой энкодер реально настроен: она же уходит в VideoEditedInfo. */
         private int encoderFrameRate = FRAME_RATE;
 
         private int resolveEncoderFrameRate() {
@@ -2513,8 +2533,7 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 return FRAME_RATE;
             }
             if (useCameraX) {
-                final app.exteraless.camera.CameraXSession session = cameraXSession;
-                return session != null ? session.getRecordingFrameRate() : FRAME_RATE;
+                return 60;
             }
             if (useCamera2) {
                 final Camera2Session session = camera2SessionCurrent;
@@ -2782,7 +2801,8 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
             handler.sendMessage(handler.obtainMessage(MSG_RESUME_RECORDING));
         }
 
-        long prevTimestamp;
+        private long prevTimestamp;
+        private Integer prevInputCameraId;
         public void frameAvailable(SurfaceTexture st, Integer cameraId, long timestampInternal) {
             synchronized (sync) {
                 if (!ready) {
@@ -2812,7 +2832,9 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 }
                 timestamp -= cameraClockOffsetNs;
             }
+            if (timestamp == prevTimestamp && cameraId.equals(prevInputCameraId)) return;
             prevTimestamp = timestamp;
+            prevInputCameraId = cameraId;
             handler.removeMessages(MSG_VIDEOFRAME_AVAILABLE);
             handler.sendMessage(handler.obtainMessage(MSG_VIDEOFRAME_AVAILABLE, (int) (timestamp >> 32), (int) timestamp, cameraId));
         }
@@ -3546,20 +3568,16 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 audioEncoder.configure(audioFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                 audioEncoder.start();
 
-                videoEncoder = MediaCodec.createEncoderByType(VIDEO_MIME_TYPE);
                 firstEncode = true;
-
-                MediaFormat format = MediaFormat.createVideoFormat(VIDEO_MIME_TYPE, videoWidth, videoHeight);
-
-                format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-                format.setInteger(MediaFormat.KEY_BIT_RATE, videoBitrate);
-                encoderFrameRate = resolveEncoderFrameRate();
-                format.setInteger(MediaFormat.KEY_FRAME_RATE, encoderFrameRate);
-                format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, IFRAME_INTERVAL);
-
-                videoEncoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-                surface = videoEncoder.createInputSurface();
-                videoEncoder.start();
+                if (!fromPause) encoderFrameRate = resolveEncoderFrameRate();
+                try {
+                    openVideoEncoder();
+                } catch (IOException | RuntimeException e) {
+                    if (fromPause || encoderFrameRate == FRAME_RATE) throw e;
+                    FileLog.e(e);
+                    encoderFrameRate = FRAME_RATE;
+                    openVideoEncoder();
+                }
 
                 if (!fromPause) {
                     boolean isSdCard = ImageLoader.isSdCardPath(videoFile);
@@ -3666,6 +3684,27 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 throw new RuntimeException("eglMakeCurrent failed");
             }
             renderer.onEncoderSurfaceCreated(videoWidth, videoHeight);
+        }
+
+        private void openVideoEncoder() throws IOException {
+            MediaFormat format = MediaFormat.createVideoFormat(VIDEO_MIME_TYPE, videoWidth, videoHeight);
+            format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+            format.setInteger(MediaFormat.KEY_BIT_RATE, videoBitrate);
+            format.setInteger(MediaFormat.KEY_FRAME_RATE, encoderFrameRate);
+            format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, IFRAME_INTERVAL);
+            MediaCodec codec = MediaCodec.createEncoderByType(VIDEO_MIME_TYPE);
+            Surface input = null;
+            try {
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                input = codec.createInputSurface();
+                codec.start();
+                surface = input;
+                videoEncoder = codec;
+            } catch (RuntimeException e) {
+                if (input != null) input.release();
+                codec.release();
+                throw e;
+            }
         }
 
         public Surface getInputSurface() {

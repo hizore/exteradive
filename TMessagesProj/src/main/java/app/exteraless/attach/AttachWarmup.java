@@ -11,12 +11,16 @@ import android.os.Process;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DispatchQueue;
+import org.telegram.messenger.GalleryPhotoPool;
 import org.telegram.messenger.ImageLoader;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.MediaController;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.ChatAttachAlertPhotoLayout;
+import org.telegram.utils.gallery.GalleryAlbum;
+import org.telegram.utils.gallery.GallerySnapshot;
+import org.telegram.utils.gallery.GalleryStore;
 
 import java.util.ArrayList;
 
@@ -28,9 +32,12 @@ public final class AttachWarmup {
     private final ChatActivity chat;
     private final Runnable enqueueIdle = this::enqueueIdle;
     private final MessageQueue.IdleHandler idle = this::onIdle;
-    private boolean scheduled, idleQueued, opening, pressed, initialQuery;
-    private CancellationSignal session, albumScan, refresh;
-    private MediaController.RecentGallery firstPage;
+    private boolean scheduled, idleQueued, opening, pressed, waitingForGallery;
+    private final GalleryStore.Listener galleryListener = (previous, current, prepared, guids) -> {
+        stopWaitingForGallery();
+        if (!opening && canContinue()) warm(current.allMedia);
+    };
+    private CancellationSignal session;
     private ArrayList<MediaController.PhotoEntry> thumbs;
     private int nextThumb, thumbPx, budget;
 
@@ -57,7 +64,7 @@ public final class AttachWarmup {
 
     private boolean onIdle() {
         idleQueued = false;
-        if (chat.canPrepareAttachPicker() && chat.isAttachPickerIdle() && eligible()) start(false);
+        if (chat.canPrepareAttachPicker() && chat.isAttachPickerIdle() && eligible()) start();
         return false;
     }
 
@@ -84,16 +91,15 @@ public final class AttachWarmup {
         }
         pressed = true;
         if (session == null) {
-            start(false);
-        } else if (!initialQuery && thumbs == null) {
+            start();
+        } else if (!waitingForGallery && thumbs == null) {
             // An idle chat can outlive the cache entries. Fill any misses again on touch down.
-            MediaController.AlbumEntry album = MediaController.allMediaAlbumEntry;
-            if (album == null && firstPage != null) album = firstPage.album;
-            if (album != null) warm(album);
+            final GallerySnapshot snapshot = GalleryStore.getInstance().snapshot();
+            if (snapshot != null) warm(snapshot.allMedia);
         }
     }
 
-    /** A real open can still use the bounded query on a low-RAM phone, without any speculation. */
+    /** A real open loads the gallery even on low-RAM phones where speculative work is disabled. */
     public void onOpen() {
         clearDelay();
         if (!MediaController.hasGalleryAccess(chat.getParentActivity())) {
@@ -101,43 +107,23 @@ public final class AttachWarmup {
             return;
         }
         opening = pressed = true;
-        if (session == null) start(true);
-        if (!initialQuery) {
-            MediaController.ensureGalleryPhotosAlbumsLoaded();
-            refresh();
-        }
+        stopWaitingForGallery();
+        GalleryStore.getInstance().load(0);
     }
 
-    private void start(boolean onDemand) {
+    private void start() {
         final CancellationSignal token = session = new CancellationSignal();
-        // Start storage I/O before constructing the sheet. Never run init() here: it clears
-        // camera captures, selected photo edits and the caption, and needs current chat restrictions.
-        if (MediaController.getGalleryWatermark() == null) {
-            initialQuery = true;
-            worker().postToFrontRunnable(() -> {
-                MediaController.RecentGallery result = MediaController.queryRecentGallery(null, token);
-                AndroidUtilities.runOnUIThread(() -> {
-                    if (token != session) return;
-                    initialQuery = false;
-                    if (!canContinue()) return;
-                    firstPage = result;
-                    if (result != null) {
-                        chat.chatAttachAlert.getPhotoLayout().setRecentGallery(result);
-                        if (!onDemand) warm(result.album);
-                    }
-                    if (opening && (result != null || MediaController.getGalleryWatermark() != null)) refresh();
-                    // Each concurrent ContentResolver query needs its own cancellation signal.
-                    if (opening) MediaController.ensureGalleryPhotosAlbumsLoaded();
-                    else MediaController.preloadGalleryPhotosAlbums(albumScan = new CancellationSignal());
-                });
-            });
-        } else if (!onDemand && MediaController.allMediaAlbumEntry != null) {
-            warm(MediaController.allMediaAlbumEntry);
+        final GalleryStore store = GalleryStore.getInstance();
+        final GallerySnapshot snapshot = store.snapshot();
+        if (snapshot == null) {
+            waitingForGallery = true;
+            store.addListener(galleryListener);
+            store.load(0);
         }
-        if (!onDemand) {
-            chat.prepareAttachPicker();
-            if (chat.chatAttachAlert != null) chat.chatAttachAlert.getPhotoLayout().prepareCameraPlaceholder(token);
-        }
+        // Never call init() here: it clears existing selections, captions, and camera captures.
+        chat.prepareAttachPicker();
+        if (chat.chatAttachAlert != null) chat.chatAttachAlert.getPhotoLayout().prepareCameraPlaceholder(token);
+        if (snapshot != null) warm(snapshot.allMedia);
     }
 
     private boolean canContinue() {
@@ -148,34 +134,22 @@ public final class AttachWarmup {
         return false;
     }
 
-    private void refresh() {
-        MediaController.GalleryWatermark full = MediaController.getGalleryWatermark();
-        // If a full scan exists, query relative to it. A newer bounded page is not an inventory
-        // of all rows inserted since that scan, especially for imports with old modification dates.
-        MediaController.GalleryWatermark after = full != null ? full : firstPage == null ? null : firstPage.watermark;
-        if (refresh != null) refresh.cancel();
-        final CancellationSignal query = refresh = new CancellationSignal();
-        worker().postToFrontRunnable(() -> {
-            MediaController.RecentGallery fresh = MediaController.queryRecentGallery(after, query);
-            AndroidUtilities.runOnUIThread(() -> {
-                if (refresh != query || !canContinue()) return;
-                refresh = null;
-                if (fresh == null) {
-                    MediaController.loadGalleryPhotosAlbums(0);
-                } else {
-                    chat.chatAttachAlert.getPhotoLayout().setFreshGallery(fresh);
-                }
-            });
-        });
+    private void stopWaitingForGallery() {
+        if (waitingForGallery) {
+            waitingForGallery = false;
+            GalleryStore.getInstance().removeListener(galleryListener);
+        }
     }
 
-    private void warm(MediaController.AlbumEntry album) {
-        if (album.photos.isEmpty()) return;
-        int count = Math.min(album.photos.size(), ChatAttachAlertPhotoLayout.gridColumns() * 8);
+    private void warm(GalleryAlbum album) {
+        if (album == null || album.items.length == 0) return;
+        int count = Math.min(album.items.length, ChatAttachAlertPhotoLayout.gridColumns() * 8);
         budget = ImageLoader.getInstance().galleryWarmupBudget();
         thumbPx = Math.min(ChatAttachAlertPhotoLayout.gridItemSize(chat.getFragmentView().getWidth()), (int) Math.sqrt(budget / (4 * count)));
         if (thumbPx < AndroidUtilities.dp(48)) return;
-        thumbs = new ArrayList<>(album.photos.subList(0, count));
+        thumbs = new ArrayList<>(count);
+        GalleryPhotoPool pool = new GalleryPhotoPool();
+        for (int i = 0; i < count; i++) thumbs.add(pool.get(album.items[i]));
         nextThumb = 0;
         warmNext();
     }
@@ -214,11 +188,9 @@ public final class AttachWarmup {
     public void cancel() {
         clearDelay();
         if (session != null) session.cancel();
-        if (albumScan != null) MediaController.cancelGalleryPreload(albumScan);
-        if (refresh != null) refresh.cancel();
-        session = albumScan = refresh = null;
-        initialQuery = opening = pressed = false;
+        stopWaitingForGallery();
+        session = null;
+        opening = pressed = false;
         thumbs = null;
-        firstPage = null;
     }
 }

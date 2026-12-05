@@ -25,7 +25,8 @@ import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
-import org.telegram.utils.camera.roundvideo.RoundVideoSession;
+import org.telegram.ui.Components.RoundVideoSettings;
+import org.telegram.utils.recorder.round.RoundVideoSession;
 
 /** Configures round-video recording. */
 public class RoundVideoSettingsActivity extends BaseFragment {
@@ -127,7 +128,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
             showChoice(
                     R.string.RoundVideoFrameRate,
                     new CharSequence[]{"30 FPS", "60 FPS"},
-                    index -> SharedSettings.roundVideoFrameRate.set(index == 0
+                    index -> RoundVideoSettings.setFrameRate(index == 0
                             ? RoundVideoSession.FrameRate.FPS_30
                             : RoundVideoSession.FrameRate.FPS_60)
             );
@@ -255,7 +256,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                 } else if (position == ROW_FRAME_RATE) {
                     cell.setTextAndValue(
                             LocaleController.getString(R.string.RoundVideoFrameRate),
-                            SharedSettings.roundVideoFrameRate.get().getValue() + " FPS",
+                            RoundVideoSettings.getFrameRate().getValue() + " FPS",
                             true
                     );
                 } else {
@@ -268,7 +269,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
             } else {
                 TextInfoPrivacyCell cell = (TextInfoPrivacyCell) holder.itemView;
                 cell.setText(position == ROW_GENERAL_INFO
-                        ? LocaleController.getString(R.string.RoundVideoGeneralInfo)
+                        ? LocaleController.getString(R.string.RoundVideoPerLensFpsInfo)
                         : LocaleController.getString(R.string.RoundVideoCompositionInfo));
             }
         }

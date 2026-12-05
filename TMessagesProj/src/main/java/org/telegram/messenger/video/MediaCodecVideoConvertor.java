@@ -536,6 +536,11 @@ public class MediaCodecVideoConvertor {
                                         false
                                 );
                             }
+                            if (isRound && cropState != null && cropState.useMatrix != null) {
+                                // Gallery-to-round maps unrotated source pixels. Let its crop matrix
+                                // apply the rotation instead of also rotating the decoder's Surface.
+                                videoFormat.setInteger(MediaFormat.KEY_ROTATION, 0);
+                            }
                             decoder = getDecoderByFormat(videoFormat);
                             if (!legacyCodecSetup) {
                                 setDecoderOperatingRate(videoFormat);

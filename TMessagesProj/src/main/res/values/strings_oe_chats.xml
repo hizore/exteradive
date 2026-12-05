@@ -28,7 +28,7 @@
     <string name="OEChatsCameraTypeTelegram">Telegram (new)</string>
     <string name="OEChatsCameraMirrorMode">Mirror Mode</string>
     <string name="OEChatsStartWithWideAngle">Start with Wide Angle</string>
-    <string name="OEChatsExtendedFps">Extended FPS Range</string>
+    <string name="OEChatsExtendedFps">60 FPS for video messages</string>
     <string name="OEChatsZoomSlider">Zoom Slider</string>
     <string name="OEChatsZoomSliderInfo">Show the zoom control under the video message camera.</string>
     <string name="OEChatsStaticZoom">Static Zoom</string>

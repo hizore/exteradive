@@ -27,7 +27,9 @@
     <string name="OEChatsCameraTypeTelegram">Telegram (новый)</string>
     <string name="OEChatsCameraMirrorMode">Зеркальный режим</string>
     <string name="OEChatsStartWithWideAngle">Начинать с широкоугольной</string>
-    <string name="OEChatsExtendedFps">Расширенный диапазон FPS</string>
+    <string name="OEChatsExtendedFps">60 кадров/с для видеокружков</string>
+    <string name="RoundVideoPerLensFpsInfo">Режим 60 кадров/с выбирается отдельно для каждого объектива. Если объектив или режим съёмки не поддерживает его, запись продолжится с доступной частотой.</string>
+    <string name="RoundVideoSwitchRearLens">Выбрать задний объектив %1$s</string>
     <string name="OEChatsZoomSlider">Плашка зума</string>
     <string name="OEChatsZoomSliderInfo">Показывать управление зумом под камерой видеосообщений.</string>
     <string name="OEChatsStaticZoom">Статичный зум</string>

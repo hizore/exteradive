@@ -16,6 +16,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
+import org.telegram.ui.Components.VideoPlayer;
 
 import java.io.File;
 import java.io.IOException;
@@ -36,7 +37,9 @@ public final class RoundVideoSession {
         /** 480 x 480 output. */
         P480(480),
         /** 360 x 360 output. */
-        P360(360);
+        P360(360),
+        /** The fork's standard 512 x 512 round-video output. */
+        P512(512);
 
         private final int size;
 
@@ -72,7 +75,7 @@ public final class RoundVideoSession {
     public enum FrameRate {
         /** Records at 30 frames per second. */
         FPS_30(30),
-        /** Requests 60 fps through regular AE ranges and falls back when either camera lacks it. */
+        /** Requests 60 fps on each lens that supports it in a regular Camera2 session. */
         FPS_60(60);
 
         private final int value;
@@ -219,6 +222,9 @@ public final class RoundVideoSession {
         private int videoBitrate;
         private long maximumDurationMs = DEFAULT_MAXIMUM_DURATION_MS;
         private boolean compositionEnabled = true;
+        private boolean startWithWideAngle;
+        private boolean concurrentSwitching = true;
+        private boolean appendOnlyOutput;
         private Listener listener;
         private OutputListener outputListener;
         private ScreenFlashController screenFlashController;
@@ -232,6 +238,18 @@ public final class RoundVideoSession {
         /** Sets the camera opened for the first recording segment. */
         public @NonNull Builder setInitialFacing(@NonNull CameraFacing facing) {
             initialFacing = facing;
+            return this;
+        }
+
+        /** Uses the widest exposed rear lens on the first switch to rear. */
+        public @NonNull Builder setStartWithWideAngle(boolean enabled) {
+            startWithWideAngle = enabled;
+            return this;
+        }
+
+        /** Allows a concurrent front/rear pair when the chosen capture mode supports it. */
+        public @NonNull Builder setConcurrentSwitching(boolean enabled) {
+            concurrentSwitching = enabled;
             return this;
         }
 
@@ -268,6 +286,17 @@ public final class RoundVideoSession {
         /** Enables the circular blur, dimming and Telegram overlays. */
         public @NonNull Builder setCompositionEnabled(boolean enabled) {
             compositionEnabled = enabled;
+            return this;
+        }
+
+        /**
+         * Makes every byte reported to the output listener final: the MP4 data is split into
+         * closed mdat boxes instead of one box whose header is patched when the file finishes.
+         * Needed only for an encrypted upload, which cannot re-send the first part; many small
+         * mdat boxes make streaming players read the whole file before they reach the moov box.
+         */
+        public @NonNull Builder setAppendOnlyOutput(boolean enabled) {
+            appendOnlyOutput = enabled;
             return this;
         }
 
@@ -404,6 +433,8 @@ public final class RoundVideoSession {
         private final FrameRate activeFrameRate;
         private final FlashType flashType;
         private final float maximumZoomRatio;
+        private final float[] rearLensRatios;
+        private final float rearLensRatio;
 
         private CameraCapabilities(
                 CameraFacing requestedFacing,
@@ -413,7 +444,9 @@ public final class RoundVideoSession {
                 FrameRate requestedFrameRate,
                 FrameRate activeFrameRate,
                 FlashType flashType,
-                float maximumZoomRatio
+                float maximumZoomRatio,
+                float[] rearLensRatios,
+                float rearLensRatio
         ) {
             this.requestedFacing = requestedFacing;
             this.activeFacing = activeFacing;
@@ -423,6 +456,8 @@ public final class RoundVideoSession {
             this.activeFrameRate = activeFrameRate;
             this.flashType = flashType;
             this.maximumZoomRatio = maximumZoomRatio;
+            this.rearLensRatios = rearLensRatios;
+            this.rearLensRatio = rearLensRatio;
         }
 
         /** Returns the camera requested for the current or next segment. */
@@ -451,6 +486,10 @@ public final class RoundVideoSession {
 
         /** Returns whether the configured camera supports zoom. */
         public boolean isZoomSupported() { return maximumZoomRatio > 1f; }
+
+        public float[] getRearLensRatios() { return rearLensRatios.clone(); }
+
+        public float getRearLensRatio() { return rearLensRatio; }
     }
 
     /** Immutable description of the completed output file. */
@@ -517,6 +556,7 @@ public final class RoundVideoSession {
     private final CameraResolution requestedCameraResolution;
     private final FrameRate requestedFrameRate;
     private final boolean compositionEnabled;
+    private final boolean appendOnlyOutput;
     private final long maximumDurationMs;
 
     private State state = State.IDLE;
@@ -530,6 +570,8 @@ public final class RoundVideoSession {
     private boolean flashEnabled;
     private boolean screenFlashEnabled;
     private boolean cameraSwitching;
+    private float[] rearLensRatios = new float[0];
+    private float rearLensRatio = 1f;
     private boolean previewPlaying;
     private boolean finishAfterCameraStops;
     private boolean finishWithAudio;
@@ -590,6 +632,7 @@ public final class RoundVideoSession {
         requestedFrameRate = builder.frameRate;
         maximumDurationMs = builder.maximumDurationMs;
         compositionEnabled = builder.compositionEnabled;
+        appendOnlyOutput = builder.appendOnlyOutput;
         listener = builder.listener;
         outputListener = builder.outputListener;
         screenFlashController = builder.screenFlashController;
@@ -601,6 +644,7 @@ public final class RoundVideoSession {
                 + ", cameraMode=" + requestedCameraResolution
                 + ", fps=" + requestedFrameRate.getValue()
                 + ", composition=" + compositionEnabled
+                + ", appendOnlyOutput=" + appendOnlyOutput
                 + ", facing=" + requestedFacing
                 + ", maxDurationMs=" + maximumDurationMs);
         cameraController = new RoundVideoCameraController(
@@ -611,6 +655,8 @@ public final class RoundVideoSession {
                 requestedCameraResolution,
                 requestedFrameRate,
                 compositionEnabled,
+                builder.startWithWideAngle,
+                builder.concurrentSwitching,
                 diagnostics,
                 cameraCallback
         );
@@ -741,6 +787,17 @@ public final class RoundVideoSession {
         notifyCapabilities();
         notifyState();
         return true;
+    }
+
+    /** Selects an exposed rear lens without creating a new recording segment. */
+    @MainThread
+    public boolean selectRearLens(float ratio) {
+        requireMainThread();
+        if (state != State.RECORDING || cameraSwitching || activeFacing != CameraFacing.BACK) return false;
+        for (float available : rearLensRatios) {
+            if (available == ratio) return ratio == rearLensRatio ? setZoom(0f) : cameraController.selectRearLens(ratio);
+        }
+        return false;
     }
 
     /** Applies normalized camera zoom in the inclusive range from zero to one. */
@@ -883,6 +940,13 @@ public final class RoundVideoSession {
         return activeFrameRate;
     }
 
+    /** Returns the stable encoder rate for editing; the recorded samples retain their own PTS. */
+    public int getOutputFrameRate() {
+        RoundVideoMp4Writer currentWriter = writer;
+        int rate = currentWriter == null ? 0 : currentWriter.getEncoderFrameRate();
+        return rate > 0 ? rate : requestedFrameRate.getValue();
+    }
+
     /** Returns the current recording duration, including the active segment. */
     @MainThread
     public long getRecordedDurationMs() {
@@ -912,8 +976,11 @@ public final class RoundVideoSession {
                 @Override
                 public void onCameraSwitchStarted(@NonNull CameraFacing facing) {
                     mainHandler.post(() -> {
+                        if (state != State.RECORDING && state != State.STARTING) return;
                         cameraSwitchCount++;
                         cameraSwitching = true;
+                        zoomProgress = 0f;
+                        flashEnabled = false;
                         diagnostics.log("camera switch started: target=" + facing);
                         listener.onCameraSwitchStarted(facing);
                         notifyState();
@@ -950,6 +1017,8 @@ public final class RoundVideoSession {
         activeCameraResolution = info.cameraResolution;
         activeFrameRate = info.frameRate;
         maximumZoomRatio = info.maximumZoomRatio;
+        rearLensRatios = info.rearLensRatios;
+        rearLensRatio = info.rearLensRatio;
         flashType = info.facing == CameraFacing.FRONT
                 ? screenFlashController == null ? FlashType.NONE : FlashType.SCREEN
                 : info.torchAvailable ? FlashType.TORCH : FlashType.NONE;
@@ -1045,7 +1114,7 @@ public final class RoundVideoSession {
         trimEndMs = recordedDurationMs;
         previewView.setSurfaceTextureListener(null);
         previewView.setTransform(identityPreviewTransform);
-        player = new ExoPlayer.Builder(context).build();
+        player = VideoPlayer.withSteadyPositionUpdates(new ExoPlayer.Builder(context)).build();
         player.setVideoTextureView(previewView);
         player.setMediaItem(MediaItem.fromUri(Uri.fromFile(previewFile)));
         player.setRepeatMode(Player.REPEAT_MODE_OFF);
@@ -1350,6 +1419,7 @@ public final class RoundVideoSession {
                     file,
                     outputResolution.getSize(),
                     includeAudio,
+                    appendOnlyOutput,
                     diagnostics,
                     availableSize -> {
                         synchronized (outputLock) {
@@ -1434,7 +1504,9 @@ public final class RoundVideoSession {
                 requestedFrameRate,
                 activeFrameRate,
                 flashType,
-                maximumZoomRatio
+                maximumZoomRatio,
+                rearLensRatios,
+                rearLensRatio
         ));
     }
 

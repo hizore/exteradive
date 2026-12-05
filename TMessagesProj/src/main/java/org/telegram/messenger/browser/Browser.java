@@ -26,7 +26,6 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.CustomTabsCopyReceiver;
-import org.telegram.messenger.FeedReports;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
@@ -375,7 +374,6 @@ public class Browser {
         if (context == null || uri == null) {
             return;
         }
-        FeedReports.pendingLink.opened(uri.toString()); // a chat's open_link, sent at the open
         if (!keepWebAuthTokens) {
             uri = withoutWebAuthTokens(uri);
         }
@@ -422,7 +420,6 @@ public class Browser {
                                 }
                             }
                         }
-                        FeedReports.instantViewAnswered(finalUri.toString(), ok); // News's open_iv of this link: a fallback is external
                         if (!ok) {
                             openUrl(context, finalUri, allowCustom, false);
                         }
@@ -562,7 +559,6 @@ public class Browser {
     }
 
     public static boolean openInTelegramBrowser(Context context, String url, Browser.Progress progress) {
-        FeedReports.pendingLink.opened(url); // a chat's open_link, sent at the open
         if (LaunchActivity.instance != null) {
             BottomSheetTabs tabs = LaunchActivity.instance.getBottomSheetTabs();
             if (tabs != null && tabs.tryReopenTab(url) != null) {
@@ -587,7 +583,6 @@ public class Browser {
     }
     public static boolean openInExternalBrowser(Context context, String url, boolean allowIntent, String browser) {
         if (url == null) return false;
-        FeedReports.pendingLink.opened(url); // a chat's open_link, sent at the open
         try {
             Uri uri = Uri.parse(url);
             final boolean isIntentScheme = uri.getScheme() != null && uri.getScheme().equalsIgnoreCase("intent");

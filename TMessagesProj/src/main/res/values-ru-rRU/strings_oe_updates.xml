@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="OEUpdates">Обновления</string>
+    <string name="OEUpdateAutoCheck">Проверять автоматически</string>
+    <string name="OEUpdateChecking">Проверяем релизы на GitHub…</string>
+    <string name="OEUpdateNoNewer">На GitHub нет более нового стабильного релиза.</string>
+    <string name="OEUpdateNewVersion">Новая версия</string>
+    <string name="OEUpdateCurrentVersion">Установлено</string>
+    <string name="OEUpdateTargetVersion">Доступно</string>
+    <string name="OEUpdateBuildLabel">Сборка %1$d</string>
+    <string name="OEUpdateWhatsNew">Что нового</string>
+    <string name="OEUpdateNoReleaseNotes">Нет описания изменений.</string>
+    <string name="OEUpdateReleaseInfo">GitHub Releases · %1$s · %2$s</string>
+    <string name="OEUpdateDownload">Скачать</string>
+    <string name="OEUpdateReady">Готово к установке</string>
+    <string name="OEUpdateVerifying">Проверяем APK…</string>
+    <string name="OEUpdateInstallApk">Установить</string>
+    <string name="OEUpdateSystemInstaller">Android попросит подтвердить установку.</string>
+    <string name="OEUpdateUpToDate">Обновлений нет</string>
+    <string name="OEUpdateIssue">Не удалось обновить</string>
+    <string name="OEUpdatePermissionTitle">Разрешение на установку</string>
+    <string name="OEUpdateUnsupportedBuild">Обновления в приложении доступны только для отдельных сборок ARMv7 и ARM64.</string>
+    <string name="OEUpdateMissingAsset">В последнем релизе на GitHub нет APK для %1$s.</string>
+    <string name="OEUpdateInvalidApk">APK не прошёл проверку и не будет установлен.</string>
+    <string name="OEUpdatePermissionNeeded">Чтобы продолжить обновление, разрешите ExteraDive устанавливать приложения в настройках Android.</string>
+    <string name="OEUpdateInstallerFailed">Не удалось открыть установщик Android или его настройки.</string>
+</resources>

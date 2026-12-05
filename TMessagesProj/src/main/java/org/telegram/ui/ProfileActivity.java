@@ -218,6 +218,8 @@ import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Cells.TextDetailCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.UserCell;
+import org.telegram.ui.Dictation.DictationAsr;
+import org.telegram.ui.Dictation.SpeechSettingsActivity;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.AnimatedColor;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
@@ -276,9 +278,10 @@ import org.telegram.ui.Components.ProfileGalleryView;
 import org.telegram.ui.Components.ProfileGooeyView;
 import org.telegram.ui.Components.ProfileMusicView;
 import app.exteraless.appearance.GlassMenuHelper;
-import app.exteraless.appearance.ProfileBackdrop;
 import app.exteraless.appearance.GradientColorSheet;
 import app.exteraless.appearance.GradientStops;
+import app.exteraless.appearance.ProfileAvatarPalette;
+import app.exteraless.appearance.ProfileBackdrop;
 import app.exteraless.player.PlayerColors;
 import app.exteraless.components.ProfileMusicCard;
 import app.exteraless.player.Md3Player;
@@ -532,6 +535,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private int actionBarBackgroundColor;
     private TopView topView;
     private GradientStops profileGradient = GradientStops.AUTO;
+    private GradientStops avatarProfileGradient = GradientStops.AUTO;
     private long userId;
     private long chatId;
     private long topicId;
@@ -1307,12 +1311,40 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     }
 
     public int getProfilePaletteSeed() {
-        return profileGradient.seed() != 0 ? profileGradient.seed() : automaticProfileSeed();
+        final int seed = effectiveProfileGradient().seed();
+        return seed != 0 ? seed : fallbackProfileSeed();
     }
 
-    private int automaticProfileSeed() {
+    private GradientStops effectiveProfileGradient() {
+        return profileGradient.seed() != 0 ? profileGradient : avatarProfileGradient;
+    }
+
+    private int fallbackProfileSeed() {
         return peerColor != null ? peerColor.getBgColor1(Theme.isCurrentThemeDark())
                 : AvatarDrawable.getProfileColorForId(getDialogId(), getResourceProvider());
+    }
+
+    private static Bitmap getAvatarStillBitmap(Drawable drawable) {
+        if (!(drawable instanceof BitmapDrawable) || drawable instanceof AnimatedFileDrawable || drawable instanceof RLottieDrawable) return null;
+        final Bitmap bitmap = ((BitmapDrawable) drawable).getBitmap();
+        return bitmap == null || bitmap.isRecycled() || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bitmap.getConfig() == Bitmap.Config.HARDWARE) ? null : bitmap;
+    }
+
+    private void updateAvatarProfileGradient(ImageReceiver receiver) {
+        if (isFinished || isTopic || avatarImage == null || avatarImage.getImageReceiver() != receiver) return;
+        final GradientStops next;
+        if (receiver.getDrawable() instanceof VectorAvatarThumbDrawable vector) {
+            next = GradientStops.fromAvatarColors(vector.gradientTools.getAverageColor(), 0, LocaleController.isRTL);
+        } else {
+            // Use the loaded photo or poster, not a changing frame from a video avatar.
+            Bitmap bitmap = getAvatarStillBitmap(receiver.getImageDrawable());
+            if (bitmap == null) bitmap = getAvatarStillBitmap(receiver.getThumb());
+            if (bitmap == null) bitmap = getAvatarStillBitmap(receiver.getStaticThumb());
+            next = bitmap == null ? GradientStops.AUTO : ProfileAvatarPalette.sample(bitmap.getWidth(), bitmap.getHeight(), bitmap::getPixel, LocaleController.isRTL);
+        }
+        if (avatarProfileGradient.equals(next)) return;
+        avatarProfileGradient = next;
+        if (profileGradient.seed() == 0) refreshProfileGradientAppearance();
     }
 
     private long getGradientProfileId() {
@@ -1328,7 +1360,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     private void showProfileGradient() {
         long id = getGradientProfileId();
-        if (id != 0) GradientColorSheet.show(this, GradientColorSheet.Target.PROFILE, id, automaticProfileSeed(), this::refreshProfileGradient);
+        if (id != 0) GradientColorSheet.show(this, GradientColorSheet.Target.PROFILE, id, fallbackProfileSeed(), avatarProfileGradient, this::refreshProfileGradient);
     }
 
     private void refreshProfileGradient() {
@@ -1336,6 +1368,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         GradientStops next = id != 0 ? GradientColorSheet.Target.PROFILE.read(currentAccount, id) : GradientStops.AUTO;
         if (profileGradient.equals(next)) return;
         profileGradient = next;
+        refreshProfileGradientAppearance();
+    }
+
+    private void refreshProfileGradientAppearance() {
         if (topView == null) return;
         topView.invalidateBackdrop();
         topView.updateButtonColors();
@@ -1352,10 +1388,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     }
 
     private int gradientHeaderInk(int original, boolean secondary) {
-        if (profileGradient.seed() == 0 || topView == null) return original;
+        final GradientStops gradient = effectiveProfileGradient();
+        if (gradient.seed() == 0 || topView == null) return original;
         int ink = getThemedColor(Theme.key_windowBackgroundWhiteBlackText) | 0xff000000;
         if (secondary) {
-            topView.updateCustomWash();
+            topView.updateGradientWash(gradient);
             ink = topView.portraitWash.getReadableTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText), ink);
         }
         return ColorUtils.blendARGB(ink, original, Math.max(currentExpandAnimatorValue, mediaHeaderAnimationProgress));
@@ -1381,14 +1418,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             drawBackdrop(canvas, 1f);
         }
 
-        private void updateCustomWash() {
-            portraitWash.setCustomPalette(getThemedColor(Theme.key_windowBackgroundGray), profileGradient,
+        private void updateGradientWash(GradientStops gradient) {
+            portraitWash.setCustomPalette(getThemedColor(Theme.key_windowBackgroundGray), gradient,
                     getThemedColor(Theme.key_windowBackgroundWhiteBlackText) | 0xff000000);
         }
 
         private void drawBackdrop(Canvas canvas, float opacity) {
-            if (profileGradient.seed() != 0) {
-                updateCustomWash();
+            final GradientStops gradient = effectiveProfileGradient();
+            if (gradient.seed() != 0) {
+                updateGradientWash(gradient);
             } else {
                 final int base = getThemedColor(Theme.key_windowBackgroundGray);
                 final int accent = AvatarDrawable.getProfileColorForId(getDialogId(), getResourceProvider());
@@ -1529,13 +1567,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         private void updateButtonColors() {
             int buttonColor = btnColor;
-            boolean usePeerGlass = hasColorById && profileGradient.seed() == 0;
+            final boolean hasGradient = effectiveProfileGradient().seed() != 0;
+            boolean usePeerGlass = hasColorById && !hasGradient;
             if (actionsView != null) {
-                final int seed = profileGradient.seed() != 0 ? profileGradient.seed() : hasColorById ? color1 : AvatarDrawable.getProfileColorForId(getDialogId(), getResourceProvider());
-                PlayerColors palette = actionsView.setPalette(seed, Theme.isCurrentThemeDark());
+                PlayerColors palette = actionsView.setPalette(getProfilePaletteSeed(), Theme.isCurrentThemeDark());
                 if (balanceView != null) balanceView.setPalette(palette);
                 if (gradientView != null) gradientView.setPalette(palette);
-                if (profileGradient.seed() != 0) buttonColor = palette.surfaceHigh;
+                if (hasGradient) buttonColor = palette.surfaceHigh;
             }
             if (musicView != null) {
                 musicView.setButtonColor(buttonColor, usePeerGlass);
@@ -3796,6 +3834,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             @Override
             protected void onReorderingChanged() {
                 updateHeaderItems(true);
+                checkSharedMediaDragMode();
             }
 
             @Override
@@ -4200,25 +4239,17 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
             @Override
             public boolean onInterceptTouchEvent(MotionEvent e) {
-                if (sharedMediaLayout != null) {
-                    if (sharedMediaLayout.canEditStories() && sharedMediaLayout.isActionModeShown() && sharedMediaLayout.getClosestTab() == SharedMediaLayout.TAB_BOT_PREVIEWS) {
-                        return false;
-                    }
-                    if (sharedMediaLayout.canEditStories() && sharedMediaLayout.isActionModeShown() && (sharedMediaLayout.getClosestTab() == SharedMediaLayout.TAB_STORIES || SharedMediaLayout.isStoryAlbumPageType(sharedMediaLayout.getClosestTab()))) {
-                        return false;
-                    }
-                    if (sharedMediaLayout.giftsContainer != null && sharedMediaLayout.giftsContainer.isReordering()) {
-                        return false;
-                    }
-                    if (sharedMediaLayout.storiesContainer != null && sharedMediaLayout.storiesContainer.isReordering()) {
-                        return false;
-                    }
+                if (sharedMediaLayout != null && sharedMediaLayout.isDragMode()) {
+                    return false;
                 }
                 return super.onInterceptTouchEvent(e);
             }
 
             @Override
             public boolean onTouchEvent(MotionEvent e) {
+                if (keepsMediaGesture()) {
+                    return false;
+                }
                 final int action = e.getAction();
                 if (action == MotionEvent.ACTION_DOWN) {
                     if (velocityTracker == null) {
@@ -4973,8 +5004,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? getString(SharedConfig.useSystemBoldFont ? R.string.DebugMenuDontUseSystemBoldFont : R.string.DebugMenuUseSystemBoldFont) : null,
                                 getString(R.string.DebugMenuReloadAppConfig),
                                 !SharedConfig.forceForumTabs ? getString(R.string.DebugMenuForceForumTabs) : getString(R.string.DebugMenuDoNotForceForumTabs),
-                                getString(R.string.DebugMenuMakeMemoryDump),
-                                BuildVars.DEBUG_PRIVATE_VERSION ? (SharedConfig.fastWallpaperDisabled ? "enable wallpaper shader" : "disable wallpaper shader") : null
+                                getString(R.string.DebugMenuMakeMemoryDump)
                         };
 
                         builder.setItems(items, (dialog, which) -> {
@@ -5270,8 +5300,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                                 SharedConfig.toggleForceForumTabs();
                             } else if (which == 37) {
                                 FileLog.getInstance().dumpMemory(true);
-                            } else if (which == 38) {
-                                SharedConfig.toggleFastWallpaperDisabled();
                             }
                         });
                         builder.setNegativeButton(getString("Cancel", R.string.Cancel), null);
@@ -5604,6 +5632,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         avatarContainer2.addView(avatarGooey, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 //        avatarContainer2.addView(avatarContainer, LayoutHelper.createFrame(100, 100, Gravity.TOP | Gravity.LEFT, 64, 0, 0, 0));
         avatarImage = new AvatarImageView(context) {
+            @Override
+            protected void onImageReceiverChanged(ImageReceiver receiver) {
+                updateAvatarProfileGradient(receiver);
+            }
+
             @Override
             public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(info);
@@ -8385,6 +8418,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
+                if (id == SharedMediaLayout.REORDER_DONE_BUTTON_ID) {
+                    if (sharedMediaLayout != null) {
+                        sharedMediaLayout.onReorderSavePressed();
+                    }
+                    return;
+                }
                 if (id != -1) {
                     // the profile's buttons and the items of its menu are in this header, the old bar keeps their handling
                     final ActionBar.ActionBarMenuOnItemClick profileClick = actionBar != null ? actionBar.getActionBarMenuOnItemClick() : null;
@@ -8394,6 +8433,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     return;
                 }
                 if (sharedMediaLayout != null && sharedMediaLayout.closeActionMode(true)) {
+                    return;
+                }
+                // the back arrow of a reordering asks like the system back; the QR of the main tab is not a back
+                if (!hasMainTabs && sharedMediaLayout != null && sharedMediaLayout.isReordering()) {
+                    onBackPressed(true);
                     return;
                 }
                 if (hasMainTabs) {
@@ -10354,6 +10398,16 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             }
             return false;
         }
+        if (sharedMediaLayout != null && sharedMediaLayout.isReordering()) {
+            if (invoked) {
+                if (sharedMediaLayout.hasReorderChanges()) {
+                    showDiscardReorderAlert();
+                } else {
+                    sharedMediaLayout.discardReorder();
+                }
+            }
+            return false;
+        }
         if (sharedMediaRow != -1 && sharedMediaLayout != null && sharedMediaLayout.isActionModeShown()) {
             if (invoked) {
                 sharedMediaLayout.closeActionMode();
@@ -10361,6 +10415,28 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             return false;
         }
         return actionBar.isEnabled();
+    }
+
+    /** The back in a reordering with changes: Discard leaves it with the old order, Cancel stays in it. */
+    private void showDiscardReorderAlert() {
+        if (getParentActivity() == null || visibleDialog != null) {
+            return;
+        }
+        final AlertDialog dialog = new AlertDialog.Builder(getParentActivity(), resourcesProvider)
+            .setTitle(getString(R.string.ReorderDiscardTitle))
+            .setMessage(getString(R.string.ReorderDiscardText))
+            .setPositiveButton(getString(R.string.Discard), (di, w) -> {
+                if (sharedMediaLayout != null) {
+                    sharedMediaLayout.discardReorder();
+                }
+            })
+            .setNegativeButton(getString(R.string.Cancel), null)
+            .create();
+        showDialog(dialog);
+        final TextView button = (TextView) dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+        if (button != null) {
+            ThemeBind.textColor(button, Theme.key_text_RedBold, resourcesProvider);
+        }
     }
 
     public boolean isSettings() {
@@ -15422,7 +15498,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             recentSearches.add(result);
                         } else if (type == 1) {
                             SearchResult result = resultHashMap.get(data.readInt32(false));
-                            if (result != null) {
+                            if (result != null && isSearchResultAvailable(currentAccount, result.guid)) {
                                 result.num = num;
                                 recentSearches.add(result);
                             }
@@ -15571,6 +15647,17 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     new SearchResult(308, getString(R.string.DirectShare), "directShareRow", getString(R.string.ChatSettings), R.drawable.msg2_discussion, () -> f.presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_BASIC))),
                     new SearchResult(311, getString(R.string.SendByEnter), "sendByEnterRow", getString(R.string.ChatSettings), R.drawable.msg2_discussion, () -> f.presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_BASIC))),
                     new SearchResult(318, getString(R.string.DistanceUnits), "distanceRow", getString(R.string.ChatSettings), R.drawable.msg2_discussion, () -> f.presentFragment(new ThemeActivity(ThemeActivity.THEME_TYPE_BASIC))),
+
+                    new SearchResult(1000, getString(R.string.SpeechToTextPageTitle), getString(R.string.ChatSettings), R.drawable.msg2_speech, () -> f.presentFragment(new SpeechSettingsActivity())),
+                    new SearchResult(1001, getString(R.string.SpeechToTextPlateTitle), null, getString(R.string.ChatSettings), getString(R.string.SpeechToTextPageTitle), R.drawable.msg2_speech, () -> f.presentFragment(new SpeechSettingsActivity())),
+                    new SearchResult(1002, getString(R.string.SpeechToTextCaptionsPlateTitle), null, getString(R.string.ChatSettings), getString(R.string.SpeechToTextPageTitle), R.drawable.msg2_speech, () -> f.presentFragment(new SpeechSettingsActivity())),
+                    new SearchResult(1003, getString(R.string.SpeechToTextLiveText), null, getString(R.string.ChatSettings), getString(R.string.SpeechToTextPageTitle), R.drawable.msg2_speech, () -> f.presentFragment(new SpeechSettingsActivity().scrollToItemId(SpeechSettingsActivity.ID_LIVE_TEXT))),
+                    new SearchResult(1004, getString(R.string.SpeechToTextLanguages), null, getString(R.string.ChatSettings), getString(R.string.SpeechToTextPageTitle), R.drawable.msg2_speech, () -> f.presentFragment(new SpeechSettingsActivity().scrollToItemId(SpeechSettingsActivity.ID_LANGUAGES_HEADER))),
+                    new SearchResult(1005, getString(R.string.SpeechToTextAutoDetect), null, getString(R.string.ChatSettings), getString(R.string.SpeechToTextPageTitle), R.drawable.msg2_speech, () -> f.presentFragment(new SpeechSettingsActivity().scrollToItemId(SpeechSettingsActivity.ID_AUTO))),
+                    new SearchResult(1006, getString(R.string.SpeechToTextDeleteModels), null, getString(R.string.ChatSettings), getString(R.string.SpeechToTextPageTitle), R.drawable.msg2_speech, () -> f.presentFragment(new SpeechSettingsActivity().scrollToItemId(SpeechSettingsActivity.ID_DELETE))),
+                    new SearchResult(1007, getString(R.string.SpeechToTextTranscriptionHeader), null, getString(R.string.ChatSettings), getString(R.string.SpeechToTextPageTitle), R.drawable.msg2_speech, () -> f.presentFragment(new SpeechSettingsActivity().scrollToItemId(SpeechSettingsActivity.ID_TRANSCRIPTION_HEADER))),
+                    new SearchResult(1008, getString(R.string.SpeechToTextTranscriptionOnDevice), null, getString(R.string.ChatSettings), getString(R.string.SpeechToTextPageTitle), R.drawable.msg2_speech, () -> f.presentFragment(new SpeechSettingsActivity().scrollToItemId(SpeechSettingsActivity.ID_TRANSCRIBE_DEVICE))),
+                    new SearchResult(1009, getString(R.string.SpeechToTextTranscriptionCloud), null, getString(R.string.ChatSettings), getString(R.string.SpeechToTextPageTitle), R.drawable.msg2_speech, () -> f.presentFragment(new SpeechSettingsActivity().scrollToItemId(SpeechSettingsActivity.ID_TRANSCRIBE_CLOUD))),
 
                     new SearchResult(600, getString(R.string.StickersName), R.drawable.msg2_sticker, () -> f.presentFragment(new StickersActivity(MediaDataController.TYPE_IMAGE, null))).withLink("tg://settings/appearance/stickers-and-emoji"),
                     new SearchResult(601, getString(R.string.SuggestStickers), "suggestRow", getString(R.string.StickersName), R.drawable.msg2_sticker, () -> f.presentFragment(new StickersActivity(MediaDataController.TYPE_IMAGE, null))),
@@ -15734,6 +15821,18 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 result[arr.length + i] = list.get(i);
             }
             return result;
+        }
+
+        private static boolean isSearchResultAvailable(int currentAccount, int guid) {
+            if (guid >= 1000 && guid <= 1009) {
+                if (!DictationAsr.isLocalTranscriptionAvailable(currentAccount)) {
+                    return false;
+                }
+                if (guid == 1006 && !DictationAsr.anyDownloaded()) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static boolean isPremiumFeatureAvailable(int currentAccount, int feature) {
@@ -16061,6 +16160,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             }
                         }
                         if (stringBuilder != null && i == searchArgs.length - 1) {
+                            if (!isSearchResultAvailable(currentAccount, result.guid)) {
+                                continue;
+                            }
                             if (result.guid == 502) {
                                 int freeAccount = -1;
                                 for (int b = 0; b < UserConfig.MAX_ACCOUNT_COUNT; b++) {
@@ -16411,6 +16513,24 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     public void scrollToSharedMedia() {
         scrollToSharedMedia(false);
+    }
+
+    private boolean sharedMediaDragMode;
+
+    /**
+     * The drag modes of the media take the profile's touches (the list only scrolls inside the media), so the media
+     * must be pinned to the top first, from whatever scroll the mode started at.
+     */
+    private void checkSharedMediaDragMode() {
+        final boolean dragMode = sharedMediaLayout != null && sharedMediaLayout.isDragMode();
+        if (sharedMediaDragMode == dragMode) {
+            return;
+        }
+        sharedMediaDragMode = dragMode;
+        if (dragMode) {
+            scrollToSharedMedia(false);
+            AndroidUtilities.runOnUIThread(() -> scrollToSharedMedia(true));
+        }
     }
 
     public void scrollToSharedMedia(boolean animated) {
@@ -16805,7 +16925,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             color = getThemedColor(Theme.key_actionBarActionModeDefault);
         } else if (mediaHeaderVisible || headerBlurFactor > 0.5f) {
             color = getThemedColor(Theme.key_windowBackgroundWhite);
-        } else if (profileGradient.seed() != 0) {
+        } else if (effectiveProfileGradient().seed() != 0) {
             return ColorUtils.calculateLuminance(getThemedColor(Theme.key_windowBackgroundWhiteBlackText)) < .18;
         } else if (peerColor != null) {
             color = peerColor.getBgColor2(Theme.isCurrentThemeDark());
@@ -16930,14 +17050,99 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     }
 
     private class ClippedListView extends RecyclerListView implements StoriesListPlaceProvider.ClippedView {
+        private final MediaGridGesture mediaGridGesture = new MediaGridGesture();
+        private final int mediaTouchSlop;
+        private float mediaDownX, mediaDownY;
+
         public ClippedListView(Context context, Theme.ResourcesProvider resourcesProvider) {
             super(context, resourcesProvider);
+            mediaTouchSlop = android.view.ViewConfiguration.get(context).getScaledTouchSlop();
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: {
+                    final float x = event.getX(), y = event.getY();
+                    final RecyclerListView grid = sharedMediaLayoutAttached && sharedMediaLayout != null
+                            && findChildViewUnder(x, y) == sharedMediaLayout
+                            ? sharedMediaLayout.getMediaGridAt(x - sharedMediaLayout.getX(), y - sharedMediaLayout.getY()) : null;
+                    mediaGridGesture.begin(grid != null, grid != null && grid.canScrollVertically(-1),
+                            grid != null && sharedMediaLayout.getTop() <= 0);
+                    if (mediaGridGesture.keepsGrid()) {
+                        mediaDownX = x;
+                        mediaDownY = y;
+                        // RecyclerView intercepts DOWN if it is still flinging. Stop the outer fling first.
+                        if (getScrollState() == SCROLL_STATE_SETTLING) {
+                            stopScroll();
+                        }
+                    }
+                    break;
+                }
+                case MotionEvent.ACTION_MOVE:
+                    mediaGridGesture.move(event.getX() - mediaDownX, event.getY() - mediaDownY, mediaTouchSlop);
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    mediaGridGesture.onAdditionalPointer();
+                    break;
+            }
+            final boolean handled = super.dispatchTouchEvent(event);
+            if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                mediaGridGesture.end();
+            }
+            return handled;
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent event) {
+            final int action = event.getActionMasked();
+            // Let RecyclerView record DOWN in case this becomes a pull back from the top of the grid.
+            if (mediaGridGesture.keepsGrid() && action != MotionEvent.ACTION_DOWN
+                    && action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) {
+                return false;
+            }
+            return super.onInterceptTouchEvent(event);
+        }
+
+        protected boolean keepsMediaGesture() {
+            return mediaGridGesture.keepsGrid();
         }
 
         @Override
         public void updateClip(int[] clip) {
             clip[0] = actionBar.getMeasuredHeight();
             clip[1] = getMeasuredHeight() - getPaddingBottom();
+        }
+    }
+
+    static final class MediaGridGesture {
+        private enum Route { PROFILE, UNDECIDED, GRID }
+        private Route route = Route.PROFILE;
+
+        void begin(boolean onGrid, boolean gridCanScrollBack, boolean pinned) {
+            route = !onGrid ? Route.PROFILE : gridCanScrollBack ? Route.GRID : pinned ? Route.UNDECIDED : Route.PROFILE;
+        }
+
+        void move(float dx, float dy, int slop) {
+            if (route == Route.UNDECIDED && Math.max(Math.abs(dx), Math.abs(dy)) > slop) {
+                // Downward from the first row is a new pull back to the profile. Horizontal and forward
+                // gestures stay in media. Reaching an edge after the choice doesn't change the owner.
+                route = dy > Math.abs(dx) ? Route.PROFILE : Route.GRID;
+            }
+        }
+
+        void onAdditionalPointer() {
+            if (route == Route.UNDECIDED) {
+                route = Route.GRID;
+            }
+        }
+
+        boolean keepsGrid() {
+            return route != Route.PROFILE;
+        }
+
+        void end() {
+            route = Route.PROFILE;
         }
     }
 

@@ -52,6 +52,8 @@ public final class Dictation {
         if (!DictationModels.hasModels()) DictationModels.refresh();
     }
 
+    /** Shown whenever the server has speech models (even with auto-download off and no models downloaded yet: swiping to
+     *  dictation is an explicit user action that downloads the needed model). */
     public static boolean isEnabled() {
         return isEnabled(UserConfig.selectedAccount);
     }

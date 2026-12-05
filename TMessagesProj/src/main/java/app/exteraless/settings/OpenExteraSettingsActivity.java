@@ -12,9 +12,12 @@ import androidx.recyclerview.widget.RecyclerView;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.TextCell;
+import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.LaunchActivity;
 
+import app.exteraless.update.GithubUpdateController;
 import tw.nekomimi.nekogram.settings.BaseNekoSettingsActivity;
 import tw.nekomimi.nekogram.ui.cells.HeaderCell;
 
@@ -34,6 +37,9 @@ public class OpenExteraSettingsActivity extends BaseNekoSettingsActivity {
     private int appearanceRow;
     private int chatsRow;
     private int otherRow;
+    private int updatesHeaderRow;
+    private int checkUpdateRow;
+    private int autoUpdateRow;
     private int linksHeaderRow;
     private int exteralessLinkRow;
     private int exteradiveLinkRow;
@@ -51,6 +57,10 @@ public class OpenExteraSettingsActivity extends BaseNekoSettingsActivity {
         appearanceRow = addRow("appearance");
         chatsRow = addRow("chats");
         otherRow = addRow("other");
+
+        updatesHeaderRow = addRow();
+        checkUpdateRow = addRow("otaManualCheck");
+        autoUpdateRow = addRow("otaAutoCheck");
 
         linksHeaderRow = addRow("linksHeader");
         exteralessLinkRow = addRow("exteralessLink");
@@ -165,6 +175,15 @@ public class OpenExteraSettingsActivity extends BaseNekoSettingsActivity {
             presentFragment(new OpenExteraChatsActivity());
         } else if (position == otherRow) {
             presentFragment(new OpenExteraOtherActivity());
+        } else if (position == checkUpdateRow && getParentActivity() instanceof LaunchActivity activity) {
+            activity.checkAppUpdate(true, null);
+        } else if (position == autoUpdateRow && getParentActivity() instanceof LaunchActivity activity) {
+            boolean enabled = !GithubUpdateController.isAutoCheckEnabled(activity);
+            GithubUpdateController.setAutoCheckEnabled(activity, enabled);
+            ((TextCheckCell) view).setChecked(enabled);
+            if (enabled) {
+                activity.checkAppUpdate(false, null);
+            }
         } else if (position == exteralessLinkRow || position == exteradiveLinkRow) {
             getMessagesController().openByUserName(position == exteralessLinkRow ? "exteraless" : "exteradive", this, 1);
         } else if (position == iconAuthorRow) {
@@ -182,8 +201,6 @@ public class OpenExteraSettingsActivity extends BaseNekoSettingsActivity {
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
             if (viewType == TYPE_ABOUT) {
                 AboutHeaderCell view = new AboutHeaderCell(mContext);
-                // exteradive: OTA updates removed from interface
-                // (OTA settings and channel channel access hidden per request)
                 // У экстеры шапка лежит на фоне окна, а не в карточке-секции.
                 view.setTag(RecyclerListView.TAG_NOT_SECTION);
                 view.setLayoutParams(new RecyclerView.LayoutParams(
@@ -200,6 +217,8 @@ public class OpenExteraSettingsActivity extends BaseNekoSettingsActivity {
                     HeaderCell cell = (HeaderCell) holder.itemView;
                     if (position == categoriesHeaderRow) {
                         cell.setText(getString(R.string.OpenExteraCategories));
+                    } else if (position == updatesHeaderRow) {
+                        cell.setText(getString(R.string.OEUpdates));
                     } else if (position == linksHeaderRow) {
                         cell.setText(getString(R.string.OpenExteraLinks));
                     }
@@ -215,6 +234,8 @@ public class OpenExteraSettingsActivity extends BaseNekoSettingsActivity {
                         cell.setTextAndIcon(getString(R.string.OpenExteraChats), R.drawable.msg_discussion, true);
                     } else if (position == otherRow) {
                         cell.setTextAndIcon(getString(R.string.OpenExteraOther), R.drawable.msg_fave, false);
+                    } else if (position == checkUpdateRow) {
+                        cell.setTextAndIcon(getString(R.string.CheckUpdate), R.drawable.sync_outline_28, true);
                     } else if (position == exteralessLinkRow || position == exteradiveLinkRow) {
                         cell.setTextAndIcon(position == exteralessLinkRow ? "exteraless" : "exteradive",
                                 R.drawable.msg_link, true);
@@ -226,6 +247,11 @@ public class OpenExteraSettingsActivity extends BaseNekoSettingsActivity {
                     // то есть 21dp и 71dp вместо дефолтных 16dp и 58dp.
                     cell.setImageLeft(21);
                     cell.setOffsetFromImage(71);
+                    break;
+                }
+                case TYPE_CHECK: {
+                    TextCheckCell cell = (TextCheckCell) holder.itemView;
+                    cell.setTextAndCheck(getString(R.string.OEUpdateAutoCheck), GithubUpdateController.isAutoCheckEnabled(mContext), false);
                     break;
                 }
                 case TYPE_INFO_PRIVACY: {
@@ -245,15 +271,17 @@ public class OpenExteraSettingsActivity extends BaseNekoSettingsActivity {
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
-            return holder.getItemViewType() == TYPE_TEXT;
+            return holder.getItemViewType() == TYPE_TEXT || holder.getItemViewType() == TYPE_CHECK;
         }
 
         @Override
         public int getItemViewType(int position) {
             if (position == aboutRow) {
                 return TYPE_ABOUT;
-            } else if (position == categoriesHeaderRow || position == linksHeaderRow) {
+            } else if (position == categoriesHeaderRow || position == updatesHeaderRow || position == linksHeaderRow) {
                 return TYPE_HEADER;
+            } else if (position == autoUpdateRow) {
+                return TYPE_CHECK;
             } else if (position == linksInfoRow) {
                 return TYPE_INFO_PRIVACY;
             }

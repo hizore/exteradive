@@ -259,7 +259,7 @@ public class RadialProgress2 {
             return;
         }
         oeDownloadingCircleHidden = hidden;
-        mediaActionDrawable.oeOverrideLoadingColor = !hidden;
+        mediaActionDrawable.oeOverrideLoadingColor = hidden;
     }
 
     public int getMiniIcon() {

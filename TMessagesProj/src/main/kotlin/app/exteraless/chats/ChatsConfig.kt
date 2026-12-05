@@ -1,5 +1,6 @@
 package app.exteraless.chats
 
+import android.content.Context
 import android.content.SharedPreferences
 import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.FileLog
@@ -93,7 +94,7 @@ object ChatsConfig {
 
     /**
      * Чем снимать круглые видеосообщения: 0 — системная (Camera1/Camera2 по решению
-     * приложения), 1 — Camera2, 2 — CameraX ([app.exteraless.camera.CameraXSession]).
+     * приложения), 1 — Camera2, 2 — CameraX, 3 — Camera2 с пресетом Telegram.
      *
      * exteraGram держит здесь enum CameraType и по умолчанию ставит CameraX на быстрых
      * устройствах. У нас по умолчанию 0: движок CameraX новый, и менять им камеру
@@ -106,7 +107,7 @@ object ChatsConfig {
     @JvmField
     val cameraMirrorMode = addConfig("OEChatsCameraMirrorMode", ConfigItem.configTypeBool, true)
 
-    /** Начинать с широкоугольной линзы. Только CameraX. */
+    /** Начинать с широкоугольной линзы, если движок и камера позволяют. */
     @JvmField
     val startWithWideAngleCamera =
         addConfig("OEChatsStartWithWideAngleCamera", ConfigItem.configTypeBool, false)
@@ -115,7 +116,7 @@ object ChatsConfig {
     @JvmField
     val cameraStabilization = addConfig("OEChatsCameraStabilization", ConfigItem.configTypeBool, false)
 
-    /** Расширенный диапазон FPS. */
+    /** Запрашивать 60 кадров/с для видеокружков. */
     @JvmField
     val extendedFramesPerSecond = addConfig("OEChatsExtendedFps", ConfigItem.configTypeBool, false)
 
@@ -412,6 +413,13 @@ object ChatsConfig {
                     }
                 } catch (e: Exception) {
                     FileLog.e(e)
+                }
+            }
+            if (!preferences.contains(extendedFramesPerSecond.key)) {
+                // Load only preferences here: the account controller is not initialized yet.
+                val legacy = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Context.MODE_PRIVATE)
+                if (legacy.all["round_video_frame_rate"] == "FPS_60") {
+                    extendedFramesPerSecond.setConfigBool(true)
                 }
             }
             configLoaded = true

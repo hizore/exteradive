@@ -30,6 +30,7 @@ final class RoundVideoMp4Writer {
     private final File file;
     private final int outputSize;
     private final boolean includeAudio;
+    private final boolean splitMdat;
     private final RoundVideoDiagnostics diagnostics;
     private final Listener listener;
     private final ArrayList<PendingSample> pendingSamples = new ArrayList<>();
@@ -43,6 +44,8 @@ final class RoundVideoMp4Writer {
     private int audioTrack = -1;
     private long availableSize;
     private long videoSamples;
+    private long firstVideoPtsUs = Long.MAX_VALUE;
+    private long lastVideoPtsUs = Long.MIN_VALUE;
     private long audioSamples;
     private long liveSegmentOffsetUs = Long.MIN_VALUE;
     private long liveSegmentBaseUs;
@@ -57,12 +60,14 @@ final class RoundVideoMp4Writer {
             @NonNull File file,
             int outputSize,
             boolean includeAudio,
+            boolean splitMdat,
             @NonNull RoundVideoDiagnostics diagnostics,
             @NonNull Listener listener
     ) {
         this.file = file;
         this.outputSize = outputSize;
         this.includeAudio = includeAudio;
+        this.splitMdat = splitMdat;
         this.diagnostics = diagnostics;
         this.listener = listener;
     }
@@ -152,6 +157,7 @@ final class RoundVideoMp4Writer {
             diagnostics.log("MP4 finalized: file=" + file.getName()
                     + ", size=" + file.length()
                     + ", videoSamples=" + videoSamples
+                    + ", videoFpsFromPts=" + RoundVideoFps.fromVideoSamples(videoSamples, firstVideoPtsUs, lastVideoPtsUs)
                     + ", audioSamples=" + audioSamples
                     + ", elapsedMs=" + elapsedMs(startedNs));
         } catch (Exception e) {
@@ -174,12 +180,13 @@ final class RoundVideoMp4Writer {
         movie.setCacheFile(file);
         movie.setSize(outputSize, outputSize);
         try {
-            builder = new MP4Builder().createMovie(movie, true, false);
+            builder = new MP4Builder().createMovie(movie, splitMdat, false);
             videoTrack = builder.addTrack(videoFormat, false);
             if (includeAudio) audioTrack = builder.addTrack(audioFormat, true);
             diagnostics.log("MP4 initialized: file=" + file.getName()
                     + ", output=" + outputSize + "x" + outputSize
                     + ", includeAudio=" + includeAudio
+                    + ", splitMdat=" + splitMdat
                     + ", pendingSamples=" + pendingSamples.size());
             for (int i = 0; i < pendingSamples.size(); i++) {
                 PendingSample sample = pendingSamples.get(i);
@@ -220,8 +227,13 @@ final class RoundVideoMp4Writer {
                     sampleInfo,
                     writeLength
             );
-            if (video) videoSamples++;
-            else audioSamples++;
+            if (video) {
+                videoSamples++;
+                firstVideoPtsUs = Math.min(firstVideoPtsUs, sampleInfo.presentationTimeUs);
+                lastVideoPtsUs = Math.max(lastVideoPtsUs, sampleInfo.presentationTimeUs);
+            } else {
+                audioSamples++;
+            }
             if (size > 0) notifyAvailable(size);
         } catch (Exception e) {
             String details = video

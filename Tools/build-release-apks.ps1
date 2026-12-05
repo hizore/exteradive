@@ -5,7 +5,9 @@ param(
     [string] $GradleJvmArgs = '-Xmx9g -XX:MaxMetaspaceSize=2g -Dfile.encoding=UTF-8',
     [ValidateRange(1,64)] [int] $GradleWorkers = [Math]::Min(12, [Environment]::ProcessorCount),
     [switch] $Offline,
-    [switch] $Profile
+    [switch] $Profile,
+    [switch] $NoDaemon,
+    [string] $OutputDirectory = 'APK'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -80,12 +82,15 @@ try {
     $env:NATIVE_TARGET = 'split'
     $log = Join-Path $stage.FullName 'split-release.log'
     Write-Host "Building both ARM APKs in one Gradle invocation (log: $log)"
-    # Keep the compiler JVM and the split variant's task graph warm for subsequent releases.
-    $gradleOptions = @('--daemon', '--console=plain', "--max-workers=$GradleWorkers", '--configuration-cache', '--configuration-cache-problems=fail')
+    # Keep the compiler JVM warm by default, or release its memory after this build.
+    $daemonMode = if ($NoDaemon) { '--no-daemon' } else { '--daemon' }
+    $gradleOptions = @($daemonMode, '--console=plain', "--max-workers=$GradleWorkers", '--configuration-cache', '--configuration-cache-problems=fail')
+    $launcherOptions = @()
+    if ($NoDaemon) { $launcherOptions = @('-Xms32m', '-Xmx256m', '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2') }
     if ($Offline) { $gradleOptions += '--offline' }
     if ($Profile) { $gradleOptions += '--profile' }
     $gradleTimer = [Diagnostics.Stopwatch]::StartNew()
-    java -cp 'gradle/wrapper/gradle-wrapper.jar' org.gradle.wrapper.GradleWrapperMain `
+    java @launcherOptions -cp 'gradle/wrapper/gradle-wrapper.jar' org.gradle.wrapper.GradleWrapperMain `
         "-Dorg.gradle.jvmargs=$GradleJvmArgs" '-Pkotlin.daemon.jvmargs=-Xmx3g' `
         @gradleOptions :TMessagesProj:assembleRelease *> $log
     if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 45 | Out-Host; throw 'Gradle failed to build the release APKs' }
@@ -124,7 +129,7 @@ try {
     }
     if (@($candidates.Version | Select-Object -Unique).Count -ne 1) { throw 'Release versions differ between ABIs.' }
     if ($candidates[0].Dex -ne $candidates[1].Dex) { throw 'Application code differs between ABIs. Rebuild both from the same sources.' }
-    $dest = New-Item -ItemType Directory -Force 'APK'
+    $dest = New-Item -ItemType Directory -Force $OutputDirectory
     foreach ($candidate in $candidates) {
         $published = Copy-Item -LiteralPath $candidate.Source -Destination (Join-Path $dest.FullName $candidate.Name) -PassThru
         if ((Get-FileHash $published.FullName).Hash -ne $candidate.Hash) { throw "Copy failed: $published" }

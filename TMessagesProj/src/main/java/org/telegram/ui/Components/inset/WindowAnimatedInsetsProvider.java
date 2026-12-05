@@ -51,12 +51,11 @@ public class WindowAnimatedInsetsProvider extends WindowInsetsAnimationCompat.Ca
         return insets;
     }
 
-    private int activeAnimationsCounter;
     private final HashSet<WindowInsetsAnimationCompat> unstartedAnimations = new HashSet<>();
-    private int startedAnimations;
+    private final HashSet<WindowInsetsAnimationCompat> activeAnimations = new HashSet<>();
 
     public boolean hasActiveAnimations() {
-        return activeAnimationsCounter > 0;
+        return !activeAnimations.isEmpty();
     }
 
     @Override
@@ -68,11 +67,11 @@ public class WindowAnimatedInsetsProvider extends WindowInsetsAnimationCompat.Ca
     @Override
     public WindowInsetsAnimationCompat.@NonNull BoundsCompat onStart(@NonNull WindowInsetsAnimationCompat animation, WindowInsetsAnimationCompat.@NonNull BoundsCompat bounds) {
         unstartedAnimations.remove(animation);
-        startedAnimations++;
-        if (activeAnimationsCounter == 0) {
+        final boolean first = activeAnimations.isEmpty();
+        activeAnimations.add(animation);
+        if (first) {
             dispatchWindowInsetsAnimationStart();
         }
-        activeAnimationsCounter++;
         return super.onStart(animation, bounds);
     }
 
@@ -80,12 +79,10 @@ public class WindowAnimatedInsetsProvider extends WindowInsetsAnimationCompat.Ca
     public void onEnd(@NonNull WindowInsetsAnimationCompat animation) {
         super.onEnd(animation);
         if (unstartedAnimations.remove(animation)) {
-            restoreWindowInsetsAnimationCount(root, startedAnimations);
+            restoreWindowInsetsAnimationCount(root, activeAnimations.size());
             return;
         }
-        startedAnimations = Math.max(0, startedAnimations - 1);
-        activeAnimationsCounter = Math.max(0, activeAnimationsCounter - 1);
-        if (activeAnimationsCounter == 0) {
+        if (activeAnimations.remove(animation) && activeAnimations.isEmpty()) {
             dispatchWindowInsetsAnimationFinish();
         }
     }
@@ -122,6 +119,15 @@ public class WindowAnimatedInsetsProvider extends WindowInsetsAnimationCompat.Ca
         } catch (Throwable e) {
             FileLog.e(e);
         }
+    }
+
+    /**
+     * Forgets the running animations (a window removed while one ran may never get its end): the next animation starts
+     * from none.
+     */
+    public void resetActiveAnimations() {
+        unstartedAnimations.clear();
+        activeAnimations.clear();
     }
 
     private final ReferenceList<Listener> listeners =  new ReferenceList<>();

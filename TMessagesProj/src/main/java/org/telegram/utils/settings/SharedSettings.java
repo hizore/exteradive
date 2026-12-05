@@ -2,13 +2,8 @@ package org.telegram.utils.settings;
 
 import org.telegram.messenger.BuildVars;
 import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
-// exteradive: roundVideo* сеттинги читают форк-классы (InstantCameraView2,
-// RoundVideoSettingsActivity) из org.telegram.utils.camera.roundvideo;
-// upstream-система recorder.round их не использует, поэтому импортируем
-// только форк-RoundVideoSession (enum'ы OutputResolution/CameraResolution/
-// FrameRate/CameraFacing у обеих систем идентичны).
-import org.telegram.utils.camera.roundvideo.RoundVideoSession;
 import org.telegram.utils.recorder.audio.AudioRecordingSession;
+import org.telegram.utils.recorder.round.RoundVideoSession;
 
 public final class SharedSettings {
 
@@ -29,9 +24,6 @@ public final class SharedSettings {
 
     public static final EnumSetting<RoundVideoSession.CameraResolution> roundVideoCameraResolution =
         EnumSetting.of("round_video_camera_resolution", RoundVideoSession.CameraResolution.HIGH);
-
-    public static final EnumSetting<RoundVideoSession.FrameRate> roundVideoFrameRate =
-        EnumSetting.of("round_video_frame_rate", RoundVideoSession.FrameRate.FPS_30);
 
     public static final IntSetting roundVideoVideoBitrate =
         IntSetting.of("round_video_video_bitrate", 1_200_000);

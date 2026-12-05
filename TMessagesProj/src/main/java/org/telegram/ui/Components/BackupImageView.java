@@ -60,7 +60,11 @@ public class BackupImageView extends View {
             if (set && !thumb) {
                 checkCreateBlurredImage();
             }
+            onImageReceiverChanged(imageReceiver1);
         });
+    }
+
+    protected void onImageReceiverChanged(ImageReceiver receiver) {
     }
 
     protected ImageReceiver createImageReciever() {

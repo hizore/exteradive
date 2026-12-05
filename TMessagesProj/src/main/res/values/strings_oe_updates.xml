@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="OEUpdates">Updates</string>
+    <string name="OEUpdateAutoCheck">Check automatically</string>
+    <string name="OEUpdateChecking">Checking GitHub Releases…</string>
+    <string name="OEUpdateNoNewer">No newer stable release is available on GitHub.</string>
+    <string name="OEUpdateWordmark" translatable="false">EXTERADIVE</string>
+    <string name="OEUpdateNewVersion">New version</string>
+    <string name="OEUpdateCurrentVersion">Installed</string>
+    <string name="OEUpdateTargetVersion">Available</string>
+    <string name="OEUpdateBuildLabel">Build %1$d</string>
+    <string name="OEUpdateWhatsNew">What’s new</string>
+    <string name="OEUpdateNoReleaseNotes">No release notes were provided.</string>
+    <string name="OEUpdateReleaseInfo">GitHub Releases · %1$s · %2$s</string>
+    <string name="OEUpdateDownload">Download</string>
+    <string name="OEUpdateReady">Ready to install</string>
+    <string name="OEUpdateVerifying">Verifying APK…</string>
+    <string name="OEUpdateInstallApk">Install</string>
+    <string name="OEUpdateSystemInstaller">Android will ask you to confirm the installation.</string>
+    <string name="OEUpdateUpToDate">You’re up to date</string>
+    <string name="OEUpdateIssue">Update unavailable</string>
+    <string name="OEUpdatePermissionTitle">Allow installation</string>
+    <string name="OEUpdateUnsupportedBuild">In-app updates are available only for standalone ARMv7 and ARM64 builds.</string>
+    <string name="OEUpdateMissingAsset">The latest GitHub release does not have an APK for %1$s.</string>
+    <string name="OEUpdateInvalidApk">The APK failed verification and will not be installed.</string>
+    <string name="OEUpdatePermissionNeeded">Allow ExteraDive to install apps in Android settings to continue updating.</string>
+    <string name="OEUpdateInstallerFailed">Could not open the Android installer or its settings.</string>
+</resources>

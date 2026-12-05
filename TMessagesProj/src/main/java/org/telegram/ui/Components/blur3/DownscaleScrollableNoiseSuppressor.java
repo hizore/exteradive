@@ -216,12 +216,6 @@ public class DownscaleScrollableNoiseSuppressor {
             canvas.drawRenderNode(renderNode);
             renderNodeOriginalWithOffset.endRecording();
 
-            renderNodeDownsampled[0].setPosition(0, 0, downsampledWidth, downsampledHeight);
-            canvas = renderNodeDownsampled[0].beginRecording(downsampledWidth, downsampledHeight);
-            canvas.scale(scaleX, scaleY);
-            canvas.drawRenderNode(renderNodeOriginalWithOffset);
-            renderNodeDownsampled[0].endRecording();
-
             for (int a = 0; a < renderNodeDownsampled.length; a++) {
                 renderNodeDownsampled[a].setPosition(0, 0, downsampledWidth, downsampledHeight);
                 canvas = renderNodeDownsampled[a].beginRecording(downsampledWidth, downsampledHeight);
@@ -244,6 +238,16 @@ public class DownscaleScrollableNoiseSuppressor {
                     canvas.scale(scaleRevX, scaleRevY);
                     canvas.drawRenderNode(renderNodeDownsampled[a]);
                     renderNodeRestored[a].endRecording();
+                }
+            }
+        }
+
+        private void discardDisplayLists() {
+            renderNodeOriginalWithOffset.discardDisplayList();
+            for (int a = 0; a < renderNodeDownsampled.length; a++) {
+                renderNodeDownsampled[a].discardDisplayList();
+                if (!simpleMode) {
+                    renderNodeRestored[a].discardDisplayList();
                 }
             }
         }
@@ -314,6 +318,17 @@ public class DownscaleScrollableNoiseSuppressor {
     long lastHash;
 
     private boolean invalidateResultRenderNodes(int width, int height) {
+        if (rectRenderNodesCount == 0) {
+            boolean changed = false;
+            for (RenderNode renderNode : resultRenderNodes) {
+                if (renderNode.hasDisplayList()) {
+                    renderNode.discardDisplayList();
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
         boolean ignoreHashCheck = false;
         long hash = 0;
 
@@ -384,7 +399,6 @@ public class DownscaleScrollableNoiseSuppressor {
     private final Blur3HashImpl builder = new Blur3HashImpl();
 
     public boolean invalidateResultRenderNodes(IBlur3Capture capture, int width, int height) {
-        int updatedCount = 0;
         for (int a = 0; a < rectRenderNodesCount; a++) {
             final SourcePart sourcePart = rectRenderNodes.get(a);
             final Rect position = sourcePart.position;
@@ -407,14 +421,10 @@ public class DownscaleScrollableNoiseSuppressor {
             capture.capture(c, tmpRectF);
             c.restore();
             endRecordingRect();
-
-            updatedCount++;
         }
 
-        if (updatedCount > 0) {
-            return invalidateResultRenderNodes(width, height);
-        }
-        return false;
+        // The active regions can change even when all remaining captures were reused.
+        return invalidateResultRenderNodes(width, height);
     }
 
     private class SourcePart {
@@ -469,6 +479,14 @@ public class DownscaleScrollableNoiseSuppressor {
                 renderNodesForBlur.invalidateRenderNodes(renderNode);
             }
         }
+
+        private void discardDisplayLists() {
+            renderNode.discardDisplayList();
+            renderNodesForBlur.discardDisplayLists();
+            if (renderNodesForGlass != null) {
+                renderNodesForGlass.discardDisplayLists();
+            }
+        }
     }
 
     private static int roundDown(float value, int N) {
@@ -487,25 +505,26 @@ public class DownscaleScrollableNoiseSuppressor {
         return rectRenderNodesCount;
     }
 
-    public void setupRenderNodes(GlassPositionsArray positions) {
-        rectRenderNodesCount = positions.size();
-
+    private void setRenderNodesCount(int count) {
+        // Keep the reusable nodes, but not the display lists of regions no longer on screen.
+        for (int a = count; a < rectRenderNodesCount; a++) {
+            rectRenderNodes.get(a).discardDisplayLists();
+        }
+        rectRenderNodesCount = count;
         while (rectRenderNodesCount > rectRenderNodes.size()) {
             rectRenderNodes.add(new SourcePart());
         }
+    }
 
+    public void setupRenderNodes(GlassPositionsArray positions) {
+        setRenderNodesCount(positions.size());
         for (int a = 0; a < rectRenderNodesCount; a++) {
             rectRenderNodes.get(a).setPosition(positions.get(a));
         }
     }
 
     public void setupRenderNodes(List<RectF> positions, int count) {
-        rectRenderNodesCount = count;
-
-        while (rectRenderNodesCount > rectRenderNodes.size()) {
-            rectRenderNodes.add(new SourcePart());
-        }
-
+        setRenderNodesCount(count);
         for (int a = 0; a < rectRenderNodesCount; a++) {
             rectRenderNodes.get(a).setPosition(positions.get(a));
         }

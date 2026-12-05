@@ -1,0 +1,238 @@
+package app.exteraless.update;
+
+import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.os.Build;
+
+import androidx.core.content.pm.PackageInfoCompat;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.concurrent.TimeUnit;
+import java.util.function.IntConsumer;
+
+import okhttp3.Call;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+final class GithubUpdateClient {
+    private static final int MAX_METADATA_BYTES = 1024 * 1024;
+    private static final OkHttpClient HTTP = new OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build();
+
+    static final class Operation {
+        private boolean cancelled;
+        private Call call;
+
+        synchronized void cancel() {
+            cancelled = true;
+            if (call != null) {
+                call.cancel();
+            }
+        }
+
+        synchronized void ensureActive() throws InterruptedIOException {
+            if (cancelled) {
+                throw new InterruptedIOException("Update cancelled");
+            }
+        }
+
+        private synchronized Call prepare(Request request) throws InterruptedIOException {
+            ensureActive();
+            return call = HTTP.newCall(request);
+        }
+    }
+
+    static final class UnsupportedBuildException extends IOException {
+    }
+
+    static GithubRelease check(Context context, Operation operation) throws IOException, PackageManager.NameNotFoundException {
+        PackageInfo installed = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+        GithubRelease.Abi abi = installedAbi(installed);
+        if (abi == null) {
+            throw new UnsupportedBuildException();
+        }
+        long versionCode = PackageInfoCompat.getLongVersionCode(installed);
+        pruneCache(context, null, versionCode);
+        Call call = operation.prepare(request(GithubRelease.LATEST_URL)
+                .header("Accept", "application/vnd.github+json")
+                .build());
+        call.timeout().timeout(30, TimeUnit.SECONDS);
+        try (Response response = call.execute()) {
+            ResponseBody body = requireBody(response);
+            ByteArrayOutputStream json = new ByteArrayOutputStream();
+            InputStream input = body.byteStream();
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                if (json.size() + count > MAX_METADATA_BYTES) {
+                    throw new IOException("Release response is too large");
+                }
+                json.write(buffer, 0, count);
+            }
+            return GithubRelease.select(new String(json.toByteArray(), StandardCharsets.UTF_8), abi, versionCode);
+        }
+    }
+
+    static File download(Context context, GithubRelease release, Operation operation, IntConsumer progress)
+            throws IOException, PackageManager.NameNotFoundException {
+        PackageManager manager = context.getPackageManager();
+        int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        PackageInfo installed = manager.getPackageInfo(context.getPackageName(), flags);
+        if (release.abi != installedAbi(installed) || release.versionCode <= PackageInfoCompat.getLongVersionCode(installed)) {
+            throw new GithubRelease.InvalidApkException();
+        }
+        File directory = cacheDir(context);
+        if (!directory.isDirectory() && !directory.mkdirs()) {
+            throw new IOException("Cannot create OTA cache directory");
+        }
+        File ready = new File(directory, release.versionCode + "-" + release.abi.assetName());
+        operation.ensureActive();
+        if (ready.isFile()) {
+            try (InputStream input = new FileInputStream(ready)) {
+                release.copyVerified(input, null, null);
+                verifyPackage(manager, installed, flags, release, ready);
+                operation.ensureActive();
+                return ready;
+            } catch (GithubRelease.InvalidApkException ignored) {
+                if (!ready.delete()) {
+                    throw new IOException("Cannot remove invalid OTA cache entry");
+                }
+            }
+        }
+
+        File partial = File.createTempFile("pending-", ".apk", directory);
+        try {
+            try (Response response = openAsset(release.url, operation);
+                 FileOutputStream output = new FileOutputStream(partial)) {
+                ResponseBody body = requireBody(response);
+                if (body.contentLength() != -1 && body.contentLength() != release.size) {
+                    throw new GithubRelease.InvalidApkException();
+                }
+                release.copyVerified(body.byteStream(), output, progress);
+            }
+            operation.ensureActive();
+            verifyPackage(manager, installed, flags, release, partial);
+            operation.ensureActive();
+            if (!partial.renameTo(ready)) {
+                throw new IOException("Cannot store verified update");
+            }
+            pruneCache(context, ready, release.versionCode);
+            return ready;
+        } finally {
+            partial.delete();
+        }
+    }
+
+    private static GithubRelease.Abi installedAbi(PackageInfo installed) throws IOException {
+        // The APK contents, not Build.SUPPORTED_ABIS, identify the channel of a standalone build.
+        if (installed.applicationInfo == null || installed.applicationInfo.sourceDir == null || hasSplits(installed)) {
+            return null;
+        }
+        return GithubRelease.Abi.read(new File(installed.applicationInfo.sourceDir));
+    }
+
+    private static boolean hasSplits(PackageInfo info) {
+        return info.splitNames != null && info.splitNames.length != 0
+                || info.applicationInfo != null && info.applicationInfo.splitSourceDirs != null && info.applicationInfo.splitSourceDirs.length != 0;
+    }
+
+    private static void verifyPackage(PackageManager manager, PackageInfo installed, int flags, GithubRelease release, File apk) throws IOException {
+        PackageInfo candidate = manager.getPackageArchiveInfo(apk.getPath(), flags);
+        if (candidate == null || !installed.packageName.equals(candidate.packageName) || hasSplits(candidate)
+                || PackageInfoCompat.getLongVersionCode(candidate) != release.versionCode
+                || !sameSigners(signers(installed), signers(candidate)) || GithubRelease.Abi.read(apk) != release.abi) {
+            throw new GithubRelease.InvalidApkException();
+        }
+    }
+
+    private static Signature[] signers(PackageInfo info) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            return info.signingInfo == null ? null : info.signingInfo.getApkContentsSigners();
+        }
+        return info.signatures;
+    }
+
+    private static boolean sameSigners(Signature[] installed, Signature[] candidate) {
+        return installed != null && candidate != null && installed.length > 0 && installed.length == candidate.length
+                && new HashSet<>(Arrays.asList(installed)).equals(new HashSet<>(Arrays.asList(candidate)));
+    }
+
+    private static Request.Builder request(String url) {
+        return new Request.Builder().url(url).header("User-Agent", "ExteraDive-Updater");
+    }
+
+    private static Response openAsset(String url, Operation operation) throws IOException {
+        URI current = URI.create(url);
+        for (int i = 0; i < 5; ++i) {
+            Response response = operation.prepare(request(current.toString()).build()).execute();
+            if (!response.isRedirect()) {
+                return response;
+            }
+            String location;
+            try (response) {
+                location = response.header("Location");
+            }
+            if (location == null) {
+                throw new IOException("Missing GitHub asset redirect");
+            }
+            try {
+                current = current.resolve(location);
+            } catch (IllegalArgumentException exception) {
+                throw new IOException("Malformed GitHub asset redirect", exception);
+            }
+            if (!GithubRelease.isAssetRedirect(current)) {
+                throw new IOException("Unexpected GitHub asset redirect");
+            }
+        }
+        throw new IOException("Too many GitHub asset redirects");
+    }
+
+    private static ResponseBody requireBody(Response response) throws IOException {
+        ResponseBody body = response.body();
+        if (response.code() != 200 || body == null) {
+            throw new IOException("GitHub HTTP " + response.code());
+        }
+        return body;
+    }
+
+    private static File cacheDir(Context context) {
+        return new File(context.getCacheDir(), "github-updates");
+    }
+
+    private static void pruneCache(Context context, File keep, long versionCode) {
+        File[] files = cacheDir(context).listFiles();
+        if (files == null) {
+            return;
+        }
+        for (File file : files) {
+            if (file.equals(keep)) {
+                continue;
+            }
+            String name = file.getName();
+            if (name.startsWith("pending-") && name.endsWith(".apk")) {
+                file.delete();
+            } else if (name.matches("[0-9]{1,10}-exteradive-(arm64-v8a|armeabi-v7a)\\.apk")
+                    && Long.parseLong(name.substring(0, name.indexOf('-'))) <= versionCode) {
+                file.delete();
+            }
+        }
+    }
+}

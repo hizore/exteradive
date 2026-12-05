@@ -4,16 +4,20 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.os.Build;
 import android.view.TextureView;
 import android.view.View;
 import android.widget.FrameLayout;
 
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.MediaController;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.VideoEditedInfo;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProvider;
+
+import app.exteraless.chats.ChatsConfig;
 
 /** UI contract of the round-video camera view used by chats and story replies. */
 public abstract class InstantCameraViewBase extends FrameLayout {
@@ -68,9 +72,17 @@ public abstract class InstantCameraViewBase extends FrameLayout {
             Theme.ResourcesProvider resourcesProvider,
             boolean isNewDesign
     ) {
-        return app.exteraless.chats.ChatsConfig.cameraType() == app.exteraless.chats.ChatsConfig.CAMERA_TYPE_TELEGRAM
+        int cameraType = ChatsConfig.cameraType();
+        return usesRoundVideoRecorder(cameraType)
                 ? new InstantCameraView2(context, delegate, resourcesProvider, isNewDesign)
                 : new InstantCameraView(context, delegate, resourcesProvider, isNewDesign);
+    }
+
+    public static boolean usesRoundVideoRecorder(int cameraType) {
+        return cameraType == ChatsConfig.CAMERA_TYPE_TELEGRAM
+                || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                && (cameraType == ChatsConfig.CAMERA_TYPE_CAMERA_2
+                || cameraType == ChatsConfig.CAMERA_TYPE_SYSTEM && SharedConfig.isUsingCamera2()));
     }
 
     /** Sets the host animation callback. */

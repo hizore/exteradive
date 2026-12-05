@@ -4,19 +4,26 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
+import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.CaptureResult;
+import android.hardware.camera2.TotalCaptureResult;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.Looper;
 import android.util.Range;
 import android.util.Size;
 import android.view.Display;
 import android.view.Surface;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.OptIn;
 import androidx.camera.camera2.interop.Camera2CameraInfo;
+import androidx.camera.camera2.interop.Camera2Interop;
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop;
 import androidx.camera.core.Camera;
 import androidx.camera.core.CameraControl;
@@ -29,7 +36,6 @@ import androidx.camera.core.FocusMeteringAction;
 import androidx.camera.core.MirrorMode;
 import androidx.camera.core.Preview;
 import androidx.camera.core.SessionConfig;
-import androidx.camera.core.SurfaceRequest;
 import androidx.camera.core.UseCaseGroup;
 import androidx.camera.core.ZoomState;
 import androidx.camera.core.resolutionselector.AspectRatioStrategy;
@@ -51,8 +57,10 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.ui.Stories.recorder.DualCameraView;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -60,6 +68,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import app.exteraless.chats.ChatsConfig;
+import app.exteraless.camera.RoundVideoRearLenses.Endpoint;
+import app.exteraless.camera.RoundVideoRearLenses.Lens;
 
 /**
  * Камера круглых видеосообщений на CameraX.
@@ -124,10 +134,11 @@ public class CameraXSession {
 
     private static final Range<Integer> FPS_60_RANGE = new Range<>(60, 60);
     private static final Range<Integer> FPS_30_RANGE = new Range<>(30, 30);
+    private static final long REAR_LENS_TIMEOUT_MS = 2_500;
     /** Если характеристик сенсора нет, считаем его обычным 4:3. */
     private static final Size FALLBACK_SENSOR_ASPECT = new Size(4, 3);
 
-    private static final Map<CameraSelector, Boolean> STABILIZATION_SUPPORT_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, Boolean> STABILIZATION_SUPPORT_CACHE = new ConcurrentHashMap<>();
     private static volatile Boolean seamlessSwitchingAvailableCache;
 
     private final CameraLifecycle lifecycle;
@@ -151,6 +162,17 @@ public class CameraXSession {
     private boolean isBinding;
     private boolean isTorchOn;
     private volatile int recordingFrameRate = 30;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Map<String, CameraSelector> rearSelectors = new HashMap<>();
+    private final Set<String> rejectedRearRoutes = new HashSet<>();
+    private final Set<String> rejectedFastRoutes = new HashSet<>();
+    private final Set<LiveData<CameraState>> observedCameraStates = new HashSet<>();
+    private RoundVideoRearLenses rearLenses;
+    private Lens rearLens;
+    private Endpoint rearEndpoint;
+    private RearLensCheck rearLensCheck;
+    private Runnable onBound;
+    private int bindingGeneration;
 
     public CameraXSession(CameraLifecycle lifecycle, Preview.SurfaceProvider surfaceProvider) {
         this.lifecycle = lifecycle;
@@ -159,8 +181,9 @@ public class CameraXSession {
 
     // ---- Создание и разбор ----
 
-    public void initCamera(Context context, boolean frontface, boolean dual, Runnable onReady) {
+    public void initCamera(Context context, boolean frontface, boolean dual, float previousRearLensRatio, Runnable onReady) {
         isFrontface = frontface;
+        onBound = onReady;
         final ListenableFuture<ProcessCameraProvider> future;
         try {
             future = ProcessCameraProvider.getInstance(context);
@@ -175,17 +198,32 @@ public class CameraXSession {
                 if (lifecycle.getLifecycle().getCurrentState() == Lifecycle.State.DESTROYED) {
                     return;
                 }
-                isDualMode = dual && supportsConcurrentFrontBackPair();
-                rebindCamera();
+                readRearLenses(context, previousRearLensRatio);
+                // A concurrent pair can't rebind a different rear camera in isolation.
+                isDualMode = dual && !ChatsConfig.extendedFramesPerSecond.Bool()
+                        && (rearLenses == null || rearLenses.availableCount(rejectedRearRoutes) < 2)
+                        && supportsConcurrentFrontBackPair();
                 lifecycle.start();
-                if (onReady != null) {
-                    onReady.run();
-                }
+                rebindCamera();
             } catch (Exception e) {
                 FileLog.e(e);
                 isInitiated = false;
             }
         }, ContextCompat.getMainExecutor(context));
+    }
+
+    private void readRearLenses(Context context, float previousRearLensRatio) {
+        CameraManager manager = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
+        if (manager == null) return;
+        try {
+            rearLenses = RoundVideoRearLenses.read(manager, FileLog::d);
+            if (rearLenses != null) {
+                rearLens = rearLenses.atRatio(previousRearLensRatio);
+                if (rearLens == null) rearLens = ChatsConfig.startWithWideAngleCamera.Bool() ? rearLenses.widest() : rearLenses.main;
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
     }
 
     /** Закрытие может прилететь с потока камеры — уводим на UI, там живёт жизненный цикл. */
@@ -201,6 +239,7 @@ public class CameraXSession {
         } catch (Exception e) {
             FileLog.e(e);
         } finally {
+            onBound = null;
             lifecycle.stop();
             isInitiated = false;
             clearCameraReferences();
@@ -214,6 +253,7 @@ public class CameraXSession {
             return;
         }
         isBinding = true;
+        bindingGeneration++;
         recordingFrameRate = 30;
         clearCameraReferences();
         try {
@@ -235,10 +275,19 @@ public class CameraXSession {
             clearCameraReferences();
         } finally {
             isBinding = false;
+            if (isInitiated && rearLensCheck != null) {
+                mainHandler.postDelayed(rearLensCheck, REAR_LENS_TIMEOUT_MS);
+            } else if (onBound != null) {
+                onBound.run();
+            }
         }
     }
 
     private void clearCameraReferences() {
+        if (rearLensCheck != null) mainHandler.removeCallbacks(rearLensCheck);
+        rearLensCheck = null;
+        for (LiveData<CameraState> states : observedCameraStates) states.removeObservers(lifecycle);
+        observedCameraStates.clear();
         cameraBack = null;
         cameraFront = null;
         camera = null;
@@ -247,42 +296,73 @@ public class CameraXSession {
         cameraControl = null;
         previewUseCaseBack = null;
         previewUseCase = null;
+        rearEndpoint = null;
     }
 
     // ---- Привязка ----
 
     /**
-     * Одна линза. Порядок попыток тот же, что у exteraGram: сперва запрошенные 60 кадров,
-     * потом без стабилизации, потом 30, потом вообще без требований к частоте — на
-     * каждом шаге превью пересобирается, потому что частота задаётся при сборке.
+     * Одна линза: сначала 60 кадров без EIS, затем 30 со стабилизацией по настройке,
+     * затем без требования к частоте. На каждом шаге превью пересобирается.
      */
     private void bindSingleUseCases() {
+        if (isFrontface || rearLenses == null) {
+            bindSingleCamera(null);
+            return;
+        }
+        if (!bindRearLens(rearLens) && rearLens != rearLenses.main) {
+            rearLens = rearLenses.main;
+            bindRearLens(rearLens);
+        }
+        if (camera == null) bindSingleCamera(null);
+    }
+
+    private boolean bindRearLens(Lens lens) {
+        if (lens == null) return false;
+        for (Endpoint endpoint : lens.endpoints()) {
+            if (rejectedRearRoutes.contains(endpoint.key())) continue;
+            if (bindSingleCamera(endpoint)) return true;
+            rejectedRearRoutes.add(endpoint.key());
+        }
+        return false;
+    }
+
+    @OptIn(markerClass = ExperimentalCamera2Interop.class)
+    private CameraSelector rearSelector(String id) {
+        return rearSelectors.computeIfAbsent(id, ignored -> new CameraSelector.Builder()
+                .requireLensFacing(CameraSelector.LENS_FACING_BACK)
+                .addCameraFilter(infos -> {
+                    ArrayList<CameraInfo> matches = new ArrayList<>(1);
+                    for (CameraInfo info : infos) {
+                        if (id.equals(Camera2CameraInfo.from(info).getCameraId())) matches.add(info);
+                    }
+                    return matches;
+                }).build());
+    }
+
+    private boolean bindSingleCamera(Endpoint endpoint) {
+        rearEndpoint = endpoint;
         try {
-            cameraSelector = isFrontface ? CameraSelector.DEFAULT_FRONT_CAMERA : CameraSelector.DEFAULT_BACK_CAMERA;
-            if (!provider.hasCamera(cameraSelector)) {
-                isInitiated = false;
-                return;
+            cameraSelector = isFrontface ? CameraSelector.DEFAULT_FRONT_CAMERA : endpoint == null
+                    ? CameraSelector.DEFAULT_BACK_CAMERA : rearSelector(endpoint.deviceId);
+            if (!provider.hasCamera(cameraSelector)) return false;
+            if (endpoint != null && endpoint.usesLogicalZoom()) {
+                ZoomState zoom = provider.getCameraInfo(cameraSelector).getZoomState().getValue();
+                if (zoom != null && (endpoint.zoomRatio < zoom.getMinZoomRatio() - 0.001f
+                        || endpoint.zoomRatio > zoom.getMaxZoomRatio() + 0.001f)) return false;
             }
-            final boolean extendedFps = ChatsConfig.extendedFramesPerSecond.Bool();
+            final boolean extendedFps = ChatsConfig.extendedFramesPerSecond.Bool()
+                    && !rejectedFastRoutes.contains(activeRouteKey());
             final boolean stabilization = ChatsConfig.cameraStabilization.Bool()
+                    && (endpoint == null || endpoint.physicalId == null && !endpoint.usesLogicalZoom())
                     && isPreviewStabilizationSupported(cameraSelector);
 
-            previewUseCase = buildPreview(cameraSelector, stabilization, null, extendedFps);
-            previewUseCase.setSurfaceProvider(surfaceProviderPrimary);
-
             if (extendedFps) {
+                buildSinglePreview(false, true);
                 camera = tryBindSingleAtExtendedFrameRate();
-                if (camera == null && stabilization) {
-                    previewUseCase = buildPreview(cameraSelector, false, null, true);
-                    previewUseCase.setSurfaceProvider(surfaceProviderPrimary);
-                    camera = tryBindSingleAtExtendedFrameRate();
-                }
-                if (camera == null) {
-                    previewUseCase = buildPreview(cameraSelector, stabilization, null, false);
-                    previewUseCase.setSurfaceProvider(surfaceProviderPrimary);
-                    camera = tryBindSingleAtFrameRate(FPS_30_RANGE);
-                }
-            } else {
+            }
+            if (camera == null) {
+                buildSinglePreview(stabilization, false);
                 camera = tryBindSingleAtFrameRate(FPS_30_RANGE);
             }
 
@@ -294,36 +374,87 @@ public class CameraXSession {
                 }
             }
             if (camera == null && stabilization) {
-                previewUseCase = buildPreview(cameraSelector, false, null, false);
-                previewUseCase.setSurfaceProvider(surfaceProviderPrimary);
+                buildSinglePreview(false, false);
                 camera = provider.bindToLifecycle(lifecycle, cameraSelector, previewUseCase);
             }
-            if (camera == null) {
-                isInitiated = false;
-                return;
-            }
+            if (camera == null) return false;
             cameraControl = camera.getCameraControl();
+            FileLog.d("RoundVideo CameraX route bound: " + activeRouteKey() + ", fps=" + recordingFrameRate);
             observeCameraState(camera);
             applyInitialZoom(camera, cameraControl);
             updateTorchState();
+            return true;
         } catch (Exception e) {
             FileLog.e(e);
-            isInitiated = false;
+            if (previewUseCase != null) provider.unbind(previewUseCase);
+            camera = null;
+            cameraControl = null;
+            return false;
+        }
+    }
+
+    private void buildSinglePreview(boolean stabilization, boolean prefer60) {
+        rearLensCheck = rearEndpoint != null && rearLens != rearLenses.main ? new RearLensCheck(rearEndpoint) : null;
+        Preview preview = buildPreview(cameraSelector, stabilization, null, prefer60);
+        previewUseCase = preview;
+        preview.setSurfaceProvider(request -> {
+            if (previewUseCase == preview) surfaceProviderPrimary.onSurfaceRequested(request);
+            else request.willNotProvideSurface();
+        });
+    }
+
+    private String activeRouteKey() {
+        return rearEndpoint == null ? (isFrontface ? "front" : "back") : rearEndpoint.key();
+    }
+
+    private final class RearLensCheck extends CameraCaptureSession.CaptureCallback implements Runnable {
+        private final Endpoint endpoint;
+        private boolean confirmationPosted;
+
+        RearLensCheck(Endpoint endpoint) {
+            this.endpoint = endpoint;
+        }
+
+        @Override
+        public void onCaptureCompleted(@NonNull CameraCaptureSession session, @NonNull CaptureRequest request,
+                                       @NonNull TotalCaptureResult result) {
+            if (confirmationPosted || !session.getDevice().getId().equals(endpoint.deviceId)) return;
+            String physicalId = endpoint.physicalId;
+            if (endpoint.usesLogicalZoom()) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
+                Float requestedZoom = request.get(CaptureRequest.CONTROL_ZOOM_RATIO);
+                if (requestedZoom == null || Math.abs(requestedZoom / endpoint.zoomRatio - 1f) > 0.03f) return;
+                physicalId = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
+                if (!endpoint.matchesLogicalResult(physicalId, result.get(CaptureResult.LENS_FOCAL_LENGTH),
+                        result.get(CaptureResult.CONTROL_ZOOM_RATIO))) return;
+            }
+            confirmationPosted = true;
+            String activeId = physicalId;
+            mainHandler.post(() -> {
+                if (rearLensCheck != this) return;
+                mainHandler.removeCallbacks(this);
+                rearLensCheck = null;
+                FileLog.d("RoundVideo CameraX lens streaming: " + endpoint.key() + ", physicalId=" + activeId);
+                if (onBound != null) onBound.run();
+            });
+        }
+
+        @Override
+        public void run() {
+            if (rearLensCheck != this) return;
+            boolean retryAt30 = recordingFrameRate == 60 && rejectedFastRoutes.add(endpoint.key());
+            if (!retryAt30) rejectedRearRoutes.add(endpoint.key());
+            FileLog.d("RoundVideo CameraX lens did not start: " + endpoint.key() + ", retryAt30=" + retryAt30);
+            rebindCamera();
         }
     }
 
     /**
-     * Обе линзы сразу — ради переключения без паузы. Частота при двух камерах даётся
-     * тяжелее, поэтому 60 → 30 → как получится, и только потом откат на одну линзу.
+     * Обе линзы сразу — ради переключения без паузы. Режим 60 кадров идёт через одну линзу.
      */
     private void bindDualUseCases() {
-        final boolean extendedFps = ChatsConfig.extendedFramesPerSecond.Bool();
-        Range<Integer> range = extendedFps ? FPS_60_RANGE : FPS_30_RANGE;
+        Range<Integer> range = FPS_30_RANGE;
         ConcurrentCamera concurrent = tryBindConcurrentCameras(range);
-        if (concurrent == null && extendedFps) {
-            range = FPS_30_RANGE;
-            concurrent = tryBindConcurrentCameras(range);
-        }
         if (concurrent == null && range != null) {
             range = null;
             concurrent = tryBindConcurrentCameras(null);
@@ -384,8 +515,15 @@ public class CameraXSession {
     private Camera tryBindSingleAtExtendedFrameRate() {
         try {
             SessionConfig.Builder builder = new SessionConfig.Builder(previewUseCase);
-            Range<Integer> range = selectExtendedFpsRange(
-                    provider.getCameraInfo(cameraSelector).getSupportedFrameRateRanges(builder.build()));
+            Collection<Range<Integer>> supported = provider.getCameraInfo(cameraSelector).getSupportedFrameRateRanges(builder.build());
+            if (rearEndpoint != null && rearEndpoint.physicalId != null) {
+                Range<Integer>[] physicalRanges = rearEndpoint.sensor.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+                if (physicalRanges == null) return null;
+                Set<Range<Integer>> common = new HashSet<>(supported);
+                common.retainAll(Arrays.asList(physicalRanges));
+                supported = common;
+            }
+            Range<Integer> range = selectExtendedFpsRange(supported);
             if (range == null) {
                 return null;
             }
@@ -432,20 +570,39 @@ public class CameraXSession {
      * Превью под круглое видео: 4:3, свой порядок разрешений и, если попросили,
      * стабилизация и незеркальная фронталка.
      */
+    @OptIn(markerClass = ExperimentalCamera2Interop.class)
     private Preview buildPreview(CameraSelector selector, boolean stabilization,
                                  Range<Integer> range, boolean prefer60) {
-        final Size sensorAspect = getSensorAspect(selector);
-        final Set<Size> capable60 = prefer60 ? get60FpsCapableSizes(selector) : Collections.emptySet();
+        final Endpoint pinned = rearEndpoint != null && rearEndpoint.physicalId != null ? rearEndpoint : null;
+        final Size sensorAspect = getSensorAspect(selector, pinned);
+        final StreamConfigurationMap pinnedMap = pinned == null ? null
+                : pinned.sensor.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+        final Size[] physicalSizes = pinnedMap == null ? null : pinnedMap.getOutputSizes(SurfaceTexture.class);
+        final Set<Size> allowedSizes = physicalSizes == null ? Collections.emptySet()
+                : new HashSet<>(Arrays.asList(physicalSizes));
+        final Set<Size> capable60 = prefer60 ? get60FpsCapableSizes(selector, pinnedMap) : Collections.emptySet();
 
         Preview.Builder builder = new Preview.Builder()
                 .setResolutionSelector(new ResolutionSelector.Builder()
                         .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-                        .setResolutionFilter((sizes, rotation) ->
-                                sortRoundPreviewSizes(sizes, sensorAspect, capable60))
+                        .setResolutionFilter((sizes, rotation) -> {
+                            List<Size> sorted = sortRoundPreviewSizes(sizes, sensorAspect, capable60);
+                            if (!allowedSizes.isEmpty()) sorted.retainAll(allowedSizes);
+                            return sorted;
+                        })
                         .setAllowedResolutionMode(ResolutionSelector.PREFER_CAPTURE_RATE_OVER_HIGHER_RESOLUTION)
                         .build());
         if (range != null) {
             builder.setTargetFrameRate(range);
+        }
+        if (prefer60 || pinned != null || rearLensCheck != null) {
+            Camera2Interop.Extender<Preview> interop = new Camera2Interop.Extender<>(builder);
+            if (prefer60) interop.setCaptureRequestOption(CaptureRequest.CONTROL_CAPTURE_INTENT,
+                    CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && pinned != null) {
+                interop.setPhysicalCameraId(pinned.physicalId);
+            }
+            if (rearLensCheck != null) interop.setSessionCaptureCallback(rearLensCheck);
         }
         // При двух привязанных линзах стабилизация превью не даётся вовсе.
         builder.setPreviewStabilizationEnabled(!isDualMode && stabilization);
@@ -459,8 +616,8 @@ public class CameraXSession {
 
     /**
      * Порядок предпочтений для круглого видео.
-     * Сначала то, что не меньше кружка; из них — умеющее 60 кадров; дальше меньше
-     * обрезки по краям, и лишь потом просто ближе к нужной стороне.
+     * Для 60 кадров сначала размеры с нужной скоростью потока; далее разрешение
+     * кружка и минимум обрезки поля зрения.
      */
     private static List<Size> sortRoundPreviewSizes(List<Size> sizes, Size sensorAspect, Set<Size> capable60) {
         List<Size> sorted = new ArrayList<>(sizes);
@@ -480,6 +637,10 @@ public class CameraXSession {
         final int bShort = Math.min(b.getWidth(), b.getHeight());
         final int bLong = Math.max(b.getWidth(), b.getHeight());
 
+        final boolean aFast = capable60.contains(a);
+        if (aFast != capable60.contains(b)) {
+            return aFast ? -1 : 1;
+        }
         final boolean aEnough = aShort >= target;
         if (aEnough != (bShort >= target)) {
             return aEnough ? -1 : 1;
@@ -490,18 +651,11 @@ public class CameraXSession {
                 return cmp;
             }
         }
-        // Угол обзора важнее 60 кадров: 16:9 у Pixel — это кроп 4:3 (3840×2160 из
-        // 3840×2736), и кружок из него теряет ~20 % ширины. 60 fps берём только
-        // среди размеров с тем же углом.
         int cmp = Long.compare(
                 calculateFieldOfViewPenalty(aShort, aLong, sensorShort, sensorLong) * bShort,
                 calculateFieldOfViewPenalty(bShort, bLong, sensorShort, sensorLong) * aShort);
         if (cmp != 0) {
             return cmp;
-        }
-        final boolean aFast = capable60.contains(a);
-        if (aFast != capable60.contains(b)) {
-            return aFast ? -1 : 1;
         }
         final boolean aComfortable = aShort >= comfortable;
         if (aComfortable != (bShort >= comfortable)) {
@@ -527,21 +681,24 @@ public class CameraXSession {
     }
 
     @OptIn(markerClass = ExperimentalCamera2Interop.class)
-    private Set<Size> get60FpsCapableSizes(CameraSelector selector) {
+    private Set<Size> get60FpsCapableSizes(CameraSelector selector, StreamConfigurationMap pinnedMap) {
         Set<Size> result = new HashSet<>();
         try {
             if (provider == null || selector == null || !provider.hasCamera(selector)) {
                 return result;
             }
-            StreamConfigurationMap map = Camera2CameraInfo.from(provider.getCameraInfo(selector))
+            StreamConfigurationMap map = pinnedMap != null ? pinnedMap
+                    : Camera2CameraInfo.from(provider.getCameraInfo(selector))
                     .getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
             Size[] sizes = map != null ? map.getOutputSizes(SurfaceTexture.class) : null;
             if (sizes != null) {
                 for (Size size : sizes) {
-                    long minDuration = map.getOutputMinFrameDuration(SurfaceTexture.class, size);
-                    // 16 666 667 нс на кадр — это ровно 60 кадров в секунду.
-                    if (minDuration > 0 && minDuration <= 16666667L) {
-                        result.add(size);
+                    try {
+                        long minDuration = map.getOutputMinFrameDuration(SurfaceTexture.class, size);
+                        // 60 and 59.94 fps, including the HAL's nanosecond rounding.
+                        if (minDuration > 0 && minDuration <= 16_750_000L) result.add(size);
+                    } catch (IllegalArgumentException ignored) {
+                        // No duration reported for this size; keep checking the other sizes.
                     }
                 }
             }
@@ -552,10 +709,11 @@ public class CameraXSession {
     }
 
     @OptIn(markerClass = ExperimentalCamera2Interop.class)
-    private Size getSensorAspect(CameraSelector selector) {
+    private Size getSensorAspect(CameraSelector selector, Endpoint pinned) {
         try {
             if (provider != null && selector != null && provider.hasCamera(selector)) {
-                Rect array = Camera2CameraInfo.from(provider.getCameraInfo(selector))
+                Rect array = pinned != null ? pinned.sensor.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+                        : Camera2CameraInfo.from(provider.getCameraInfo(selector))
                         .getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
                 if (array != null && array.width() > 0 && array.height() > 0) {
                     return new Size(array.width(), array.height());
@@ -586,6 +744,7 @@ public class CameraXSession {
         return best;
     }
 
+    @OptIn(markerClass = ExperimentalCamera2Interop.class)
     private boolean isPreviewStabilizationSupported(CameraSelector selector) {
         if (selector == null) {
             return false;
@@ -594,13 +753,14 @@ public class CameraXSession {
             if (provider == null || !provider.hasCamera(selector)) {
                 return false;
             }
-            Boolean cached = STABILIZATION_SUPPORT_CACHE.get(selector);
+            CameraInfo info = provider.getCameraInfo(selector);
+            String id = Camera2CameraInfo.from(info).getCameraId();
+            Boolean cached = STABILIZATION_SUPPORT_CACHE.get(id);
             if (cached != null) {
                 return cached;
             }
-            boolean supported = Preview.getPreviewCapabilities(provider.getCameraInfo(selector))
-                    .isStabilizationSupported();
-            STABILIZATION_SUPPORT_CACHE.put(selector, supported);
+            boolean supported = Preview.getPreviewCapabilities(info).isStabilizationSupported();
+            STABILIZATION_SUPPORT_CACHE.put(id, supported);
             return supported;
         } catch (Exception e) {
             FileLog.e(e);
@@ -701,7 +861,8 @@ public class CameraXSession {
         if (control == null || camera == null) {
             return;
         }
-        control.setZoomRatio(1.0f);
+        control.setZoomRatio(getBaseZoomRatio());
+        if (rearEndpoint != null) return;
         if (!wantsWideAngleStart(camera)) {
             return;
         }
@@ -790,10 +951,10 @@ public class CameraXSession {
     }
 
     public void setZoomRatio(float ratio) {
-        if (cameraControl == null) {
+        if (cameraControl == null || rearLensCheck != null) {
             return;
         }
-        cameraControl.setZoomRatio(ratio);
+        cameraControl.setZoomRatio(Math.max(getMinZoomRatio(), Math.min(getMaxZoomRatio(), ratio)));
     }
 
     public float getZoomRatio() {
@@ -802,11 +963,14 @@ public class CameraXSession {
     }
 
     public float getMinZoomRatio() {
+        if (isPinnedRearLens()) return 1f;
         ZoomState state = zoomState();
-        return state == null ? 1f : state.getMinZoomRatio();
+        return state == null ? 1f : rearEndpoint == null ? state.getMinZoomRatio()
+                : Math.max(state.getMinZoomRatio(), Math.min(state.getMaxZoomRatio(), getBaseZoomRatio()));
     }
 
     public float getMaxZoomRatio() {
+        if (isPinnedRearLens()) return 1f;
         ZoomState state = zoomState();
         return state == null ? 1f : state.getMaxZoomRatio();
     }
@@ -820,6 +984,18 @@ public class CameraXSession {
         return camera == null ? null : camera.getCameraInfo().getZoomState().getValue();
     }
 
+    private boolean isPinnedRearLens() {
+        return rearEndpoint != null && rearEndpoint.physicalId != null;
+    }
+
+    public float getBaseZoomRatio() {
+        return rearEndpoint == null ? 1f : rearEndpoint.zoomRatio;
+    }
+
+    boolean hasRearEndpoint() {
+        return rearEndpoint != null;
+    }
+
     // ---- Переключение камер ----
 
     public void switchCamera() {
@@ -831,6 +1007,27 @@ public class CameraXSession {
         } else {
             rebindCamera();
         }
+    }
+
+    public float[] getRearLensRatios() {
+        return isFrontface || isDualMode || rearLenses == null || rearEndpoint == null ? new float[0]
+                : rearLenses.selectableRatios(rejectedRearRoutes);
+    }
+
+    public float getRearLensRatio() {
+        return rearEndpoint != null && rearLens != null ? rearLens.ratio : 1f;
+    }
+
+    public boolean canSelectRearLens(float ratio) {
+        if (!isReady() || isFrontface || isDualMode || rearLenses == null || rearEndpoint == null) return false;
+        Lens lens = rearLenses.atRatio(ratio);
+        return lens != null && lens.isAvailable(rejectedRearRoutes);
+    }
+
+    public void selectRearLens(float ratio) {
+        if (!canSelectRearLens(ratio)) return;
+        rearLens = rearLenses.atRatio(ratio);
+        rebindCamera();
     }
 
     private void updateActiveControl(boolean frontface) {
@@ -852,7 +1049,7 @@ public class CameraXSession {
     }
 
     public boolean isReady() {
-        return isInitiated && !isBinding && camera != null;
+        return isInitiated && !isBinding && rearLensCheck == null && camera != null;
     }
 
     public boolean isDualMode() {
@@ -911,14 +1108,33 @@ public class CameraXSession {
 
     private void observeCameraState(Camera camera) {
         try {
-            camera.getCameraInfo().getCameraState().observe(lifecycle, state -> {
+            int generation = bindingGeneration;
+            String route = activeRouteKey();
+            LiveData<CameraState> states = camera.getCameraInfo().getCameraState();
+            observedCameraStates.add(states);
+            states.observe(lifecycle, state -> {
                 CameraState.StateError error = state.getError();
                 if (error == null) {
+                    if (state.getType() == CameraState.Type.OPEN && this.camera == camera
+                            && rearLensCheck != null && rearEndpoint != null && rearEndpoint.usesLogicalZoom()
+                            && cameraControl != null) {
+                        cameraControl.setZoomRatio(getBaseZoomRatio());
+                    }
                     return;
                 }
                 FileLog.e("CameraX camera state error: code=" + error.getCode() + " type=" + state.getType());
                 if (error.getCause() != null) {
                     FileLog.e(error.getCause());
+                }
+                if (error.getCode() == CameraState.ERROR_STREAM_CONFIG && !isDualMode) {
+                    mainHandler.post(() -> {
+                        if (this.camera != camera || bindingGeneration != generation || isBinding) return;
+                        boolean retryAt30 = recordingFrameRate == 60 && rejectedFastRoutes.add(route);
+                        if (retryAt30 || (rearEndpoint != null && rejectedRearRoutes.add(route))) {
+                            FileLog.d("CameraX retry: route=" + route + ", retryAt30=" + retryAt30);
+                            rebindCamera();
+                        }
+                    });
                 }
             });
         } catch (Exception e) {

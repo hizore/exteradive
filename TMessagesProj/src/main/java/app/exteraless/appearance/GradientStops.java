@@ -15,6 +15,12 @@ public final class GradientStops {
         return seed == 0 ? AUTO : new GradientStops(new Point(seed | 0xff000000, 0, 0));
     }
 
+    public static GradientStops fromAvatarColors(int upper, int lower, boolean rtl) {
+        if (upper == 0) return legacy(lower);
+        if (lower == 0 || upper == lower) return legacy(upper);
+        return new GradientStops(new Point(upper, rtl ? SCALE : 0, 0), new Point(lower, rtl ? 0 : SCALE, SCALE));
+    }
+
     GradientStops editable(int fallback, int base, int ink, boolean rtl) {
         if (size() >= 2) return this;
         int first = size() == 0 ? fallback : seed();

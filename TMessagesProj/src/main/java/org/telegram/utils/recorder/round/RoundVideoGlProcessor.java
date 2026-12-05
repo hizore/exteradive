@@ -90,11 +90,14 @@ final class RoundVideoGlProcessor {
     private int outputSizeCheckFrame;
     private long lastFrameTime;
     private long firstCameraTimestamp = -1;
+    private long lastPrimaryInputTimestamp = Long.MIN_VALUE;
+    private long lastSecondaryInputTimestamp = Long.MIN_VALUE;
     private long firstPresentationTime;
     private long lastPresentationTime = -1;
     private boolean hasCameraFrame;
     private boolean hasNewCameraFrame;
     private boolean newCameraSessionReady;
+    private boolean awaitingCameraSession;
     private int switchState;
     private long switchStageStartNs;
     private long cameraSwitchStartNs;
@@ -127,6 +130,7 @@ final class RoundVideoGlProcessor {
     private volatile Runnable firstFrameListener;
     private Runnable dualSwitchFrameListener;
     private boolean firstFrameReported;
+    private Runnable sessionFirstFrameListener;
     private volatile RuntimeException initializationError;
 
     private final Runnable switchFrameRunnable = this::drawSwitchFrame;
@@ -329,7 +333,8 @@ final class RoundVideoGlProcessor {
             if (!started || switchState != SWITCH_NONE || !hasCameraFrame) {
                 return;
             }
-            overlayRenderer.captureSwitchFrame(textureId, textureMatrix, false);
+            overlayRenderer.captureSwitchFrame(secondaryInputActive ? secondaryTextureId : textureId,
+                    secondaryInputActive ? secondaryTextureMatrix : textureMatrix, false);
             hasNewCameraFrame = false;
             newCameraSessionReady = false;
             switchOldBlurRadiusPx = 0f;
@@ -355,10 +360,18 @@ final class RoundVideoGlProcessor {
         firstFrameListener = listener;
     }
 
-    public void onCameraSessionConfigured() {
+    public void awaitCameraSession() {
+        Handler currentHandler = handler;
+        if (started && currentHandler != null) currentHandler.post(() -> awaitingCameraSession = true);
+    }
+
+    public void onCameraSessionConfigured(@Nullable Runnable firstOutputFrameListener) {
         Handler currentHandler = handler;
         if (!started || currentHandler == null) return;
         currentHandler.post(() -> {
+            awaitingCameraSession = false;
+            if (!recordingStarted) firstFrameReported = false;
+            sessionFirstFrameListener = firstOutputFrameListener;
             if (switchState != SWITCH_NONE) {
                 newCameraSessionReady = true;
             }
@@ -569,6 +582,13 @@ final class RoundVideoGlProcessor {
         }
 
         makeCurrent();
+        // Recording follows camera timestamps, not the refresh rate of the preview display.
+        EGL14.eglSwapInterval(eglDisplay, 0);
+        if (previewEglSurface != EGL14.EGL_NO_SURFACE
+                && EGL14.eglMakeCurrent(eglDisplay, previewEglSurface, previewEglSurface, eglContext)) {
+            EGL14.eglSwapInterval(eglDisplay, 0);
+            makeCurrent();
+        }
         diagnostics.log("GL initialized: egl=" + versions[0] + "." + versions[1]
                 + ", vendor=" + GLES20.glGetString(GLES20.GL_VENDOR)
                 + ", renderer=" + GLES20.glGetString(GLES20.GL_RENDERER)
@@ -662,8 +682,17 @@ final class RoundVideoGlProcessor {
             float[] matrix = secondary ? secondaryTextureMatrix : textureMatrix;
             int cameraTexture = secondary ? secondaryTextureId : textureId;
             surfaceTexture.updateTexImage();
-            surfaceTexture.getTransformMatrix(matrix);
             long timestamp = surfaceTexture.getTimestamp();
+            // When callbacks queue up, updateTexImage can return the same buffer again.
+            // Never send a second sample (with an artificial timestamp) for that buffer.
+            if (secondary) {
+                if (timestamp == lastSecondaryInputTimestamp) return;
+                lastSecondaryInputTimestamp = timestamp;
+            } else {
+                if (timestamp == lastPrimaryInputTimestamp) return;
+                lastPrimaryInputTimestamp = timestamp;
+            }
+            surfaceTexture.getTransformMatrix(matrix);
             inputFrames++;
             long inputCount;
             if (secondary) {
@@ -676,7 +705,10 @@ final class RoundVideoGlProcessor {
                         + ", cameraTimestampNs=" + timestamp
                         + ", elapsedMs=" + elapsedMs(glStartedNs));
             }
-            if (secondary != secondaryInputActive) return;
+            if (secondary != secondaryInputActive || awaitingCameraSession) return;
+            Runnable firstOutputFrameListener = sessionFirstFrameListener;
+            sessionFirstFrameListener = null;
+            if (firstOutputFrameListener != null) firstOutputFrameListener.run();
             if (!recordingStarted) {
                 renderPreviewAndNotify(cameraTexture, matrix);
                 Runnable listener = firstFrameListener;

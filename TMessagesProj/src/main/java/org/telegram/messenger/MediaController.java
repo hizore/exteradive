@@ -121,6 +121,8 @@ import org.telegram.ui.Components.Reactions.ReactionsLayoutInBubble;
 import org.telegram.ui.Components.VideoPlayer;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PhotoViewer;
+import org.telegram.utils.gallery.GalleryAlbum;
+import org.telegram.utils.gallery.GalleryStore;
 import org.telegram.ui.Stories.DarkThemeResourceProvider;
 import org.telegram.ui.Stories.recorder.StoryEntry;
 
@@ -137,8 +139,10 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Timer;
 import java.util.TimerTask;
@@ -194,35 +198,6 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         long pcmOffset;
     }
 
-    private static final String GALLERY_DATE = Build.VERSION.SDK_INT > 28 ? MediaStore.Images.Media.DATE_MODIFIED : MediaStore.Images.Media.DATE_TAKEN;
-    private static final String GALLERY_ORDER = GALLERY_DATE + " DESC, _id DESC";
-    private static final int RECENT_LIMIT = 60;
-    private static final String[] projectionPhotos = {
-            MediaStore.Images.Media._ID,
-            MediaStore.Images.Media.BUCKET_ID,
-            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
-            MediaStore.Images.Media.DATA,
-            Build.VERSION.SDK_INT > 28 ? MediaStore.Images.Media.DATE_MODIFIED : MediaStore.Images.Media.DATE_TAKEN,
-            MediaStore.Images.Media.ORIENTATION,
-            MediaStore.Images.Media.WIDTH,
-            MediaStore.Images.Media.HEIGHT,
-            MediaStore.Images.Media.SIZE,
-            MediaStore.Images.Media.DATE_ADDED
-    };
-
-    private static final String[] projectionVideo = {
-            MediaStore.Video.Media._ID,
-            MediaStore.Video.Media.BUCKET_ID,
-            MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
-            MediaStore.Video.Media.DATA,
-            Build.VERSION.SDK_INT > 28 ? MediaStore.Images.Media.DATE_MODIFIED : MediaStore.Video.Media.DATE_TAKEN,
-            MediaStore.Video.Media.DURATION,
-            MediaStore.Video.Media.WIDTH,
-            MediaStore.Video.Media.HEIGHT,
-            MediaStore.Video.Media.SIZE,
-            MediaStore.Video.Media.DATE_ADDED
-    };
-
     public static class AudioEntry {
         public long id;
         public String author;
@@ -233,23 +208,47 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         public MessageObject messageObject;
     }
 
+    /**
+     * An album as the pickers show it. One made from a {@link GalleryAlbum} (see {@link GalleryAlbums}) is a view
+     * of that snapshot album: its photo entries come from the screen's {@link GalleryPhotoPool} only when reached.
+     * Not changed after it is made.
+     */
     public static class AlbumEntry {
         public int bucketId;
         public boolean videoOnly;
         public String bucketName;
         public PhotoEntry coverPhoto;
-        public ArrayList<PhotoEntry> photos = new ArrayList<>();
-        public SparseArray<PhotoEntry> photosByIds = new SparseArray<>();
+        public final List<PhotoEntry> photos;
+        /** The snapshot album this is a view of, or null for an album a screen builds itself. */
+        @Nullable
+        public final GalleryAlbum album;
+        private final GalleryPhotoPool pool;
 
         public AlbumEntry(int bucketId, String bucketName, PhotoEntry coverPhoto) {
             this.bucketId = bucketId;
             this.bucketName = bucketName;
             this.coverPhoto = coverPhoto;
+            this.photos = new ArrayList<>();
+            this.album = null;
+            this.pool = null;
         }
 
-        public void addPhoto(PhotoEntry photoEntry) {
-            photos.add(photoEntry);
-            photosByIds.put(photoEntry.imageId, photoEntry);
+        public AlbumEntry(GalleryAlbum album, GalleryPhotoPool pool) {
+            this.bucketId = album.bucketId;
+            this.bucketName = album.name;
+            this.videoOnly = album.videoOnly();
+            this.coverPhoto = album.cover != null ? pool.get(album.cover) : null;
+            this.photos = pool.listOf(album.items);
+            this.album = album;
+            this.pool = pool;
+        }
+
+        /** The photos for the viewer: of a snapshot album, rows get entries only when the viewer reaches them. */
+        public List<Object> photosForViewer() {
+            if (album != null) {
+                return new GalleryPhotoList(Collections.emptyList(), album.items, pool);
+            }
+            return new ArrayList<>(photos);
         }
     }
 
@@ -670,10 +669,12 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         private volatile boolean parsedXmp;
         public boolean isLivePhoto;
         private boolean loadingLivePhoto;
+        private boolean loadingLivePhotoUrgent;
+        private Runnable livePhotoJob;
         private ArrayList<Runnable> onLivePhotoLoaded;
 
         private static DispatchQueue livePhotoQueue;
-        private Runnable livePhotoLoadRunnable;
+        private static DispatchQueue livePhotoUrgentQueue;
 
         @Override
         public boolean isLivePhoto() {
@@ -695,6 +696,11 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
 
         // UI thread only: returns true if isLivePhoto() won't block, otherwise parses it once on a background queue and calls onLoaded on the UI thread
         public boolean loadLivePhoto(Runnable onLoaded) {
+            return loadLivePhoto(onLoaded, false);
+        }
+
+        // urgent: someone waits for the answer (a tap), so the parse doesn't stand behind the cells' requests
+        public boolean loadLivePhoto(Runnable onLoaded, boolean urgent) {
             if (isLivePhotoLoaded()) return true;
             if (onLoaded != null) {
                 if (onLivePhotoLoaded == null) {
@@ -704,39 +710,56 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                     onLivePhotoLoaded.add(onLoaded);
                 }
             }
-            if (!loadingLivePhoto) {
+            if (urgent) {
+                if (!loadingLivePhotoUrgent) {
+                    loadingLivePhotoUrgent = true;
+                    loadingLivePhoto = true;
+                    if (livePhotoJob != null) {
+                        livePhotoQueue.cancelRunnable(livePhotoJob);
+                        livePhotoJob = null;
+                    }
+                    if (livePhotoUrgentQueue == null) {
+                        livePhotoUrgentQueue = new DispatchQueue("livePhotoUrgentQueue");
+                    }
+                    livePhotoUrgentQueue.postRunnable(this::parseLivePhotoInBackground);
+                }
+            } else if (!loadingLivePhoto) {
                 loadingLivePhoto = true;
                 if (livePhotoQueue == null) {
                     livePhotoQueue = new DispatchQueue("livePhotoQueue");
                 }
-                final Runnable[] load = new Runnable[1];
-                load[0] = () -> {
-                    isLivePhoto();
-                    AndroidUtilities.runOnUIThread(() -> {
-                        if (livePhotoLoadRunnable != load[0]) return;
-                        livePhotoLoadRunnable = null;
-                        loadingLivePhoto = false;
-                        final ArrayList<Runnable> callbacks = onLivePhotoLoaded;
-                        onLivePhotoLoaded = null;
-                        if (callbacks != null) {
-                            for (int i = 0; i < callbacks.size(); ++i) {
-                                callbacks.get(i).run();
-                            }
-                        }
-                    });
-                };
-                livePhotoLoadRunnable = load[0];
-                livePhotoQueue.postRunnable(load[0]);
+                livePhotoQueue.postRunnable(livePhotoJob = this::parseLivePhotoInBackground);
             }
             return false;
         }
 
-        public void cancelLivePhotoParse() {
-            if (livePhotoLoadRunnable != null) {
-                livePhotoQueue.cancelRunnable(livePhotoLoadRunnable);
-                livePhotoLoadRunnable = null;
+        // UI thread only: drops onLoaded; a queued parse that nobody waits for anymore leaves the queue
+        public void cancelLoadLivePhoto(Runnable onLoaded) {
+            if (onLivePhotoLoaded != null) {
+                onLivePhotoLoaded.remove(onLoaded);
+            }
+            if (livePhotoJob != null && (onLivePhotoLoaded == null || onLivePhotoLoaded.isEmpty())) {
+                livePhotoQueue.cancelRunnable(livePhotoJob);
+                livePhotoJob = null;
                 loadingLivePhoto = false;
-                onLivePhotoLoaded = null;
+            }
+        }
+
+        private void parseLivePhotoInBackground() {
+            isLivePhoto();
+            AndroidUtilities.runOnUIThread(this::onLivePhotoParsed);
+        }
+
+        private void onLivePhotoParsed() {
+            loadingLivePhoto = false;
+            loadingLivePhotoUrgent = false;
+            livePhotoJob = null;
+            final ArrayList<Runnable> callbacks = onLivePhotoLoaded;
+            onLivePhotoLoaded = null;
+            if (callbacks != null) {
+                for (int i = 0; i < callbacks.size(); ++i) {
+                    callbacks.get(i).run();
+                }
             }
         }
 
@@ -832,6 +855,32 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             this.orientation = rotation;
             this.invert = invert;
             return this;
+        }
+
+        /**
+         * The MediaStore row of this gallery entry changed: its fields follow, edits stay. If the file
+         * itself changed, the live photo check runs again. UI thread.
+         */
+        public void updateFromGallery(org.telegram.utils.gallery.GalleryItem item) {
+            final boolean fileChanged = !TextUtils.equals(path, item.path) || size != item.size || dateTaken != item.date;
+            bucketId = item.bucketId;
+            dateTaken = item.date;
+            path = item.path;
+            orientation = item.orientation;
+            duration = item.duration;
+            width = item.width;
+            height = item.height;
+            size = item.size;
+            if (fileChanged) {
+                synchronized (this) {
+                    parsedXmp = false;
+                    isLivePhoto = false;
+                    livePhotoVideoOffset = 0;
+                    livePhotoTimestampUs = 0;
+                    // a live photo is shown as a video once parsed: back to what the row says
+                    isVideo = item.video;
+                }
+            }
         }
 
         @Override
@@ -1139,13 +1188,6 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     private ArrayList<MessageObject> voiceMessagesPlaylist;
     private SparseArray<MessageObject> voiceMessagesPlaylistMap;
 
-    private static Runnable refreshGalleryRunnable;
-    public static AlbumEntry allMediaAlbumEntry;
-    public static AlbumEntry allPhotosAlbumEntry;
-    public static AlbumEntry allVideosAlbumEntry;
-    public static ArrayList<AlbumEntry> allMediaAlbums = new ArrayList<>();
-    public static ArrayList<AlbumEntry> allPhotoAlbums = new ArrayList<>();
-    private static Runnable broadcastPhotosRunnable;
 
     public boolean isSilent = false;
     private boolean isPaused = false;
@@ -1385,114 +1427,12 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         }
     }
 
-    private static class GalleryObserverInternal extends ContentObserver {
-        public GalleryObserverInternal() {
-            super(null);
-        }
-
-        private void scheduleReloadRunnable() {
-            AndroidUtilities.runOnUIThread(refreshGalleryRunnable = () -> {
-                if (PhotoViewer.getInstance().isVisible()) {
-                    scheduleReloadRunnable();
-                    return;
-                }
-                refreshGalleryRunnable = null;
-                loadGalleryPhotosAlbums(0);
-            }, 2000);
-        }
-
-        @Override
-        public void onChange(boolean selfChange) {
-            super.onChange(selfChange);
-            if (refreshGalleryRunnable != null) {
-                AndroidUtilities.cancelRunOnUIThread(refreshGalleryRunnable);
-            }
-            scheduleReloadRunnable();
-        }
-    }
-
-    private static class GalleryObserverExternal extends ContentObserver {
-        public GalleryObserverExternal() {
-            super(null);
-        }
-
-        @Override
-        public void onChange(boolean selfChange) {
-            super.onChange(selfChange);
-            if (refreshGalleryRunnable != null) {
-                AndroidUtilities.cancelRunOnUIThread(refreshGalleryRunnable);
-            }
-            AndroidUtilities.runOnUIThread(refreshGalleryRunnable = () -> {
-                refreshGalleryRunnable = null;
-                loadGalleryPhotosAlbums(0);
-            }, 2000);
-        }
-    }
-
+    /** UI thread, when the app comes back from background. */
     public static void checkGallery() {
-        if (Build.VERSION.SDK_INT < 24 || allPhotosAlbumEntry == null) {
-            return;
+        final GalleryStore store = GalleryStore.peek();
+        if (store != null) {
+            store.onResume();
         }
-        final int prevSize = allPhotosAlbumEntry.photos.size();
-        Utilities.globalQueue.postRunnable(() -> {
-            int count = 0;
-            Cursor cursor = null;
-            try {
-                final Context context = ApplicationLoader.applicationContext;
-                if (
-                    Build.VERSION.SDK_INT >= 33 && (
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
-                    ) ||
-                    context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-                ) {
-                    cursor = MediaStore.Images.Media.query(context.getContentResolver(), MediaStore.Images.Media.EXTERNAL_CONTENT_URI, new String[]{"COUNT(_id)"}, null, null, null);
-                    if (cursor != null) {
-                        if (cursor.moveToNext()) {
-                            count += cursor.getInt(0);
-                        }
-                    }
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                if (cursor != null) {
-                    cursor.close();
-                }
-            }
-            try {
-                final Context context = ApplicationLoader.applicationContext;
-                if (
-                    Build.VERSION.SDK_INT >= 33 && (
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
-                    ) ||
-                    context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-                ) {
-                    cursor = MediaStore.Images.Media.query(context.getContentResolver(), MediaStore.Video.Media.EXTERNAL_CONTENT_URI, new String[]{"COUNT(_id)"}, null, null, null);
-                    if (cursor != null) {
-                        if (cursor.moveToNext()) {
-                            count += cursor.getInt(0);
-                        }
-                    }
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                if (cursor != null) {
-                    cursor.close();
-                }
-            }
-            if (prevSize != count) {
-                if (refreshGalleryRunnable != null) {
-                    AndroidUtilities.cancelRunOnUIThread(refreshGalleryRunnable);
-                    refreshGalleryRunnable = null;
-                }
-                loadGalleryPhotosAlbums(0);
-            }
-        }, 2000);
     }
 
 
@@ -1676,28 +1616,6 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 MediaStore.Images.ImageColumns.WIDTH,
                 MediaStore.Images.ImageColumns.HEIGHT
         };
-
-        ContentResolver contentResolver = ApplicationLoader.applicationContext.getContentResolver();
-        try {
-            contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, new GalleryObserverExternal());
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-        try {
-            contentResolver.registerContentObserver(MediaStore.Images.Media.INTERNAL_CONTENT_URI, true, new GalleryObserverInternal());
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-        try {
-            contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, new GalleryObserverExternal());
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-        try {
-            contentResolver.registerContentObserver(MediaStore.Video.Media.INTERNAL_CONTENT_URI, true, new GalleryObserverInternal());
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
     }
 
     @Override
@@ -6925,11 +6843,6 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         return null;
     }
 
-    public static int compareGalleryPhotos(PhotoEntry a, PhotoEntry b) {
-        int date = Long.compare(b.dateTaken, a.dateTaken);
-        return date != 0 ? date : Integer.compare(b.imageId, a.imageId);
-    }
-
     public static boolean hasGalleryAccess(Context context) {
         return context != null && (Build.VERSION.SDK_INT < 23 || (Build.VERSION.SDK_INT >= 33
                 ? context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
@@ -6937,403 +6850,18 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 : context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED));
     }
 
-    public static final class GalleryWatermark {
-        private long maxDateAdded;
-        private int lastIdAtMaxDate;
-
-        private void observe(long date, int id) {
-            if (date > maxDateAdded || date == maxDateAdded && id > lastIdAtMaxDate) {
-                maxDateAdded = date;
-                lastIdAtMaxDate = id;
-            }
-        }
-    }
-
-    public static final class RecentGallery {
-        public final AlbumEntry album = new AlbumEntry(0, LocaleController.getString(R.string.AllMedia), null);
-        public final GalleryWatermark watermark = new GalleryWatermark();
-        public long queriedAt;
-    }
-
-    // A chat-local preview, never assigned to the process-wide complete album lists.
-    // Off the UI thread; DATE_ADDED is in seconds, so an ID tie-breaker also catches same-second captures.
-    public static RecentGallery queryRecentGallery(GalleryWatermark after, CancellationSignal signal) {
-        Context context = ApplicationLoader.applicationContext;
-        if (signal.isCanceled() || !hasGalleryAccess(context)) return null;
-        Uri uri = MediaStore.Files.getContentUri("external");
-        String[] columns = {"_id", "bucket_id", "_data", GALLERY_DATE, "orientation", "duration", "width", "height", "_size", "media_type", "date_added"};
-        String selection = "media_type IN (" + MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE + "," + MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO + ") AND _data IS NOT NULL";
-        String[] args = null;
-        if (after != null) {
-            selection += " AND (date_added > ? OR (date_added = ? AND _id > ?))";
-            String date = Long.toString(after.maxDateAdded);
-            args = new String[]{date, date, Integer.toString(after.lastIdAtMaxDate)};
-        }
-        String order = after == null ? GALLERY_ORDER : "date_added DESC, _id DESC";
-        ContentResolver resolver = context.getContentResolver();
-        try {
-            Cursor cursor;
-            if (Build.VERSION.SDK_INT >= 30) {
-                Bundle query = new Bundle();
-                query.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection);
-                query.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args);
-                query.putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, order);
-                query.putInt(ContentResolver.QUERY_ARG_LIMIT, RECENT_LIMIT);
-                cursor = resolver.query(uri, columns, query, signal);
-            } else {
-                // Older AOSP MediaProviders take LIMIT on the URI. In particular Android 10
-                // can reject LIMIT appended to a strict SQL sort order.
-                Uri limited = uri.buildUpon().appendQueryParameter("limit", Integer.toString(RECENT_LIMIT)).build();
-                cursor = resolver.query(limited, columns, selection, args, order, signal);
-            }
-            if (cursor == null) return null;
-            try (Cursor rows = cursor) {
-                RecentGallery result = new RecentGallery();
-                for (int i = 0; i < RECENT_LIMIT && rows.moveToNext(); i++) {
-                    signal.throwIfCanceled();
-                    String path = rows.getString(2);
-                    if (TextUtils.isEmpty(path)) continue;
-                    boolean video = rows.getInt(9) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO;
-                    PhotoEntry entry = new PhotoEntry(rows.getInt(1), rows.getInt(0), rows.getLong(3), path,
-                            video ? 0 : rows.getInt(4), video ? (int) (rows.getLong(5) / 1000) : 0, video, rows.getInt(6), rows.getInt(7), rows.getLong(8));
-                    result.album.addPhoto(entry);
-                    result.watermark.observe(rows.getLong(10), entry.imageId);
-                }
-                if (after != null) Collections.sort(result.album.photos, MediaController::compareGalleryPhotos);
-                if (!result.album.photos.isEmpty()) result.album.coverPhoto = result.album.photos.get(0);
-                result.queriedAt = SystemClock.elapsedRealtimeNanos();
-                return result;
-            }
-        } catch (OperationCanceledException ignored) {
-        } catch (RuntimeException e) {
-            FileLog.e(e);
-        }
-        return null; // Some old providers reject Files projections or LIMIT; use the existing full scan.
-    }
-
-    // These fields, like allMediaAlbums, are owned by the UI thread. A non-null watermark also
-    // marks a completed scan of an empty gallery, where allMediaAlbumEntry is still null.
-    private static GalleryWatermark galleryWatermark;
-    private static long galleryScanStartedAt;
-    private static CancellationSignal galleryScan;
-    private static boolean galleryScanSpeculative;
-    private static final ArrayList<Integer> galleryLoadGuids = new ArrayList<>();
-
-    public static GalleryWatermark getGalleryWatermark() {
-        return galleryWatermark;
-    }
-
-    public static long getGalleryScanStartedAt() {
-        return galleryScanStartedAt;
-    }
-
+    /** Loads the gallery or brings it up to date: {@link GalleryStore} listeners get the result with this guid. */
     public static void loadGalleryPhotosAlbums(final int guid) {
-        AndroidUtilities.runOnUIThread(() -> {
-            // If MediaStore changes during a scan, start a fresh one without losing the callbacks
-            // for pickers that are waiting on a specific guid.
-            if (!galleryLoadGuids.contains(guid)) galleryLoadGuids.add(guid);
-            startGalleryScan(new CancellationSignal(), false);
-        });
-    }
-
-    public static void preloadGalleryPhotosAlbums(CancellationSignal signal) {
-        if (!signal.isCanceled() && galleryWatermark == null && (galleryScan == null || galleryScan.isCanceled())) {
-            startGalleryScan(signal, true);
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            AndroidUtilities.runOnUIThread(() -> GalleryStore.getInstance().load(guid));
+            return;
         }
+        GalleryStore.getInstance().load(guid);
     }
 
-    public static void ensureGalleryPhotosAlbumsLoaded() {
-        if (galleryScan != null && !galleryScan.isCanceled()) {
-            // A visible gallery now needs this scan even if the originating chat goes away.
-            galleryScanSpeculative = false;
-        } else if (galleryWatermark == null) {
-            startGalleryScan(new CancellationSignal(), false);
-        }
-    }
-
-    public static void cancelGalleryPreload(CancellationSignal signal) {
-        if (galleryScan != signal || !galleryScanSpeculative) return;
-        galleryScan = null;
-        signal.cancel();
-        if (broadcastPhotosRunnable != null) {
-            AndroidUtilities.cancelRunOnUIThread(broadcastPhotosRunnable);
-            broadcastPhotosRunnable = null;
-        }
-    }
-
-    private static void startGalleryScan(CancellationSignal signal, boolean speculative) {
-        if (galleryScan != null) galleryScan.cancel();
-        if (broadcastPhotosRunnable != null) {
-            AndroidUtilities.cancelRunOnUIThread(broadcastPhotosRunnable);
-            broadcastPhotosRunnable = null;
-        }
-        galleryScan = signal;
-        galleryScanSpeculative = speculative;
-        Thread thread = new Thread(() -> {
-            if (signal.isCanceled()) return;
-            final long startedAt = SystemClock.elapsedRealtimeNanos();
-            final long scanStarted = System.currentTimeMillis() / 1000;
-            final boolean hadGalleryAccess = hasGalleryAccess(ApplicationLoader.applicationContext);
-            final GalleryWatermark watermark = new GalleryWatermark();
-            boolean imagesRead = false, videosRead = false;
-            final ArrayList<AlbumEntry> mediaAlbumsSorted = new ArrayList<>();
-            final ArrayList<AlbumEntry> photoAlbumsSorted = new ArrayList<>();
-            SparseArray<AlbumEntry> mediaAlbums = new SparseArray<>();
-            SparseArray<AlbumEntry> photoAlbums = new SparseArray<>();
-            AlbumEntry allPhotosAlbum = null;
-            AlbumEntry allVideosAlbum = null;
-            AlbumEntry allMediaAlbum = null;
-            String cameraFolder = null;
-            try {
-                cameraFolder = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM).getAbsolutePath() + "/" + "Camera/";
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-            Integer mediaCameraAlbumId = null;
-            Integer photoCameraAlbumId = null;
-
-            Cursor cursor = null;
-            try {
-                final Context context = ApplicationLoader.applicationContext;
-                if (
-                    Build.VERSION.SDK_INT < 23 ||
-                    Build.VERSION.SDK_INT < 33 && context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED ||
-                    Build.VERSION.SDK_INT >= 33 && (
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
-                    )
-                ) {
-                    cursor = context.getContentResolver().query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projectionPhotos, null, null, GALLERY_ORDER, signal);
-                    if (cursor != null) {
-                        int imageIdColumn = cursor.getColumnIndex(MediaStore.Images.Media._ID);
-                        int bucketIdColumn = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_ID);
-                        int bucketNameColumn = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME);
-                        int dataColumn = cursor.getColumnIndex(MediaStore.Images.Media.DATA);
-                        int dateColumn = cursor.getColumnIndex(GALLERY_DATE);
-                        int orientationColumn = cursor.getColumnIndex(MediaStore.Images.Media.ORIENTATION);
-                        int widthColumn = cursor.getColumnIndex(MediaStore.Images.Media.WIDTH);
-                        int heightColumn = cursor.getColumnIndex(MediaStore.Images.Media.HEIGHT);
-                        int sizeColumn = cursor.getColumnIndex(MediaStore.Images.Media.SIZE);
-                        int addedColumn = cursor.getColumnIndex(MediaStore.Images.Media.DATE_ADDED);
-
-                        while (cursor.moveToNext()) {
-                            if (signal.isCanceled()) return;
-                            String path = cursor.getString(dataColumn);
-                            if (TextUtils.isEmpty(path)) {
-                                continue;
-                            }
-
-                            int imageId = cursor.getInt(imageIdColumn);
-                            int bucketId = cursor.getInt(bucketIdColumn);
-                            String bucketName = cursor.getString(bucketNameColumn);
-                            long dateTaken = cursor.getLong(dateColumn);
-                            int orientation = cursor.getInt(orientationColumn);
-                            int width = cursor.getInt(widthColumn);
-                            int height = cursor.getInt(heightColumn);
-                            long size = cursor.getLong(sizeColumn);
-
-                            PhotoEntry photoEntry = new PhotoEntry(bucketId, imageId, dateTaken, path, orientation, 0, false, width, height, size);
-                            if (addedColumn >= 0) watermark.observe(cursor.getLong(addedColumn), imageId);
-
-                            if (allPhotosAlbum == null) {
-                                allPhotosAlbum = new AlbumEntry(0, LocaleController.getString(R.string.AllPhotos), photoEntry);
-                                photoAlbumsSorted.add(0, allPhotosAlbum);
-                            }
-                            if (allMediaAlbum == null) {
-                                allMediaAlbum = new AlbumEntry(0, LocaleController.getString(R.string.AllMedia), photoEntry);
-                                mediaAlbumsSorted.add(0, allMediaAlbum);
-                            }
-                            if (allPhotosAlbum.photos.size() < 15) {
-                                // preload XMP of first few photos
-                                photoEntry.isLivePhoto();
-                            }
-                            allPhotosAlbum.addPhoto(photoEntry);
-                            allMediaAlbum.addPhoto(photoEntry);
-
-                            AlbumEntry albumEntry = mediaAlbums.get(bucketId);
-                            if (albumEntry == null) {
-                                albumEntry = new AlbumEntry(bucketId, bucketName, photoEntry);
-                                mediaAlbums.put(bucketId, albumEntry);
-                                if (mediaCameraAlbumId == null && cameraFolder != null && path != null && path.startsWith(cameraFolder)) {
-                                    mediaAlbumsSorted.add(0, albumEntry);
-                                    mediaCameraAlbumId = bucketId;
-                                } else {
-                                    mediaAlbumsSorted.add(albumEntry);
-                                }
-                            }
-                            albumEntry.addPhoto(photoEntry);
-
-                            albumEntry = photoAlbums.get(bucketId);
-                            if (albumEntry == null) {
-                                albumEntry = new AlbumEntry(bucketId, bucketName, photoEntry);
-                                photoAlbums.put(bucketId, albumEntry);
-                                if (photoCameraAlbumId == null && cameraFolder != null && path != null && path.startsWith(cameraFolder)) {
-                                    photoAlbumsSorted.add(0, albumEntry);
-                                    photoCameraAlbumId = bucketId;
-                                } else {
-                                    photoAlbumsSorted.add(albumEntry);
-                                }
-                            }
-                            albumEntry.addPhoto(photoEntry);
-                        }
-                        imagesRead = true;
-                    }
-                }
-            } catch (OperationCanceledException ignored) {
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                if (cursor != null) {
-                    try {
-                        cursor.close();
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
-                }
-            }
-
-            if (signal.isCanceled()) return;
-            cursor = null;
-            try {
-                final Context context = ApplicationLoader.applicationContext;
-                if (
-                    Build.VERSION.SDK_INT < 23 ||
-                    Build.VERSION.SDK_INT < 33 && context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED ||
-                    Build.VERSION.SDK_INT >= 33 && (
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
-                    )
-                ) {
-                    cursor = context.getContentResolver().query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, projectionVideo, null, null, GALLERY_ORDER, signal);
-                    if (cursor != null) {
-                        int imageIdColumn = cursor.getColumnIndex(MediaStore.Video.Media._ID);
-                        int bucketIdColumn = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_ID);
-                        int bucketNameColumn = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME);
-                        int dataColumn = cursor.getColumnIndex(MediaStore.Video.Media.DATA);
-                        int dateColumn = cursor.getColumnIndex(GALLERY_DATE);
-                        int durationColumn = cursor.getColumnIndex(MediaStore.Video.Media.DURATION);
-                        int widthColumn = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH);
-                        int heightColumn = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT);
-                        int sizeColumn = cursor.getColumnIndex(MediaStore.Video.Media.SIZE);
-                        int addedColumn = cursor.getColumnIndex(MediaStore.Video.Media.DATE_ADDED);
-
-                        while (cursor.moveToNext()) {
-                            if (signal.isCanceled()) return;
-                            String path = cursor.getString(dataColumn);
-                            if (TextUtils.isEmpty(path)) {
-                                continue;
-                            }
-
-                            int imageId = cursor.getInt(imageIdColumn);
-                            int bucketId = cursor.getInt(bucketIdColumn);
-                            String bucketName = cursor.getString(bucketNameColumn);
-                            long dateTaken = cursor.getLong(dateColumn);
-                            long duration = cursor.getLong(durationColumn);
-                            int width = cursor.getInt(widthColumn);
-                            int height = cursor.getInt(heightColumn);
-                            long size = cursor.getLong(sizeColumn);
-                            int orientation = 0;
-
-                            PhotoEntry photoEntry = new PhotoEntry(bucketId, imageId, dateTaken, path, orientation, (int) (duration / 1000), true, width, height, size);
-                            if (addedColumn >= 0) watermark.observe(cursor.getLong(addedColumn), imageId);
-
-                            if (allVideosAlbum == null) {
-                                allVideosAlbum = new AlbumEntry(0, LocaleController.getString(R.string.AllVideos), photoEntry);
-                                allVideosAlbum.videoOnly = true;
-                                int index = 0;
-                                if (allMediaAlbum != null) {
-                                    index++;
-                                }
-                                if (allPhotosAlbum != null) {
-                                    index++;
-                                }
-                                mediaAlbumsSorted.add(index, allVideosAlbum);
-                            }
-                            if (allMediaAlbum == null) {
-                                allMediaAlbum = new AlbumEntry(0, LocaleController.getString(R.string.AllMedia), photoEntry);
-                                mediaAlbumsSorted.add(0, allMediaAlbum);
-                            }
-                            allVideosAlbum.addPhoto(photoEntry);
-                            allMediaAlbum.addPhoto(photoEntry);
-
-                            AlbumEntry albumEntry = mediaAlbums.get(bucketId);
-                            if (albumEntry == null) {
-                                albumEntry = new AlbumEntry(bucketId, bucketName, photoEntry);
-                                mediaAlbums.put(bucketId, albumEntry);
-                                if (mediaCameraAlbumId == null && cameraFolder != null && path != null && path.startsWith(cameraFolder)) {
-                                    mediaAlbumsSorted.add(0, albumEntry);
-                                    mediaCameraAlbumId = bucketId;
-                                } else {
-                                    mediaAlbumsSorted.add(albumEntry);
-                                }
-                            }
-                            albumEntry.addPhoto(photoEntry);
-                        }
-                        videosRead = true;
-                    }
-                }
-            } catch (OperationCanceledException ignored) {
-            } catch (Throwable e) {
-                FileLog.e(e);
-            } finally {
-                if (cursor != null) {
-                    try {
-                        cursor.close();
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
-                }
-            }
-            for (int a = 0; a < mediaAlbumsSorted.size(); a++) {
-                if (signal.isCanceled()) return;
-                AlbumEntry album = mediaAlbumsSorted.get(a);
-                Collections.sort(album.photos, MediaController::compareGalleryPhotos);
-                album.coverPhoto = album.photos.get(0);
-            }
-            // Photos and videos are queried separately. Do not advance past rows that could
-            // have been added between their snapshots, including in the same second.
-            if (watermark.maxDateAdded >= scanStarted) {
-                watermark.maxDateAdded = scanStarted;
-                watermark.lastIdAtMaxDate = 0;
-            }
-            final Integer cameraId = mediaCameraAlbumId;
-            final AlbumEntry media = allMediaAlbum, photos = allPhotosAlbum, videos = allVideosAlbum;
-            GalleryWatermark complete = hadGalleryAccess && imagesRead && videosRead ? watermark : null;
-            AndroidUtilities.runOnUIThread(() -> broadcastNewPhotos(mediaAlbumsSorted, photoAlbumsSorted, cameraId, media, photos, videos, complete, startedAt, signal));
-        }, "GalleryAlbums");
-        thread.setPriority(Thread.MIN_PRIORITY);
-        thread.start();
-    }
-
+    /** While true, gallery updates reach the attach grid even with the photo viewer open (the paint view picks from it). */
     public static boolean forceBroadcastNewPhotos;
-    private static void broadcastNewPhotos(ArrayList<AlbumEntry> mediaAlbumsSorted, ArrayList<AlbumEntry> photoAlbumsSorted, Integer cameraAlbumIdFinal, AlbumEntry allMediaAlbumFinal, AlbumEntry allPhotosAlbumFinal, AlbumEntry allVideosAlbumFinal, GalleryWatermark watermark, long startedAt, CancellationSignal signal) {
-        if (galleryScan != signal) return;
-        broadcastPhotosRunnable = null;
-        if (signal.isCanceled()) {
-            galleryScan = null;
-            return;
-        }
-        if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible() && !forceBroadcastNewPhotos) {
-            AndroidUtilities.runOnUIThread(broadcastPhotosRunnable = () -> broadcastNewPhotos(mediaAlbumsSorted, photoAlbumsSorted, cameraAlbumIdFinal, allMediaAlbumFinal, allPhotosAlbumFinal, allVideosAlbumFinal, watermark, startedAt, signal), 1000);
-            return;
-        }
-        galleryScan = null;
-        allMediaAlbums = mediaAlbumsSorted;
-        allPhotoAlbums = photoAlbumsSorted;
-        allPhotosAlbumEntry = allPhotosAlbumFinal;
-        allMediaAlbumEntry = allMediaAlbumFinal;
-        allVideosAlbumEntry = allVideosAlbumFinal;
-        galleryWatermark = hasGalleryAccess(ApplicationLoader.applicationContext) ? watermark : null;
-        galleryScanStartedAt = galleryWatermark == null ? 0 : startedAt;
-        ArrayList<Integer> guids = new ArrayList<>(galleryLoadGuids);
-        galleryLoadGuids.clear();
-        if (guids.isEmpty()) guids.add(0);
-        for (int guid : guids) {
-            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.albumsDidLoad, guid, mediaAlbumsSorted, photoAlbumsSorted, cameraAlbumIdFinal);
-        }
-    }
+
 
     public void scheduleVideoConvert(MessageObject messageObject) {
         scheduleVideoConvert(messageObject, false, true, false);

@@ -39,6 +39,7 @@ public class ChatActivityEnterViewStaticIconView extends FrameLayout {
 
     public enum State {
         VOICE(R.drawable.input_mic_pressed),
+        DICTATION(R.drawable.input_dictation),
         VIDEO(R.drawable.input_video_pressed),
         STICKER(R.drawable.msg_sticker),
         KEYBOARD(R.drawable.input_keyboard),
@@ -95,6 +96,7 @@ public class ChatActivityEnterViewStaticIconView extends FrameLayout {
         }
         switch (state) {
             case VOICE: return State.VOICE;
+            case DICTATION: return State.DICTATION;
             case VIDEO: return State.VIDEO;
             case STICKER: return State.STICKER;
             case KEYBOARD: return State.KEYBOARD;
@@ -110,6 +112,7 @@ public class ChatActivityEnterViewStaticIconView extends FrameLayout {
         }
         switch (state) {
             case VOICE: return ChatActivityEnterViewAnimatedIconView.State.VOICE;
+            case DICTATION: return ChatActivityEnterViewAnimatedIconView.State.DICTATION;
             case VIDEO: return ChatActivityEnterViewAnimatedIconView.State.VIDEO;
             case STICKER: return ChatActivityEnterViewAnimatedIconView.State.STICKER;
             case KEYBOARD: return ChatActivityEnterViewAnimatedIconView.State.KEYBOARD;
@@ -148,6 +151,8 @@ public class ChatActivityEnterViewStaticIconView extends FrameLayout {
         } else {
             if (buttonsAnimation != null) {
                 buttonsAnimation.cancel();
+                // An interrupted transition must still start from the last selected icon.
+                buttonViews[0].setImageResource(fromState.resource);
             }
             buttonViews[1].setVisibility(VISIBLE);
             buttonViews[1].setImageResource(currentState.resource);
@@ -189,6 +194,9 @@ public class ChatActivityEnterViewStaticIconView extends FrameLayout {
         switch (state) {
             case VOICE:
                 setContentDescription(LocaleController.getString(R.string.AccDescrVoiceMessage));
+                break;
+            case DICTATION:
+                setContentDescription(LocaleController.getString(R.string.AccDescrHoldToDictate));
                 break;
             case VIDEO:
                 setContentDescription(LocaleController.getString(R.string.AccDescrVideoMessage));

@@ -42,6 +42,7 @@ import org.telegram.ui.Cells.TextCheckCell2;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.BulletinFactory;
+import org.telegram.ui.Components.InstantCameraViewBase;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.SeekBarView;
@@ -656,20 +657,20 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
         cameraTypeRow = addRow("cameraType");
         seamlessSwitchingRow = extendedFpsRow = cameraStabilizationRow = -1;
         cameraMirrorModeRow = startWithWideAngleRow = -1;
-        // При системной камере вся группа скрыта: расширенные настройки
-        // относятся только к Camera2 и CameraX.
-        if (cameraTypeIndex() != CAMERA_TYPE_SYSTEM) {
+        int cameraType = cameraTypeIndex();
+        if (cameraType != CAMERA_TYPE_SYSTEM || InstantCameraViewBase.usesRoundVideoRecorder(cameraType)) {
             extendedSettingsGroupRow = addRow("extendedSettings");
             if (extendedSettingsExpanded) {
                 // Бесшовное переключение есть не на всяком железе.
-                if (cameraTypeIndex() != CAMERA_TYPE_TELEGRAM && isSeamlessSwitchingAvailable()) {
+                if (cameraType != CAMERA_TYPE_TELEGRAM && isSeamlessSwitchingAvailable()) {
                     seamlessSwitchingRow = addRow();
                 }
                 extendedFpsRow = addRow();
                 cameraStabilizationRow = addRow();
-                // Зеркало и широкий угол умеет только CameraX.
-                if (cameraTypeIndex() == CAMERA_TYPE_CAMERA_X) {
+                if (cameraType == CAMERA_TYPE_CAMERA_X) {
                     cameraMirrorModeRow = addRow();
+                }
+                if (canStartWithWideAngle(cameraType)) {
                     startWithWideAngleRow = addRow();
                 }
             }
@@ -1009,33 +1010,27 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
                 ChatsConfig.pauseOnMinimizeRound.Bool());
     }
 
-    /**
-     * Знаменатель «N/M» считается по реально показанным строкам. Зеркалирование и
-     * широкоугольная камера считаются только при CameraX: обе настройки применяет
-     * CameraXSession, другим движкам их передать некуда.
-     */
+    private static boolean canStartWithWideAngle(int cameraType) {
+        return cameraType == CAMERA_TYPE_CAMERA_X || InstantCameraViewBase.usesRoundVideoRecorder(cameraType);
+    }
+
+    /** Знаменатель «N/M» считается по реально показанным строкам. */
     private static int cameraSettingsTotal() {
-        if (ChatsConfig.cameraType() == CAMERA_TYPE_TELEGRAM) {
-            return 2;
-        }
-        int total = isSeamlessSwitchingAvailable() ? 3 : 2;
-        if (ChatsConfig.cameraType() == CAMERA_TYPE_CAMERA_X) {
-            total += 2;  // зеркало и широкий угол
-        }
+        int type = ChatsConfig.cameraType();
+        int total = type != CAMERA_TYPE_TELEGRAM && isSeamlessSwitchingAvailable() ? 3 : 2;
+        if (type == CAMERA_TYPE_CAMERA_X) total++;
+        if (canStartWithWideAngle(type)) total++;
         return total;
     }
 
     private static int cameraSettingsSelected() {
         int selected = count(ChatsConfig.extendedFramesPerSecond.Bool(), ChatsConfig.cameraStabilization.Bool());
-        if (ChatsConfig.cameraType() == CAMERA_TYPE_TELEGRAM) {
-            return selected;
-        }
-        if (isSeamlessSwitchingAvailable() && isSeamlessSwitchingEnabled()) {
+        int type = ChatsConfig.cameraType();
+        if (type != CAMERA_TYPE_TELEGRAM && isSeamlessSwitchingAvailable() && isSeamlessSwitchingEnabled()) {
             selected++;
         }
-        if (ChatsConfig.cameraType() == CAMERA_TYPE_CAMERA_X) {
-            selected += count(ChatsConfig.cameraMirrorMode.Bool(), ChatsConfig.startWithWideAngleCamera.Bool());
-        }
+        if (type == CAMERA_TYPE_CAMERA_X && ChatsConfig.cameraMirrorMode.Bool()) selected++;
+        if (canStartWithWideAngle(type) && ChatsConfig.startWithWideAngleCamera.Bool()) selected++;
         return selected;
     }
 

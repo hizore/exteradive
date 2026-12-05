@@ -5,14 +5,15 @@ import android.content.SharedPreferences;
 import androidx.annotation.NonNull;
 
 import org.telegram.messenger.MessagesController;
-import org.telegram.utils.camera.roundvideo.RoundVideoSession;
+import org.telegram.utils.recorder.round.RoundVideoSession;
+
+import app.exteraless.chats.ChatsConfig;
 
 /** Stores Telegram-specific preferences for the Camera2 round-video implementation. */
 public final class RoundVideoSettings {
     private static final String KEY_ENABLED = "round_video_camera2_enabled";
     private static final String KEY_OUTPUT_RESOLUTION = "round_video_output_resolution";
     private static final String KEY_CAMERA_RESOLUTION = "round_video_camera_resolution";
-    private static final String KEY_FRAME_RATE = "round_video_frame_rate";
     private static final String KEY_VIDEO_BITRATE = "round_video_video_bitrate";
     private static final String KEY_COMPOSITION = "round_video_composition";
     private static final String LEGACY_KEY_OUTSIDE_EFFECT = "round_video_outside_effect";
@@ -64,16 +65,15 @@ public final class RoundVideoSettings {
 
     /** Returns the requested capture frame-rate policy. */
     public static @NonNull RoundVideoSession.FrameRate getFrameRate() {
-        return readEnum(
-                KEY_FRAME_RATE,
-                RoundVideoSession.FrameRate.FPS_30,
-                RoundVideoSession.FrameRate.class
-        );
+        ChatsConfig.ensureLoaded();
+        return ChatsConfig.extendedFramesPerSecond.Bool()
+                ? RoundVideoSession.FrameRate.FPS_60 : RoundVideoSession.FrameRate.FPS_30;
     }
 
     /** Stores the requested capture frame-rate policy. */
     public static void setFrameRate(@NonNull RoundVideoSession.FrameRate value) {
-        putEnum(KEY_FRAME_RATE, value);
+        ChatsConfig.ensureLoaded();
+        ChatsConfig.extendedFramesPerSecond.setConfigBool(value == RoundVideoSession.FrameRate.FPS_60);
     }
 
     /** Returns the AVC bitrate in bits per second. */

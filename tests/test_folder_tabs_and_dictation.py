@@ -241,41 +241,68 @@ class FolderPagesTest {
 """.replace("METHODS", methods.replace("DialogsActivity.this", "this")))
 
 
-def test_news_waits_for_the_pager_to_settle(tmp_path):
-    method = members("ui/NewsActivity.java", "private void syncTabs(")
-    run_java(tmp_path, "NewsTabsTest", """
-class NewsTabsTest {
-    static class Tabs {
-        boolean animating;
-        int selected, target = -1;
-        boolean isAnimatingIndicator() { return animating; }
-        void selectTabWithId(int id, float progress) { assert progress == 1f; selected = id; }
-        void setSwipeProgress(int id, float progress) { assert progress > 0f; target = id; }
-    }
-    static class Pager {
-        int current;
-        float position;
-        int getCurrentPosition() { return current; }
-        float getPositionAnimated() { return position; }
-    }
-    final Tabs tabs = new Tabs();
-    final Pager pager = new Pager();
-    METHOD
+def test_only_fork_feed_is_available():
+    main_tabs = (JAVA / "ui/MainTabsActivity.java").read_text(encoding="utf-8")
+    assert "import app.exteraless.feed.ui.FeedActivity;" in main_tabs
+    create = members("ui/MainTabsActivity.java", "protected BaseFragment createBaseFragmentAt(")
+    assert "isFeedTabEnabled()" in create and "new FeedActivity(args)" in create
+    assert "new ContactsActivity(args)" in create and "new CallLogActivity(args)" in create
+    assert "INDEX_NEWS" not in main_tabs and "NewsActivity" not in main_tabs
+    assert not (JAVA / "ui/NewsActivity.java").exists()
+    allowed = members("messenger/MessagesController.java", "public boolean newsFeedAllowed(")
+    assert allowed.split("{", 1)[1].split("}", 1)[0].strip() == "return false;"
+
+
+def test_profile_media_grid_keeps_its_gesture_at_the_edge(tmp_path):
+    policy = members("ui/ProfileActivity.java", "static final class MediaGridGesture")
+    run_java(tmp_path, "ProfileGridTest", """
+class ProfileGridTest {
+    POLICY
     public static void main(String[] args) {
-        NewsTabsTest test = new NewsTabsTest();
-        test.pager.position = 1f;
-        test.tabs.animating = true;
-        test.syncTabs();
-        assert test.tabs.target == -1;
-        test.tabs.animating = false;
-        test.syncTabs();
-        assert test.tabs.target == 1 && test.tabs.selected == 0;
-        test.pager.current = 1;
-        test.syncTabs();
-        assert test.tabs.selected == 1;
+        final MediaGridGesture touch = new MediaGridGesture();
+        final int slop = 8;
+
+        // A swipe from part way down a grid doesn't become a profile pull at the first row.
+        touch.begin(true, true, true);
+        touch.move(0, 180, slop);
+        assert touch.keepsGrid();
+        touch.move(0, -90, slop);
+        assert touch.keepsGrid();
+        touch.end();
+        assert !touch.keepsGrid();
+        touch.begin(true, true, false);
+        touch.move(0, 300, slop);
+        assert touch.keepsGrid();
+
+        // A new downward swipe at the first row can go back to the profile.
+        touch.begin(true, false, true);
+        touch.move(2, 5, slop);
+        assert touch.keepsGrid();
+        touch.move(3, 40, slop);
+        assert !touch.keepsGrid();
+
+        // Scrolling forward, a horizontal tab swipe, and a pinch never move the header.
+        touch.begin(true, false, true);
+        touch.move(1, -20, slop);
+        touch.move(1, 30, slop);
+        assert touch.keepsGrid();
+        touch.begin(true, false, true);
+        touch.move(28, 11, slop);
+        touch.move(20, 40, slop);
+        assert touch.keepsGrid();
+        touch.begin(true, false, true);
+        touch.onAdditionalPointer();
+        touch.move(1, 60, slop);
+        assert touch.keepsGrid();
+
+        // The normal scroll on the profile and the initial collapse into unpinned media still work.
+        touch.begin(false, true, true);
+        assert !touch.keepsGrid();
+        touch.begin(true, false, false);
+        assert !touch.keepsGrid();
     }
 }
-""".replace("METHOD", method))
+""".replace("POLICY", policy))
 
 
 def test_folder_width_does_not_flip_during_height_animation_and_selector_tracks_scroll(tmp_path):
@@ -501,3 +528,387 @@ class DictationPolicyTest {
     assert "Dictation.canReplaceVoice(getContext(), currentAccount)" in composer
     assert "DictationAsr.isDictationSupported(currentAccount)" in theme
     assert "if (!local && !UserConfig.getInstance(currentAccount).isPremium())" in settings
+
+
+def test_record_button_taps_cycle_only_through_available_modes(tmp_path):
+    methods = members(
+        "ui/Components/ChatActivityEnterView.java", "private enum RecordMode {",
+        "private boolean dictHold(", "public boolean isInVideoMode(", "private boolean canSelectRoundVideo(",
+        "private boolean canSelectDictation(", "private void switchRecordMode(", "private void refreshRecordMode(",
+        "private void cancelPendingRecordStart(", "private boolean finishPendingRecordTap(",
+    ).replace("org.telegram.ui.Dictation.", "")
+    run_java(tmp_path, "RecordModeCycleTest", """
+class RecordModeCycleTest {
+    static class Dictation {
+        static boolean enabled = true, keyboardModel = true;
+        static boolean isEnabled(int account) { assert account == 1; return enabled; }
+        static boolean canReplaceVoice(Object context, int account) { assert account == 1; return keyboardModel; }
+    }
+    static class Toggle {
+        boolean value;
+        boolean Bool() { return value; }
+    }
+    static class NekoConfig {
+        static final Toggle useChatAttachMediaMenu = new Toggle(), disableVibration = new Toggle();
+    }
+    class Delegate {
+        int switches, banHints;
+        void onSwitchRecordMode(boolean video) { assert video == isInVideoMode(); switches++; }
+        void needShowMediaBanHint() { banHints++; }
+    }
+    static class MotionEvent {
+        static final int ACTION_UP = 1, ACTION_CANCEL = 3;
+        final int action, x;
+        MotionEvent(int action, int x) { this.action = action; this.x = x; }
+        int getActionMasked() { return action; }
+        float getX() { return x; }
+        float getY() { return 0; }
+    }
+    static class ViewConfiguration {
+        static ViewConfiguration get(Object context) { return new ViewConfiguration(); }
+        int getScaledTouchSlop() { return 8; }
+    }
+    static class HapticFeedbackConstants { static final int KEYBOARD_TAP = 3; }
+    static class AccessibilityEvent { static final int TYPE_VIEW_CLICKED = 1; }
+    static class AndroidUtilities {
+        static int cancelled;
+        static void cancelRunOnUIThread(Runnable callback) { cancelled++; }
+    }
+    static class Button {
+        int haptics, clicks, visibility = 4;
+        float alpha = 1;
+        boolean locked;
+        boolean isSendButtonVisible() { return locked; }
+        int getVisibility() { return visibility; }
+        void setAlpha(float alpha) { this.alpha = alpha; }
+        void invalidate() {}
+        void performHapticFeedback(int type) { haptics++; }
+        void sendAccessibilityEvent(int type) { clicks++; }
+    }
+    static class MessagesController {
+        static final MessagesController prefs = new MessagesController();
+        boolean videoPref;
+        static MessagesController getGlobalMainSettings() { return prefs; }
+        boolean getBoolean(String key, boolean fallback) { return videoPref; }
+    }
+
+    static final int VISIBLE = 0;
+    final int currentAccount = 1;
+    final Delegate delegate = new Delegate();
+    final Button audioVideoButtonContainer = new Button(), audioVideoSendButton = new Button(), recordCircle = new Button();
+    Button recordedAudioPanel;
+    final Runnable recordAudioVideoRunnable = () -> { throw new AssertionError("Short tap started recording"); };
+    Runnable moveToSendStateRunnable;
+    float dictDownX, dictDownY;
+    Object parentFragment = new Object(), messageEditText = new Object();
+    boolean recordingAudioVideo, recordAudioVideoRunnableStarted, destroyed, isLiveComment, isStories, audioVideoButtonContainerForbidden;
+    boolean sendVoiceEnabled = true, sendRoundEnabled = true, sendPlainEnabled = true, hasRecordVideo = true;
+    RecordMode recordMode = RecordMode.VOICE;
+    Object getContext() { return this; }
+    String recordVideoModePreferenceKey() { return "currentModeVideo"; }
+    void setRecordMode(RecordMode mode, boolean animated) {
+        recordMode = mode;
+        if (animated) MessagesController.prefs.videoPref = isInVideoMode();
+    }
+    METHODS
+
+    void tap() {
+        finish(MotionEvent.ACTION_UP, 0);
+    }
+    void finish(int action, int x) {
+        final int previous = AndroidUtilities.cancelled;
+        recordAudioVideoRunnableStarted = true;
+        assert finishPendingRecordTap(new MotionEvent(action, x));
+        assert !recordAudioVideoRunnableStarted && AndroidUtilities.cancelled == previous + 1;
+        assert !finishPendingRecordTap(new MotionEvent(action, x));
+    }
+
+    public static void main(String[] args) {
+        RecordModeCycleTest t = new RecordModeCycleTest();
+        t.tap(); assert t.dictHold() && !t.isInVideoMode();
+        t.tap(); assert t.isInVideoMode() && !t.dictHold();
+        t.tap(); assert t.recordMode == RecordMode.VOICE;
+        t.finish(MotionEvent.ACTION_CANCEL, 0);
+        t.finish(MotionEvent.ACTION_UP, 9);
+        t.recordCircle.locked = true;
+        t.tap();
+        t.recordCircle.locked = false;
+        t.recordedAudioPanel = new Button();
+        t.recordedAudioPanel.visibility = VISIBLE;
+        t.tap();
+        t.recordedAudioPanel = null;
+        assert t.recordMode == RecordMode.VOICE && t.delegate.switches == 3;
+        assert t.audioVideoButtonContainer.clicks == 3 && t.audioVideoButtonContainer.haptics == 3;
+
+        Dictation.enabled = false;
+        t.tap(); assert t.isInVideoMode();
+        t.tap(); assert t.recordMode == RecordMode.VOICE;
+        Dictation.enabled = true;
+        t.hasRecordVideo = false;
+        t.tap(); assert t.dictHold();
+        t.tap(); assert t.recordMode == RecordMode.VOICE;
+        t.hasRecordVideo = true;
+        t.sendRoundEnabled = false;
+        t.tap(); assert t.dictHold();
+        t.tap(); assert t.recordMode == RecordMode.VOICE;
+        t.sendPlainEnabled = false;
+        t.tap(); assert t.recordMode == RecordMode.VOICE && t.delegate.banHints == 1;
+        t.sendPlainEnabled = true;
+        assert t.canSelectDictation();
+        NekoConfig.useChatAttachMediaMenu.value = true;
+        assert !t.canSelectDictation();
+        NekoConfig.useChatAttachMediaMenu.value = false;
+        t.isLiveComment = true;
+        assert !t.canSelectDictation();
+        t.isLiveComment = false;
+
+        t.sendVoiceEnabled = false;
+        t.refreshRecordMode(); assert t.dictHold();
+        t.tap(); assert t.dictHold(); // dictation only
+        t.sendRoundEnabled = true;
+        t.tap(); assert t.isInVideoMode();
+        t.tap(); assert t.dictHold();
+        t.recordingAudioVideo = true;
+        Dictation.keyboardModel = false;
+        t.refreshRecordMode(); assert t.dictHold(); // don't reinterpret an active dictation as a video
+        t.recordingAudioVideo = false;
+        t.refreshRecordMode(); assert t.isInVideoMode();
+        t.sendRoundEnabled = false;
+        t.refreshRecordMode(); assert t.audioVideoButtonContainerForbidden && t.audioVideoButtonContainer.alpha == 0.5f;
+    }
+}
+""".replace("METHODS", methods))
+
+
+def test_selected_dictation_holds_and_releases_into_draft_not_media():
+    composer = "ui/Components/ChatActivityEnterView.java"
+    start = members(composer, "private Runnable recordAudioVideoRunnable = new Runnable()")
+    touch = members(composer, "audioVideoButtonContainer = new FrameLayout(context)")
+    assert start.index("Manifest.permission.RECORD_AUDIO}, 3") < start.index("startDictRecording();")
+    assert "if (dictHold())" in start and start.index("startDictRecording();") < start.index(".startRecording(")
+    assert "if (hasRecordVideo || dictHold() || canSelectDictation())" in touch
+    assert "if (finishPendingRecordTap(motionEvent))" in touch and "dictRecordingStop();" in touch
+    assert "ensureDictation().startEmbedded();" in members(composer, "private void startDictRecording(")
+    stop = members(composer, "private void dictRecordingStop(")
+    assert "stopEmbedded();" in stop and "sendMessage" not in stop and "MediaController" not in stop
+
+
+def test_animated_record_icon_crossfades_to_and_from_dictation(tmp_path):
+    methods = members(
+        "ui/Components/ChatActivityEnterViewAnimatedIconView.java", "public enum State {",
+        "private enum TransitState {", "private static int staticResourceFor(", "public void setState(",
+        "private void setDictationIcon(", "private void updateContentDescription(",
+        "private TransitState getAnyState(", "private TransitState getState(",
+    )
+    run_java(tmp_path, "RecordButtonCrossfadeTest", """
+import java.util.HashMap;
+import java.util.Map;
+
+class RecordButtonCrossfadeTest {
+    static class R {
+        static class drawable {
+            static final int input_mic_pressed = 1, input_dictation = 2, input_video_pressed = 3,
+                msg_sticker = 4, input_keyboard = 5, msg_gif = 6, ic_ab_other = 7, input_smile = 8;
+        }
+        static class raw {
+            static final int voice_and_video = 9, sticker_to_keyboard = 10, smile_to_keyboard = 11,
+                keyboard_to_sticker = 12, keyboard_to_gif = 13, keyboard_to_smile = 14,
+                gif_to_keyboard = 15, gif_to_smile = 16, smile_to_gif = 17, smile_to_sticker = 18, sticker_to_smile = 19;
+        }
+        static class string {
+            static final int AccDescrVoiceMessage = 20, AccDescrHoldToDictate = 21, AccDescrVideoMessage = 22;
+        }
+    }
+    static class Drawable {
+        final int resource;
+        Drawable(int resource) { this.resource = resource; }
+        Drawable mutate() { return this; }
+    }
+    static class TransitionDrawable extends Drawable {
+        final Drawable[] layers;
+        boolean crossFade;
+        int duration;
+        TransitionDrawable(Drawable[] layers) { super(0); this.layers = layers; }
+        void setCrossFadeEnabled(boolean value) { crossFade = value; }
+        void startTransition(int ms) { duration = ms; }
+    }
+    static class RLottieDrawable extends Drawable {
+        boolean started;
+        RLottieDrawable(int resource) { super(resource); }
+        void stop() { started = false; }
+        void start() { started = true; }
+        void setProgress(float value, boolean async) {}
+        void setCustomEndFrame(int frame) {}
+        void setAutoRepeat(int value) {}
+        void setOnAnimationEndListener(Runnable end) {}
+    }
+    static class AndroidUtilities {
+        static Runnable pending;
+        static void runOnUIThread(Runnable start) { pending = start; }
+    }
+    static class LocaleController { static int getString(int res) { return res; } }
+    static class Resources { Drawable getDrawable(int resource) { return new Drawable(resource); } }
+    final Map<TransitState, RLottieDrawable> stateMap = new HashMap<>();
+    State currentState;
+    TransitState animatingState;
+    Drawable icon;
+    int description;
+    RecordButtonCrossfadeTest() {
+        for (TransitState state : TransitState.values()) stateMap.put(state, new RLottieDrawable(state.resource));
+    }
+    void setContentDescription(int resource) { description = resource; }
+    Resources getResources() { return new Resources(); }
+    boolean useStaticIcons() { return false; }
+    Drawable getDrawable() { return icon; }
+    void setImageResource(int resource) { icon = new Drawable(resource); }
+    void setImageDrawable(Drawable drawable) { icon = drawable; }
+    void setAnimation(RLottieDrawable drawable) { icon = drawable; }
+    void stopAnimation() { if (icon instanceof RLottieDrawable) ((RLottieDrawable) icon).stop(); }
+    void clearAnimationDrawable() { stopAnimation(); icon = null; }
+    METHODS
+
+    void checkFade(int from, int to) {
+        assert icon instanceof TransitionDrawable;
+        TransitionDrawable fade = (TransitionDrawable) icon;
+        assert fade.crossFade && fade.duration > 0;
+        assert fade.layers.length == 2 && fade.layers[0].resource == from && fade.layers[1].resource == to;
+    }
+
+    public static void main(String[] args) {
+        RecordButtonCrossfadeTest t = new RecordButtonCrossfadeTest();
+        t.setState(State.VOICE, false);
+        t.setState(State.DICTATION, true);
+        t.checkFade(R.drawable.input_mic_pressed, R.drawable.input_dictation);
+        assert t.description == R.string.AccDescrHoldToDictate;
+        Drawable fade = t.icon;
+        t.setState(State.DICTATION, true); // a recording-interface refresh must not reset the fade
+        assert t.icon == fade;
+        t.setState(State.VIDEO, true); // even before the mic-to-dictation fade ends
+        t.checkFade(R.drawable.input_dictation, R.drawable.input_video_pressed);
+
+        t.setState(State.VOICE, true);
+        assert t.animatingState == TransitState.VIDEO_TO_VOICE && t.icon instanceof RLottieDrawable;
+        RLottieDrawable morph = (RLottieDrawable) t.icon;
+        Runnable start = AndroidUtilities.pending;
+        t.setState(State.DICTATION, true);
+        start.run();
+        assert !morph.started; // a queued morph from a previous tap can't restart now
+        t.checkFade(R.drawable.input_mic_pressed, R.drawable.input_dictation);
+        t.setState(State.VOICE, true);
+        t.checkFade(R.drawable.input_dictation, R.drawable.input_mic_pressed);
+        t.setState(State.DICTATION, false);
+        assert t.icon.resource == R.drawable.input_dictation && !(t.icon instanceof TransitionDrawable);
+    }
+}
+""".replace("METHODS", methods))
+
+
+def test_static_record_icon_replaces_interrupted_fade_without_showing_mic(tmp_path):
+    composer = "ui/Components/ChatActivityEnterView.java"
+    routing = members(composer, "private void updateRecordButtonIcon(")
+    assert "updateRecordButtonIcon(animated);" in members(composer, "private void setRecordMode(")
+    assert "drawDictHoldIcon" not in (JAVA / composer).read_text(encoding="utf-8")
+    animated_state = members("ui/Components/ChatActivityEnterViewAnimatedIconView.java", "public enum State {")
+    static_methods = members(
+        JAVA.parents[1] / "app/exteraless/components/ChatActivityEnterViewStaticIconView.java",
+        "public enum State {", "public static State fromAnimatedState(",
+        "public static ChatActivityEnterViewAnimatedIconView.State toAnimatedState(", "public void setState(",
+    )
+    run_java(tmp_path, "StaticRecordButtonIconsTest", """
+class StaticRecordButtonIconsTest {
+    static class R {
+        static class drawable {
+            static final int input_mic_pressed = 1, input_dictation = 2, input_video_pressed = 3,
+                msg_sticker = 4, input_keyboard = 5, msg_gif = 6, ic_ab_other = 7, input_smile = 8;
+        }
+        static class string {
+            static final int AccDescrVoiceMessage = 9, AccDescrHoldToDictate = 10, AccDescrVideoMessage = 11;
+        }
+    }
+    static final int VISIBLE = 0, INVISIBLE = 4, GONE = 8;
+    static class View { static final int SCALE_X = 1, SCALE_Y = 2, ALPHA = 3; }
+    static class ImageView {
+        int resource, visibility;
+        float alpha;
+        void setImageResource(int value) { resource = value; }
+        void setVisibility(int value) { visibility = value; }
+        void setAlpha(float value) { alpha = value; }
+        void setScaleX(float value) {}
+        void setScaleY(float value) {}
+    }
+    static class Animator {}
+    static class AnimatorListenerAdapter { public void onAnimationEnd(Animator animation) {} }
+    static class ObjectAnimator {
+        static ObjectAnimator ofFloat(ImageView view, int property, float value) { return new ObjectAnimator(); }
+    }
+    static class AnimatorSet extends Animator {
+        AnimatorListenerAdapter listener;
+        long duration;
+        void setDuration(long ms) { duration = ms; }
+        void playTogether(ObjectAnimator... animators) {}
+        void addListener(AnimatorListenerAdapter value) { listener = value; }
+        void start() {}
+        void cancel() { listener.onAnimationEnd(this); }
+    }
+    static class NekoConfig {
+        static final NekoConfig useChatAttachMediaMenu = new NekoConfig();
+        boolean enabled;
+        boolean Bool() { return enabled; }
+    }
+    static class LocaleController { static int getString(int res) { return res; } }
+    static class ChatActivityEnterViewAnimatedIconView {
+        ANIMATED_STATE
+        void setState(State state, boolean animate) { throw new AssertionError("expected static icon view"); }
+    }
+    static class ChatActivityEnterViewStaticIconView {
+        private static final int TRANSITION_DURATION = 200;
+        private static final float HIDDEN_SCALE = 0.1f;
+        final ImageView[] buttonViews = {new ImageView(), new ImageView()};
+        State currentState;
+        AnimatorSet buttonsAnimation;
+        int description;
+        void setContentDescription(int resource) { description = resource; }
+        STATIC_METHODS
+    }
+
+    Object audioVideoSendButton;
+    boolean dictation, video, isStories;
+    boolean dictHold() { return dictation; }
+    boolean isInVideoMode() { return video; }
+    ROUTING
+
+    public static void main(String[] args) {
+        StaticRecordButtonIconsTest t = new StaticRecordButtonIconsTest();
+        ChatActivityEnterViewStaticIconView view = new ChatActivityEnterViewStaticIconView();
+        t.audioVideoSendButton = view;
+        t.updateRecordButtonIcon(false);
+        assert view.buttonViews[0].resource == R.drawable.input_mic_pressed && view.buttonsAnimation == null;
+        t.dictation = true;
+        t.updateRecordButtonIcon(true);
+        assert view.description == R.string.AccDescrHoldToDictate && view.buttonsAnimation.duration > 0;
+        assert view.buttonViews[0].resource == R.drawable.input_mic_pressed && view.buttonViews[0].alpha == 1;
+        assert view.buttonViews[1].resource == R.drawable.input_dictation && view.buttonViews[1].alpha == 0;
+        assert ChatActivityEnterViewStaticIconView.toAnimatedState(view.currentState)
+            == ChatActivityEnterViewAnimatedIconView.State.DICTATION;
+        AnimatorSet fade = view.buttonsAnimation;
+        t.updateRecordButtonIcon(true);
+        assert view.buttonsAnimation == fade;
+
+        t.dictation = false;
+        t.video = true;
+        t.updateRecordButtonIcon(true); // interrupt with the next tap before the animation ends
+        assert view.buttonsAnimation != fade;
+        assert view.buttonViews[0].resource == R.drawable.input_dictation && view.buttonViews[0].alpha == 1;
+        assert view.buttonViews[1].resource == R.drawable.input_video_pressed && view.buttonViews[1].alpha == 0;
+        view.buttonsAnimation.cancel();
+        assert view.buttonViews[0].resource == R.drawable.input_video_pressed && view.buttonViews[1].visibility == INVISIBLE;
+
+        NekoConfig.useChatAttachMediaMenu.enabled = true;
+        t.updateRecordButtonIcon(false);
+        assert view.buttonViews[0].resource == R.drawable.ic_ab_other;
+        t.isStories = true;
+        t.updateRecordButtonIcon(false);
+        assert view.buttonViews[0].resource == R.drawable.input_video_pressed;
+    }
+}
+""".replace("ANIMATED_STATE", animated_state).replace("STATIC_METHODS", static_methods).replace("ROUTING", routing))

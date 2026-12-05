@@ -9,9 +9,11 @@ import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
+import android.os.SystemClock;
 import android.text.TextPaint;
 import android.view.animation.DecelerateInterpolator;
 
@@ -277,7 +279,7 @@ public class MediaActionDrawable extends Drawable {
 
     public void applyShaderMatrix(boolean path) {
         if (messageDrawable != null && messageDrawable.hasGradient() && !hasOverlayImage) {
-            android.graphics.Rect bounds = getBounds();
+            Rect bounds = getBounds();
             Shader shader = messageDrawable.getGradientShader();
             Matrix matrix = messageDrawable.getMatrix();
             matrix.reset();
@@ -293,7 +295,10 @@ public class MediaActionDrawable extends Drawable {
 
     @Override
     public void draw(Canvas canvas) {
-        android.graphics.Rect bounds = getBounds();
+        Rect bounds = getBounds();
+        final boolean nextIsCancel = nextIcon == ICON_CANCEL || nextIcon == ICON_CANCEL_FILL;
+        final boolean startingDownload = currentIcon == ICON_DOWNLOAD && nextIsCancel;
+        final boolean showingCancel = currentIcon == ICON_CANCEL || currentIcon == ICON_CANCEL_FILL || currentIcon == ICON_NONE && nextIsCancel;
 
         if (messageDrawable != null && messageDrawable.hasGradient() && !hasOverlayImage) {
             Shader shader = messageDrawable.getGradientShader();
@@ -347,7 +352,7 @@ public class MediaActionDrawable extends Drawable {
                     paint.setAlpha((int) (255 * Math.min(1.0f, savedTransitionProgress / 0.5f) * (1.0f - transitionProgress)));
                     transition = savedTransitionProgress;
                 } else {
-                    paint.setAlpha(255);
+                    paint.setAlpha(startingDownload ? (int) (255 * overrideAlpha) : 255);
                     transition = transitionProgress;
                 }
                 yStart2 = cy + AndroidUtilities.dp(1) * scale;
@@ -375,7 +380,6 @@ public class MediaActionDrawable extends Drawable {
                     float currentProgress;
                     float currentProgress2;
                     float currentProgress3;
-                    float d = AndroidUtilities.dp(13) * scale * scale + (isMini ? AndroidUtilities.dp(2) : 0);
 
                     progress -= DOWNLOAD_TO_CANCEL_STAGE1;
                     currentProgress3 = progress / (DOWNLOAD_TO_CANCEL_STAGE2 + DOWNLOAD_TO_CANCEL_STAGE3);
@@ -387,9 +391,16 @@ public class MediaActionDrawable extends Drawable {
                         currentProgress = progress / DOWNLOAD_TO_CANCEL_STAGE2;
                         currentProgress2 = 0.0f;
                     }
-                    rect.set(cx - d, yEnd2 - d / 2, cx, yEnd2 + d / 2);
-                    float start = 100 * currentProgress2;
-                    canvas.drawArc(rect, start, 104 * currentProgress3 - start, false, paint);
+                    if (startingDownload) {
+                        if (oeOverrideLoadingColor) {
+                            oeApplyLoadingColor();
+                        }
+                    } else {
+                        float d = AndroidUtilities.dp(13) * scale * scale + (isMini ? AndroidUtilities.dp(2) : 0);
+                        rect.set(cx - d, yEnd2 - d / 2, cx, yEnd2 + d / 2);
+                        float start = 100 * currentProgress2;
+                        canvas.drawArc(rect, start, 104 * currentProgress3 - start, false, paint);
+                    }
 
                     y1 = yStart2 + (yEnd2 - yStart2) * currentProgress;
                     y2 = y3 = yEnd2;
@@ -402,8 +413,8 @@ public class MediaActionDrawable extends Drawable {
                         } else {
                             rotation = -45 * (1.0f - currentProgress2);
                         }
-                        d = AndroidUtilities.dp(7) * currentProgress2 * scale;
-                        int alpha = (int) (255 * currentProgress2);
+                        float d = AndroidUtilities.dp(7) * currentProgress2 * scale;
+                        int alpha = (int) (255 * currentProgress2 * (startingDownload ? overrideAlpha : 1f));
                         if (nextIcon != ICON_CANCEL && nextIcon != ICON_CANCEL_FILL && nextIcon != ICON_DOWNLOAD) {
                             float backProgress = (1.0f - Math.min(1.0f, transitionProgress / 0.5f));
                             //d *= backProgress;
@@ -420,12 +431,6 @@ public class MediaActionDrawable extends Drawable {
                                 paint3.setAlpha(alpha);
                                 rect.set(cx - AndroidUtilities.dp(3.5f), cy - AndroidUtilities.dp(3.5f), cx + AndroidUtilities.dp(3.5f), cy + AndroidUtilities.dp(3.5f));
                                 canvas.drawRoundRect(rect, AndroidUtilities.dp(2), AndroidUtilities.dp(2), paint3);
-
-                                paint.setAlpha((int) (alpha * 0.15f));
-                                int diff = AndroidUtilities.dp(isMini ? 2 : 4);
-                                rect.set(bounds.left + diff, bounds.top + diff, bounds.right - diff, bounds.bottom - diff);
-                                canvas.drawArc(rect, 0, 360, false, paint);
-                                paint.setAlpha(alpha);
                             } else {
                                 canvas.drawLine(cx - d, cy - d, cx + d, cy + d, paint);
                                 canvas.drawLine(cx + d, cy - d, cx - d, cy + d, paint);
@@ -434,6 +439,16 @@ public class MediaActionDrawable extends Drawable {
                         if (rotation != 0) {
                             canvas.restore();
                         }
+                    }
+                    if (startingDownload) {
+                        // Fade in the actual progress arc so its geometry and animation carry through the icon change.
+                        int alpha = (int) (255 * overrideAlpha * DownloadProgressWave.smoothStep(currentProgress3));
+                        if (alpha > 0) {
+                            paint.setAlpha(alpha);
+                            drawProgressArc(canvas, bounds);
+                        }
+                        oeRestoreLoadingColor();
+                        paint.setAlpha((int) (255 * overrideAlpha * (1f - DownloadProgressWave.smoothStep(currentProgress))));
                     }
                 }
             } else {
@@ -452,7 +467,7 @@ public class MediaActionDrawable extends Drawable {
             }
         }
 
-        if (currentIcon == ICON_CANCEL || currentIcon == ICON_CANCEL_FILL || currentIcon == ICON_NONE && (nextIcon == ICON_CANCEL_FILL || nextIcon == ICON_CANCEL)) {
+        if (showingCancel) {
             applyShaderMatrix(false);
             // DiveLite: во время загрузки крестик и волна рисуются белым (или
             // акцентом с фолбэком) — themed-цвет иконки может сливаться с бабблом.
@@ -562,19 +577,8 @@ public class MediaActionDrawable extends Drawable {
                 canvas.save();
                 canvas.scale(progressScale, progressScale, progressScaleX, progressScaleY);
             }
-            if ((currentIcon == ICON_CANCEL || currentIcon == ICON_CANCEL_FILL || currentIcon == ICON_NONE && (nextIcon == ICON_CANCEL_FILL || nextIcon == ICON_CANCEL)) && alpha != 0) {
-                float rad = Math.max(4, 360 * animatedDownloadProgress);
-                int diff = AndroidUtilities.dp(isMini ? 2 : 4);
-                rect.set(bounds.left + diff, bounds.top + diff, bounds.right - diff, bounds.bottom - diff);
-
-                // DiveLite: полупрозрачный серый круг в ветке CANCEL_FILL (загрузка
-                // видео) больше не рисуется — остаются только волна и крестик.
-                if (isMini) {
-                    canvas.drawArc(rect, downloadRadOffset, rad, false, paint);
-                } else {
-                    // DiveLite: волнистый индикатор M3 Expressive для загрузки фото/файлов.
-                    oeDrawWavyArc(canvas, rect, downloadRadOffset, rad, paint);
-                }
+            if (alpha != 0) {
+                drawProgressArc(canvas, bounds);
             }
             if (progressScale != 1.0f) {
                 canvas.restore();
@@ -594,15 +598,7 @@ public class MediaActionDrawable extends Drawable {
             if (alpha != 0) {
                 applyShaderMatrix(false);
                 paint.setAlpha((int) (alpha * overrideAlpha));
-                float rad = Math.max(4, 360 * animatedDownloadProgress);
-                int diff = AndroidUtilities.dp(isMini ? 2 : 4);
-                rect.set(bounds.left + diff, bounds.top + diff, bounds.right - diff, bounds.bottom - diff);
-                if (isMini) {
-                    canvas.drawArc(rect, downloadRadOffset, rad, false, paint);
-                } else {
-                    // DiveLite: волнистый индикатор M3 Expressive.
-                    oeDrawWavyArc(canvas, rect, downloadRadOffset, rad, paint);
-                }
+                drawProgressArc(canvas, bounds);
             }
         }
 
@@ -689,10 +685,7 @@ public class MediaActionDrawable extends Drawable {
 
             // DiveLite: волнистый индикатор вокруг крестика при отправке файлов.
             if (!isMini) {
-                float rad = Math.max(4, 360 * animatedDownloadProgress);
-                int diff = AndroidUtilities.dp(isMini ? 2 : 4);
-                rect.set(bounds.left + diff, bounds.top + diff, bounds.right - diff, bounds.bottom - diff);
-                oeDrawWavyArc(canvas, rect, downloadRadOffset, rad, paint);
+                drawProgressArc(canvas, bounds);
             }
 
             if (currentIcon != nextIcon) {
@@ -886,18 +879,18 @@ public class MediaActionDrawable extends Drawable {
             canvas.restore();
         }
 
-        long newTime = System.currentTimeMillis();
+        long newTime = SystemClock.uptimeMillis();
         long dt = newTime - lastAnimationTime;
         if (dt > 17) {
             dt = 17;
         }
         lastAnimationTime = newTime;
 
-        if (currentIcon == ICON_CANCEL || currentIcon == ICON_CANCEL_FILL || currentIcon == ICON_NONE && nextIcon == ICON_CANCEL_FILL || currentIcon == ICON_EMPTY || currentIcon == ICON_CANCEL_PERCENT || currentIcon == ICON_CANCEL_NOPROFRESS) {
+        if (startingDownload || showingCancel || currentIcon == ICON_EMPTY || currentIcon == ICON_CANCEL_PERCENT || currentIcon == ICON_CANCEL_NOPROFRESS) {
             downloadRadOffset += 360 * dt / 2500.0f;
             downloadRadOffset = getCircleValue(downloadRadOffset);
             // DiveLite: волна «бежит» по дуге прогресса; скорость из настроек.
-            oeWavePhase += dt / AndroidUtilities.lerp(2600f, 600f, SharedConfig.loaderWaveSpeed / 100f);
+            oeWavePhase = (oeWavePhase + dt / AndroidUtilities.lerp(2600f, 600f, SharedConfig.loaderWaveSpeed / 100f)) % 1f;
 
             if (nextIcon != ICON_DOWNLOAD) {
                 float progressDiff = downloadProgress - downloadProgressAnimationStart;
@@ -955,43 +948,18 @@ public class MediaActionDrawable extends Drawable {
     // синусоида, бегущая по дуге, вместо плоского кругового кольца.
     private float oeWavePhase = 0f;
     private final Path oeWavePath = new Path();
-    private static final int OE_WAVE_SAMPLES = 12;
 
-    private void oeDrawWavyArc(Canvas canvas, RectF oval, float startAngle, float sweepAngle, Paint paint) {
-        float outerRadius = oval.width() / 2f;
-        if (outerRadius <= 0 || Math.abs(sweepAngle) <= 0.1f) {
-            canvas.drawArc(oval, startAngle, sweepAngle, false, paint);
-            return;
+    private void drawProgressArc(Canvas canvas, Rect bounds) {
+        final float sweep = Math.max(4, 360 * animatedDownloadProgress);
+        final int diff = AndroidUtilities.dp(isMini ? 2 : 4);
+        rect.set(bounds.left + diff, bounds.top + diff, bounds.right - diff, bounds.bottom - diff);
+        if (isMini) {
+            canvas.drawArc(rect, downloadRadOffset, sweep, false, paint);
+        } else {
+            final int density = Math.max(2, Math.min(10, SharedConfig.loaderWaveDensity));
+            DownloadProgressWave.draw(canvas, oeWavePath, rect, downloadRadOffset, sweep, paint, oeWavePhase,
+                density, 1.7f * SharedConfig.loaderWaveAmplitude / 100f, .35f);
         }
-        float strokeHalf = paint.getStrokeWidth() * 0.5f;
-        float baseRadius = outerRadius - strokeHalf;
-        // Амплитуда 0 → плоское кольцо; 100% → очень выразительная волна.
-        float amp = AndroidUtilities.lerp(0f, paint.getStrokeWidth() * 1.7f, SharedConfig.loaderWaveAmplitude / 100f);
-        amp = Math.min(amp, baseRadius * 0.35f);
-        if (amp <= 0.05f) {
-            canvas.drawArc(oval, startAngle, sweepAngle, false, paint);
-            return;
-        }
-        float cx = oval.centerX();
-        float cy = oval.centerY();
-        int waves = Math.max(2, SharedConfig.loaderWaveDensity);
-        float travel = oeWavePhase * (float) (2 * Math.PI);
-        int totalSamples = waves * OE_WAVE_SAMPLES;
-        oeWavePath.rewind();
-        for (int i = 0; i <= totalSamples; i++) {
-            float t = (float) i / (float) totalSamples;
-            double angle = Math.toRadians(startAngle + sweepAngle * t);
-            float mod = (float) Math.sin(Math.PI * 2 * (waves * t) + travel);
-            float r = baseRadius + amp * mod;
-            float x = cx + (float) (r * Math.cos(angle));
-            float y = cy + (float) (r * Math.sin(angle));
-            if (i == 0) {
-                oeWavePath.moveTo(x, y);
-            } else {
-                oeWavePath.lineTo(x, y);
-            }
-        }
-        canvas.drawPath(oeWavePath, paint);
     }
 
     /** DiveLite: цвет иконки отмены и волны во время загрузки. По умолчанию белый;

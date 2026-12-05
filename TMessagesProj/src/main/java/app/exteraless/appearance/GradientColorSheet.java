@@ -73,26 +73,32 @@ public final class GradientColorSheet extends BottomSheet {
     private final TextView[] pointButtons = new TextView[GradientStops.MAX];
     private final TextView addPoint, removePoint;
     private final PlayerColors colors;
-    private final int base, foreground, automaticSeed;
+    private final int base, foreground;
+    private final GradientStops defaultPoints;
     private GradientStops draft, points;
     private int active;
     private ColorPicker picker;
 
     public static void show(BaseFragment owner, Target target, long profileId, int automaticSeed, Runnable onApply) {
-        if (owner.getParentActivity() != null) owner.showDialog(new GradientColorSheet(owner, target, profileId, automaticSeed, onApply));
+        show(owner, target, profileId, automaticSeed, GradientStops.AUTO, onApply);
     }
 
-    private GradientColorSheet(BaseFragment owner, Target target, long profileId, int automaticSeed, Runnable onApply) {
+    public static void show(BaseFragment owner, Target target, long profileId, int automaticSeed, GradientStops automatic, Runnable onApply) {
+        if (owner.getParentActivity() != null) owner.showDialog(new GradientColorSheet(owner, target, profileId, automaticSeed, automatic, onApply));
+    }
+
+    private GradientColorSheet(BaseFragment owner, Target target, long profileId, int automaticSeed, GradientStops automatic, Runnable onApply) {
         super(owner.getParentActivity(), true, owner.getResourceProvider());
         Context context = getContext();
         currentAccount = owner.getCurrentAccount();
         final SharedPreferences prefs = MessagesController.getMainSettings(currentAccount);
         final String key = target.keyFor(currentAccount, profileId);
         draft = target.read(currentAccount, profileId);
-        this.automaticSeed = automaticSeed | 0xff000000;
+        automaticSeed |= 0xff000000;
         base = owner.getThemedColor(Theme.key_windowBackgroundGray);
         foreground = owner.getThemedColor(Theme.key_windowBackgroundWhiteBlackText) | 0xff000000;
-        points = draft.editable(this.automaticSeed, base, foreground, LocaleController.isRTL);
+        defaultPoints = automatic.editable(automaticSeed, base, foreground, LocaleController.isRTL);
+        points = draft.seed() == 0 ? defaultPoints : draft.editable(automaticSeed, base, foreground, LocaleController.isRTL);
         colors = PlayerColors.fromSeed(points.seed(), Theme.isCurrentThemeDark());
         setBackgroundColor(colors.surfaceContainer);
         fixNavigationBar(colors.surfaceContainer);
@@ -192,7 +198,7 @@ public final class GradientColorSheet extends BottomSheet {
         reset.setOnClickListener(v -> {
             closePicker();
             draft = GradientStops.AUTO;
-            points = draft.editable(this.automaticSeed, base, foreground, LocaleController.isRTL);
+            points = defaultPoints;
             active = 0;
             updateSelection();
         });

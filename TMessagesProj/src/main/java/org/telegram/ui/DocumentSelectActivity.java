@@ -56,6 +56,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.GalleryPhotoPool;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MessagesController;
@@ -86,6 +87,8 @@ import org.telegram.ui.Components.EditTextEmoji;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
+import org.telegram.utils.gallery.GallerySnapshot;
+import org.telegram.utils.gallery.GalleryStore;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -127,6 +130,8 @@ public class DocumentSelectActivity extends BaseFragment {
     private ActionBarMenuItem sortItem;
     private LinearLayoutManager layoutManager;
     private ChatActivity chatActivity;
+    private boolean waitingForGallery;
+    private final GalleryStore.Listener galleryListener = GalleryStore.weakListener(this, DocumentSelectActivity::onGalleryUpdate);
 
     private LinearLayout emptyView;
     private ImageView emptyImageView;
@@ -232,6 +237,7 @@ public class DocumentSelectActivity extends BaseFragment {
 
     @Override
     public void onFragmentDestroy() {
+        cancelGalleryOpen();
         if (commentTextView != null) {
             commentTextView.onDestroy();
         }
@@ -522,38 +528,7 @@ public class DocumentSelectActivity extends BaseFragment {
             File file = item.file;
             if (file == null) {
                 if (item.icon == R.drawable.files_gallery) {
-                    HashMap<Object, Object> selectedPhotos = new HashMap<>();
-                    ArrayList<Object> selectedPhotosOrder = new ArrayList<>();
-
-                    PhotoPickerActivity fragment = new PhotoPickerActivity(0, MediaController.allMediaAlbumEntry, selectedPhotos, selectedPhotosOrder, 0, chatActivity != null, chatActivity, false);
-                    fragment.setDocumentsPicker(true);
-                    fragment.setDelegate(new PhotoPickerActivity.PhotoPickerActivityDelegate() {
-                        @Override
-                        public void selectedPhotosChanged() {
-
-                        }
-
-                        @Override
-                        public void actionButtonPressed(boolean canceled, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
-                            removeSelfFromStack();
-                            if (!canceled) {
-                                sendSelectedPhotos(selectedPhotos, selectedPhotosOrder, notify, scheduleDate);
-                            }
-                        }
-
-                        @Override
-                        public void onCaptionChanged(CharSequence text) {
-
-                        }
-
-                        @Override
-                        public void onOpenInPressed() {
-                            removeSelfFromStack();
-                            delegate.startDocumentSelectActivity();
-                        }
-                    });
-                    fragment.setMaxSelectedPhotos(maxSelectedFiles, false);
-                    presentFragment(fragment);
+                    requestGalleryOpen();
                 } else if (item.icon == R.drawable.files_music) {
                     if (delegate != null) {
                         delegate.startMusicSelectActivity(this);
@@ -1120,6 +1095,78 @@ public class DocumentSelectActivity extends BaseFragment {
                 }
             }
         });
+    }
+
+    @Override
+    public void onPause() {
+        cancelGalleryOpen();
+        super.onPause();
+    }
+
+    private void requestGalleryOpen() {
+        if (waitingForGallery) {
+            return;
+        }
+        final GalleryStore store = GalleryStore.getInstance();
+        final GallerySnapshot snapshot = store.snapshot();
+        if (snapshot != null) {
+            openGallery(snapshot);
+        } else {
+            waitingForGallery = true;
+            store.addListener(galleryListener);
+            store.load(classGuid);
+        }
+    }
+
+    private void onGalleryUpdate(GallerySnapshot snapshot, int[] guids) {
+        if (waitingForGallery) {
+            cancelGalleryOpen();
+            if (!isPaused() && isLastFragment() && currentDir == null) {
+                openGallery(snapshot);
+            }
+        }
+    }
+
+    private void cancelGalleryOpen() {
+        if (waitingForGallery) {
+            waitingForGallery = false;
+            GalleryStore.getInstance().removeListener(galleryListener);
+        }
+    }
+
+    private void openGallery(GallerySnapshot snapshot) {
+        final MediaController.AlbumEntry album = snapshot.allMedia != null
+                ? new MediaController.AlbumEntry(snapshot.allMedia, new GalleryPhotoPool())
+                : new MediaController.AlbumEntry(0, LocaleController.getString(R.string.AllMedia), null);
+        final HashMap<Object, Object> selectedPhotos = new HashMap<>();
+        final ArrayList<Object> selectedPhotosOrder = new ArrayList<>();
+        final PhotoPickerActivity fragment = new PhotoPickerActivity(0, album, selectedPhotos, selectedPhotosOrder, 0, chatActivity != null, chatActivity, false);
+        fragment.setDocumentsPicker(true);
+        fragment.setDelegate(new PhotoPickerActivity.PhotoPickerActivityDelegate() {
+            @Override
+            public void selectedPhotosChanged() {}
+
+            @Override
+            public void actionButtonPressed(boolean canceled, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
+                removeSelfFromStack();
+                if (!canceled) {
+                    sendSelectedPhotos(selectedPhotos, selectedPhotosOrder, notify, scheduleDate);
+                }
+            }
+
+            @Override
+            public void onCaptionChanged(CharSequence text) {}
+
+            @Override
+            public void onOpenInPressed() {
+                removeSelfFromStack();
+                if (delegate != null) {
+                    delegate.startDocumentSelectActivity();
+                }
+            }
+        });
+        fragment.setMaxSelectedPhotos(maxSelectedFiles, false);
+        presentFragment(fragment);
     }
 
     @Override

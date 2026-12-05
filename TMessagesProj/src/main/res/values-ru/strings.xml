@@ -273,4 +273,8 @@
     <string name="SidePanelBlur">Блюр боковой панели</string>
     <string name="OESidePanelOpacity">Непрозрачность боковой панели</string>
     <string name="OESidePanelBlurStrength">Сила блюра боковой панели</string>
+    <string name="AccDescrHoldToDictate">Удерживайте для диктовки</string>
+    <string name="HoldToAudioTapToDictate">Удерживайте для записи голосового сообщения. Нажмите, чтобы переключиться на диктовку.</string>
+    <string name="HoldToVideoTapToDictate">Удерживайте для записи видеосообщения. Нажмите, чтобы переключиться на диктовку.</string>
+    <string name="HoldToVideoOnly">Удерживайте для записи видеосообщения.</string>
 </resources>
