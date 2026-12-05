@@ -24,8 +24,7 @@ object PillStackConfig {
     @Volatile
     private var configLoaded = false
 
-    /** По умолчанию показываем пилюли, которым не нужна сеть: кэш и прокси. */
-    private const val DEFAULT_ACTIVE = "5,6"
+    private val defaultActive = listOf(PillType.CACHE.id, PillType.PROXY.id, PillType.UPDATES.id)
 
     const val CURRENCY_AUTO = "AUTO"
 
@@ -36,7 +35,7 @@ object PillStackConfig {
 
     /** Сериализованный список id активных пилюль, через запятую. */
     @JvmField
-    val activePillsRaw = addConfig("OEPillActivePills", ConfigItem.configTypeString, DEFAULT_ACTIVE)
+    val activePillsRaw = addConfig("OEPillActivePills", ConfigItem.configTypeString, serializeList(defaultActive))
 
     /** Сериализованный список id скрытых пилюль, через запятую. */
     @JvmField
@@ -205,7 +204,7 @@ object PillStackConfig {
     fun resetLayout() {
         synchronized(sync) {
             activePills.clear()
-            activePills.addAll(parseList(DEFAULT_ACTIVE))
+            activePills.addAll(defaultActive)
             hiddenPills.clear()
             dormantActive.clear()
             dormantHidden.clear()

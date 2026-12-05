@@ -21,7 +21,8 @@ public enum PillType {
     GOLD(12),
     ETH(13),
     EUR(14),
-    LAST_SEEN(15);
+    LAST_SEEN(15),
+    UPDATES(16);
 
     public final int id;
 
