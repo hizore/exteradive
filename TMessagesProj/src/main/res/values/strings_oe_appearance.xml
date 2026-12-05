@@ -5,6 +5,11 @@
     <string name="OEAppearanceTitle">Appearance</string>
     <string name="OEGradientColor">Gradient color</string>
     <string name="OEProfileGradient">Profile gradient</string>
+    <string name="OEProfileGradientExport">Copy for publication</string>
+    <string name="OEProfileGradientExportInfo">This code contains only your Telegram ID and the gradient shown in the preview. Copying it does not publish it. Send it to the catalog maintainer only if you agree that anyone can download this design.</string>
+    <string name="OEProfileGradientRevoke">Request removal</string>
+    <string name="OEProfileGradientRevokeInfo">Send this request to the catalog maintainer from your own Telegram account. This will not change your local gradient or remove copies people have already downloaded.</string>
+    <string name="OEProfileGradientRevokeRequest">Please remove my published profile gradient from the ExteraDive catalog. Telegram ID: %1$s</string>
     <string name="OESettingsGradient">Settings gradient</string>
     <string name="OEGradientCustom">Choose a custom color</string>
     <string name="OEGradient">Gradient</string>

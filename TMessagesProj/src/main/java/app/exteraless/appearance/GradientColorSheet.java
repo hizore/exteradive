@@ -1,6 +1,7 @@
 package app.exteraless.appearance;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
+import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
 import static org.telegram.ui.Components.LayoutHelper.MATCH_PARENT;
 import static org.telegram.ui.Components.LayoutHelper.WRAP_CONTENT;
@@ -20,6 +21,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.core.graphics.ColorUtils;
 import androidx.core.view.ViewCompat;
@@ -29,6 +31,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
@@ -68,10 +71,11 @@ public final class GradientColorSheet extends BottomSheet {
     private static final int[] NAMES = {R.string.ColorBlue, R.string.ColorViolet, R.string.ColorPink, R.string.ColorOrange, R.string.ColorGreen, R.string.ColorCyan};
     private final ImageView[] choices = new ImageView[PRESETS.length + 1];
     private final GradientDrawable pickerDisc = new GradientDrawable();
-    private final LinearLayout body;
+    private final LinearLayout body, footer;
     private final GradientPointEditor preview;
     private final TextView[] pointButtons = new TextView[GradientStops.MAX];
     private final TextView addPoint, removePoint;
+    private final TextView export;
     private final PlayerColors colors;
     private final int base, foreground;
     private final GradientStops defaultPoints;
@@ -191,7 +195,7 @@ public final class GradientColorSheet extends BottomSheet {
             row.addView(button, LayoutHelper.createLinear(48, 48));
         }
 
-        LinearLayout footer = new LinearLayout(context);
+        footer = new LinearLayout(context);
         footer.setGravity(Gravity.CENTER);
         TextView reset = text(context, getString(R.string.Default), 14, colors.onSecondaryContainer);
         reset.setBackground(Theme.createRadSelectorDrawable(colors.secondaryContainer, colors.ripple(), 24, 24));
@@ -215,7 +219,42 @@ public final class GradientColorSheet extends BottomSheet {
         });
         footer.addView(apply, LayoutHelper.createLinear(0, 48, 1f, 4, 0, 4, 0));
         body.addView(footer, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT, 0, 4, 0, 0));
+
+        if (target == Target.PROFILE && profileId > 0 && profileId == UserConfig.getInstance(currentAccount).getClientUserId()) {
+            export = addPublicationButton(R.string.OEProfileGradientExport);
+            export.setOnClickListener(v -> {
+                if (draft.size() < 2) return;
+                confirmCopy(R.string.OEProfileGradientExport, R.string.OEProfileGradientExportInfo,
+                        ProfileGradientCatalogData.exportEntry(profileId, draft, base, foreground));
+            });
+            addPublicationButton(R.string.OEProfileGradientRevoke).setOnClickListener(v ->
+                    confirmCopy(R.string.OEProfileGradientRevoke, R.string.OEProfileGradientRevokeInfo,
+                            formatString(R.string.OEProfileGradientRevokeRequest, Long.toString(profileId))));
+        } else {
+            export = null;
+        }
         updateSelection();
+    }
+
+    private TextView addPublicationButton(int label) {
+        TextView button = text(getContext(), getString(label), 14, colors.onSecondaryContainer);
+        button.setMinimumHeight(dp(48));
+        button.setPadding(dp(12), dp(8), dp(12), dp(8));
+        button.setBackground(Theme.createRadSelectorDrawable(colors.secondaryContainer, colors.ripple(), 24, 24));
+        body.addView(button, LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT, 4, 8, 4, 0));
+        return button;
+    }
+
+    private void confirmCopy(int title, int message, String value) {
+        new AlertDialog.Builder(getContext(), resourcesProvider)
+                .setTitle(getString(title))
+                .setMessage(getString(message))
+                .setNegativeButton(getString(R.string.Cancel), null)
+                .setPositiveButton(getString(R.string.Copy), (dialog, which) -> {
+                    if (AndroidUtilities.addToClipboard(value) && AndroidUtilities.shouldShowClipboardToast()) {
+                        Toast.makeText(getContext(), getString(R.string.TextCopied), Toast.LENGTH_SHORT).show();
+                    }
+                }).show();
     }
 
     private TextView pointButton(Context context, String label) {
@@ -263,7 +302,7 @@ public final class GradientColorSheet extends BottomSheet {
             });
             picker.setBackground(Theme.createRoundRectDrawable(dp(20), colors.surfaceHigh));
             picker.setClipToOutline(true);
-            body.addView(picker, body.getChildCount() - 1, LayoutHelper.createLinear(MATCH_PARENT, 282, 0, 0, 0, 8));
+            body.addView(picker, body.indexOfChild(footer), LayoutHelper.createLinear(MATCH_PARENT, 282, 0, 0, 0, 8));
         }
         picker.setColor(points.get(active).color(), 0);
         picker.setVisibility(View.VISIBLE);
@@ -273,6 +312,10 @@ public final class GradientColorSheet extends BottomSheet {
 
     private void updatePreview() {
         preview.set(points, draft.size() == 1 ? draft : points, active);
+        if (export != null) {
+            export.setEnabled(draft.size() >= 2);
+            export.setAlpha(export.isEnabled() ? 1f : .38f);
+        }
     }
 
     private void updateSelection() {

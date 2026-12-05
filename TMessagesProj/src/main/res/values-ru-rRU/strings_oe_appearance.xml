@@ -3,6 +3,11 @@
     <string name="OEAppearanceTitle">Оформление</string>
     <string name="OEGradientColor">Цвет градиента</string>
     <string name="OEProfileGradient">Градиент профиля</string>
+    <string name="OEProfileGradientExport">Скопировать для публикации</string>
+    <string name="OEProfileGradientExportInfo">В коде только ваш Telegram ID и цвета с позициями точек из предпросмотра. Копирование ничего не публикует. Передайте код администратору каталога, только если согласны, что этот градиент сможет скачать любой.</string>
+    <string name="OEProfileGradientRevoke">Запросить снятие с публикации</string>
+    <string name="OEProfileGradientRevokeInfo">Отправьте запрос администратору каталога со своего аккаунта Telegram. Это не изменит ваш локальный градиент и не удалит копии, которые уже скачали другие.</string>
+    <string name="OEProfileGradientRevokeRequest">Прошу снять мой градиент профиля с публикации в каталоге ExteraDive. Telegram ID: %1$s</string>
     <string name="OESettingsGradient">Градиент настроек</string>
     <string name="OEGradientCustom">Выбрать свой цвет</string>
     <string name="OEGradient">Градиент</string>

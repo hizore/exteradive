@@ -319,6 +319,7 @@ public class NotificationCenter {
     public static final int didApplyNewTheme = totalEvents++;
     public static final int themeAccentListUpdated = totalEvents++;
     public static final int needCheckSystemBarColors = totalEvents++;
+    public static final int publishedProfileGradientsChanged = totalEvents++;
     public static final int needShareTheme = totalEvents++;
     public static final int needSetDayNightTheme = totalEvents++;
     public static final int goingToPreviewTheme = totalEvents++;

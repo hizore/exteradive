@@ -19,6 +19,7 @@ public final class ProfileBackdrop extends GradientDrawable {
     private final int[] tones = new int[4];
     private GradientStops custom;
     private int customBase, customForeground;
+    private boolean exactColors;
     private static final int SIDE = 96;
     private GradientField field;
     private Bitmap bitmap;
@@ -69,17 +70,22 @@ public final class ProfileBackdrop extends GradientDrawable {
     }
 
     public void setCustomPalette(int base, GradientStops stops, int foreground) {
-        if (stops.equals(custom) && customBase == base && customForeground == foreground) return;
+        setCustomPalette(base, stops, foreground, false);
+    }
+
+    public void setCustomPalette(int base, GradientStops stops, int foreground, boolean exact) {
+        if (stops.equals(custom) && customBase == base && customForeground == foreground && exactColors == exact) return;
         custom = stops;
         customBase = base;
         customForeground = foreground;
+        exactColors = exact;
         hasReadableMuted = false;
         if (stops.size() == 1) {
             field = null;
             int[] colors = BackdropTint.tones(stops.seed(), base, foreground);
             setTones(colors[0], colors[1], colors[2], colors[3]);
         } else {
-            field = new GradientField(stops, base, foreground);
+            field = new GradientField(stops, base, foreground, exact);
             if (bitmap == null) {
                 bitmap = Bitmap.createBitmap(SIDE, SIDE, Bitmap.Config.ARGB_8888);
                 pixels = new int[SIDE * SIDE];
@@ -93,6 +99,16 @@ public final class ProfileBackdrop extends GradientDrawable {
             bottomColor = field.sample(.5f, 1f);
         }
         invalidateSelf();
+    }
+
+    public static int readableInkFor(GradientStops stops) {
+        double darkest = 1, lightest = 0;
+        for (int i = 0; i < stops.size(); i++) {
+            double luminance = ColorUtils.calculateLuminance(stops.get(i).color());
+            darkest = Math.min(darkest, luminance);
+            lightest = Math.max(lightest, luminance);
+        }
+        return (darkest + .05) / .05 >= 1.05 / (lightest + .05) ? Color.BLACK : Color.WHITE;
     }
 
     // In the editor the outermost stops leave room for the entire touch target inside the preview.

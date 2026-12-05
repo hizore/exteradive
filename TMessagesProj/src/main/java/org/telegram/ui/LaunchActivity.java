@@ -276,6 +276,7 @@ import tw.nekomimi.nekogram.helpers.remote.EmojiHelper;
 import tw.nekomimi.nekogram.helpers.remote.PagePreviewRulesHelper;
 import app.exteraless.chats.UserLookup;
 import app.exteraless.settings.OpenExteraSettingsActivity;
+import app.exteraless.appearance.ProfileGradientCatalog;
 import app.exteraless.update.GithubUpdateController;
 import tw.nekomimi.nekogram.utils.AlertUtil;
 import tw.nekomimi.nekogram.utils.AndroidUtil;
@@ -1368,6 +1369,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
 
         switchingAccount = false;
+        refreshProfileGradientCatalog();
     }
 
     /**
@@ -1614,6 +1616,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         SharedConfig.isWaitingForPasscodeEnter = true;
         githubUpdates.onAppLocked();
+        ProfileGradientCatalog.stopRefreshing();
         PasscodeView.PasscodeViewDelegate delegate = view -> {
             SharedConfig.isWaitingForPasscodeEnter = false;
             if (passcodeSaveIntent != null) {
@@ -1638,6 +1641,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.passcodeDismissed, view);
             checkAppUpdate(false, null);
+            refreshProfileGradientCatalog();
             try {
                 NotificationsController.getInstance(UserConfig.selectedAccount).showNotifications();
             } catch (Exception e) {
@@ -6385,6 +6389,19 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         githubUpdates.check(force);
     }
 
+    public void setAppUpdateAutoCheckEnabled(boolean enabled) {
+        githubUpdates.setAutoCheckEnabled(enabled);
+    }
+
+    private void refreshProfileGradientCatalog() {
+        if (isResumed && !isFinishing() && !isDestroyed() && !SharedConfig.appLocked && !SharedConfig.isWaitingForPasscodeEnter
+                && UserConfig.getInstance(currentAccount).isClientActivated()) {
+            ProfileGradientCatalog.startRefreshing(this);
+        } else {
+            ProfileGradientCatalog.stopRefreshing();
+        }
+    }
+
     public Dialog showAlertDialog(AlertDialog.Builder builder) {
         try {
             AlertDialog dialog = builder.show();
@@ -7100,6 +7117,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onPause() {
         githubUpdates.onPause();
+        ProfileGradientCatalog.stopRefreshing();
         if (diagCrashScreenActive) {
             // exteradive (диагностика): обычная пауза не готова на раннем экране отчёта
             super.onPause();
@@ -7631,6 +7649,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             showTosActivity(UserConfig.selectedAccount, UserConfig.getInstance(UserConfig.selectedAccount).unacceptedTermsOfService);
         }
         githubUpdates.onResume();
+        refreshProfileGradientCatalog();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             ApplicationLoader.canDrawOverlays = Settings.canDrawOverlays(this);
@@ -7774,6 +7793,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     public void didReceivedNotification(int id, final int account, Object... args) {
         if (id == NotificationCenter.appDidLogout) {
             switchToAvailableAccountOrLogout();
+            refreshProfileGradientCatalog();
         } else if (id == NotificationCenter.openBoostForUsersDialog) {
             long dialogId = (long) args[0];
             ChatMessageCell chatMessageCell = null;
@@ -7796,7 +7816,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 updateCurrentConnectionState(account);
             }
         } else if (id == NotificationCenter.mainUserInfoChanged) {
-
+            refreshProfileGradientCatalog();
         } else if (id == NotificationCenter.attachMenuBotsDidLoad) {
 
         } else if (id == NotificationCenter.needShowAlert) {
