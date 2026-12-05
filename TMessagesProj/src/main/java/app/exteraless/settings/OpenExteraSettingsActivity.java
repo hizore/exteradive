@@ -10,7 +10,6 @@ import android.view.ViewGroup;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.R;
-import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Cells.TextCheckCell;
@@ -19,9 +18,7 @@ import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.LaunchActivity;
 
 import app.exteraless.update.GithubUpdateController;
-import kotlin.Unit;
 import tw.nekomimi.nekogram.settings.BaseNekoSettingsActivity;
-import tw.nekomimi.nekogram.ui.BottomBuilder;
 import tw.nekomimi.nekogram.ui.cells.HeaderCell;
 
 /**
@@ -182,32 +179,16 @@ public class OpenExteraSettingsActivity extends BaseNekoSettingsActivity {
             activity.checkAppUpdate(true, null);
         } else if (position == autoUpdateRow && getParentActivity() instanceof LaunchActivity activity) {
             boolean enabled = !GithubUpdateController.isAutoCheckEnabled(activity);
-            activity.setAppUpdateAutoCheckEnabled(enabled);
+            GithubUpdateController.setAutoCheckEnabled(activity, enabled);
             ((TextCheckCell) view).setChecked(enabled);
+            if (enabled) {
+                activity.checkAppUpdate(false, null);
+            }
         } else if (position == exteralessLinkRow || position == exteradiveLinkRow) {
             getMessagesController().openByUserName(position == exteralessLinkRow ? "exteraless" : "exteradive", this, 1);
         } else if (position == iconAuthorRow) {
             getMessagesController().openByUserName("huecoder", this, 0);
         }
-    }
-
-    /** The version menus use the same opt-in GitHub updater as these settings. */
-    public static void addUpdateMenuItems(BottomBuilder builder, BaseFragment owner) {
-        if (!(owner.getParentActivity() instanceof LaunchActivity activity)) {
-            return;
-        }
-        builder.addItem(getString(R.string.CheckUpdate), R.drawable.msg_search_solar, cell -> {
-            activity.checkAppUpdate(true, null);
-            return Unit.INSTANCE;
-        });
-        builder.addCheckItem(getString(R.string.OEUpdateAutoCheck), GithubUpdateController.isAutoCheckEnabled(activity), true,
-                (row, enabled) -> {
-                    if (enabled) {
-                        builder.dismiss();
-                    }
-                    activity.setAppUpdateAutoCheckEnabled(enabled);
-                    return Unit.INSTANCE;
-                });
     }
 
     private class ListAdapter extends BaseListAdapter {

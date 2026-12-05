@@ -43,14 +43,6 @@ public final class GradientStops {
         return replace(index, new Point(argb | 0xff000000, points[index].x, points[index].y));
     }
 
-    GradientStops withColors(int[] colors) {
-        Point[] next = points.clone();
-        for (int i = 0; i < next.length; i++) {
-            next[i] = new Point(colors[i] | 0xff000000, points[i].x, points[i].y);
-        }
-        return new GradientStops(next);
-    }
-
     GradientStops move(int index, int x, int y) {
         x = Math.max(0, Math.min(SCALE, x));
         y = Math.max(0, Math.min(SCALE, y));

@@ -14,17 +14,13 @@ final class GradientField {
     private final float axisX, axisY;
 
     GradientField(GradientStops points, int base, int foreground) {
-        this(points, base, foreground, false);
-    }
-
-    GradientField(GradientStops points, int base, int foreground, boolean exact) {
         count = points.size();
         colors = new int[count];
         x = new float[count]; y = new float[count]; r = new float[count]; g = new float[count]; b = new float[count];
-        BackdropTint.Range range = exact ? null : BackdropTint.range(base, foreground);
+        BackdropTint.Range range = BackdropTint.range(base, foreground);
         for (int i = 0; i < count; i++) {
             GradientStops.Point p = points.get(i);
-            int c = colors[i] = exact ? p.color() : range.readable(p.color());
+            int c = colors[i] = range.readable(p.color());
             x[i] = p.x() / (float) GradientStops.SCALE; y[i] = p.y() / (float) GradientStops.SCALE;
             r[i] = linear(c >>> 16); g[i] = linear(c >>> 8); b[i] = linear(c);
         }

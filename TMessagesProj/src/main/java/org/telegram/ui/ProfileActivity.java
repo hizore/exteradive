@@ -282,8 +282,6 @@ import app.exteraless.appearance.GradientColorSheet;
 import app.exteraless.appearance.GradientStops;
 import app.exteraless.appearance.ProfileAvatarPalette;
 import app.exteraless.appearance.ProfileBackdrop;
-import app.exteraless.appearance.ProfileGradientCatalog;
-import app.exteraless.settings.OpenExteraSettingsActivity;
 import app.exteraless.player.PlayerColors;
 import app.exteraless.components.ProfileMusicCard;
 import app.exteraless.player.Md3Player;
@@ -537,8 +535,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private int actionBarBackgroundColor;
     private TopView topView;
     private GradientStops profileGradient = GradientStops.AUTO;
-    private GradientStops publishedProfileGradient = GradientStops.AUTO;
-    private int publishedGradientInk;
     private GradientStops avatarProfileGradient = GradientStops.AUTO;
     private long userId;
     private long chatId;
@@ -1320,8 +1316,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     }
 
     private GradientStops effectiveProfileGradient() {
-        if (profileGradient != GradientStops.AUTO) return profileGradient;
-        return publishedProfileGradient != GradientStops.AUTO ? publishedProfileGradient : avatarProfileGradient;
+        return profileGradient.seed() != 0 ? profileGradient : avatarProfileGradient;
     }
 
     private int fallbackProfileSeed() {
@@ -1349,7 +1344,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
         if (avatarProfileGradient.equals(next)) return;
         avatarProfileGradient = next;
-        if (effectiveProfileGradient() == avatarProfileGradient) refreshProfileGradientAppearance();
+        if (profileGradient.seed() == 0) refreshProfileGradientAppearance();
     }
 
     private long getGradientProfileId() {
@@ -1371,11 +1366,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private void refreshProfileGradient() {
         long id = getGradientProfileId();
         GradientStops next = id != 0 ? GradientColorSheet.Target.PROFILE.read(currentAccount, id) : GradientStops.AUTO;
-        GradientStops published = ProfileGradientCatalog.get(id);
-        if (profileGradient.equals(next) && publishedProfileGradient.equals(published)) return;
+        if (profileGradient.equals(next)) return;
         profileGradient = next;
-        publishedProfileGradient = published;
-        publishedGradientInk = ProfileBackdrop.readableInkFor(published);
         refreshProfileGradientAppearance();
     }
 
@@ -1398,8 +1390,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private int gradientHeaderInk(int original, boolean secondary) {
         final GradientStops gradient = effectiveProfileGradient();
         if (gradient.seed() == 0 || topView == null) return original;
-        int ink = gradient == publishedProfileGradient ? publishedGradientInk
-                : getThemedColor(Theme.key_windowBackgroundWhiteBlackText) | 0xff000000;
+        int ink = getThemedColor(Theme.key_windowBackgroundWhiteBlackText) | 0xff000000;
         if (secondary) {
             topView.updateGradientWash(gradient);
             ink = topView.portraitWash.getReadableTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText), ink);
@@ -1428,10 +1419,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
 
         private void updateGradientWash(GradientStops gradient) {
-            final boolean published = gradient == publishedProfileGradient;
             portraitWash.setCustomPalette(getThemedColor(Theme.key_windowBackgroundGray), gradient,
-                    published ? publishedGradientInk : getThemedColor(Theme.key_windowBackgroundWhiteBlackText) | 0xff000000,
-                    published);
+                    getThemedColor(Theme.key_windowBackgroundWhiteBlackText) | 0xff000000);
         }
 
         private void drawBackdrop(Canvas canvas, float opacity) {
@@ -2422,9 +2411,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             // AndroidUtilities.printStackTrace("myProfile flag debug");
         }
         refreshProfileGradient();
-        if (userId != 0) {
-            NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.publishedProfileGradientsChanged);
-        }
 
         if (sharedMediaPreloader != null && sharedMediaPreloader.getTopicId() != topicId) {
             sharedMediaPreloader.onDestroy(this);
@@ -2619,7 +2605,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         getNotificationCenter().removeObserver(this, NotificationCenter.updatedChatRanks);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.pluginMenuItemsUpdated);
-        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.publishedProfileGradientsChanged);
         if (avatarsViewPager != null) {
             avatarsViewPager.onDestroy();
         }
@@ -4835,7 +4820,60 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     return Unit.INSTANCE;
                 });
 
-                OpenExteraSettingsActivity.addUpdateMenuItems(builder, this);
+                {
+                builder.addItem(getString(R.string.CheckUpdate), R.drawable.msg_search_solar,
+                        (it) -> {
+                            Browser.openUrl(context, "tg://update");
+                            return Unit.INSTANCE;
+                        });
+
+                String currentChannel = " - ";
+                switch (NaConfig.INSTANCE.getAutoUpdateChannel().Int()) {
+                    case UpdateHelper.UPDATE_OFF:
+                        currentChannel += getString(R.string.AutoCheckUpdateOFF);
+                        break;
+                    case UpdateHelper.UPDATE_CHANNEL_RELEASE:
+                        currentChannel += getString(R.string.AutoCheckUpdateRelease);
+                        break;
+                    case UpdateHelper.UPDATE_CHANNEL_BETA:
+                        currentChannel += getString( R.string.AutoCheckUpdateBeta);
+                        break;
+                }
+
+                builder.addItem(getString(R.string.AutoCheckUpdateSwitch) + currentChannel, R.drawable.sync_outline_28, (it) -> {
+                    BottomBuilder switchBuilder = new BottomBuilder(getParentActivity());
+                    switchBuilder.addTitle(getString(R.string.AutoCheckUpdateSwitch));
+                    switchBuilder.addRadioItem(getString(R.string.AutoCheckUpdateOFF), NaConfig.INSTANCE.getAutoUpdateChannel().Int() == UpdateHelper.UPDATE_OFF, (radioButtonCell) -> {
+                        NaConfig.INSTANCE.getAutoUpdateChannel().setConfigInt(UpdateHelper.UPDATE_OFF);
+                        switchBuilder.doRadioCheck(radioButtonCell);
+                        AndroidUtilities.runOnUIThread(() -> {
+                            switchBuilder.dismiss();
+                            UpdateHelper.cleanAppUpdate();
+                        }, 500);
+                        return Unit.INSTANCE;
+                    });
+                    switchBuilder.addRadioItem(getString(R.string.AutoCheckUpdateRelease), NaConfig.INSTANCE.getAutoUpdateChannel().Int() == UpdateHelper.UPDATE_CHANNEL_RELEASE, (radioButtonCell) -> {
+                        NaConfig.INSTANCE.getAutoUpdateChannel().setConfigInt(UpdateHelper.UPDATE_CHANNEL_RELEASE);
+                        switchBuilder.doRadioCheck(radioButtonCell);
+                        AndroidUtilities.runOnUIThread(() -> {
+                            switchBuilder.dismiss();
+                            Browser.openUrl(context, "tg://update");
+                        }, 500);
+                        return Unit.INSTANCE;
+                    });
+                    switchBuilder.addRadioItem(getString(R.string.AutoCheckUpdateBeta), NaConfig.INSTANCE.getAutoUpdateChannel().Int() == UpdateHelper.UPDATE_CHANNEL_BETA, (radioButtonCell) -> {
+                        NaConfig.INSTANCE.getAutoUpdateChannel().setConfigInt(UpdateHelper.UPDATE_CHANNEL_BETA);
+                        switchBuilder.doRadioCheck(radioButtonCell);
+                        AndroidUtilities.runOnUIThread(() -> {
+                            switchBuilder.dismiss();
+                            Browser.openUrl(context, "tg://update");
+                        }, 500);
+                        return Unit.INSTANCE;
+                    });
+                    showDialog(switchBuilder.create());
+                    return Unit.INSTANCE;
+                });
+                }
                 builder.show();
             } else if (position == premiumRow) {
                 presentFragment(new PremiumPreviewFragment("settings"));
@@ -9696,9 +9734,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @SuppressWarnings("unchecked")
     @Override
     public void didReceivedNotification(int id, int account, final Object... args) {
-        if (id == NotificationCenter.publishedProfileGradientsChanged) {
-            if (!isPaused()) refreshProfileGradient();
-        } else if (id == NotificationCenter.uploadStoryEnd || id == NotificationCenter.chatWasBoostedByUser) {
+        if (id == NotificationCenter.uploadStoryEnd || id == NotificationCenter.chatWasBoostedByUser) {
             checkCanSendStoryForPosting();
         } else if (id == NotificationCenter.DiveGramBadgesChanged) {
             // exteradive (DiveGram): значок в шапке профиля - обновляем данные
