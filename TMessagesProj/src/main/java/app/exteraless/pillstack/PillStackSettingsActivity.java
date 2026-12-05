@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Locale;
 
+import tw.nekomimi.nekogram.config.ConfigItem;
 import tw.nekomimi.nekogram.settings.BaseNekoSettingsActivity;
 import tw.nekomimi.nekogram.ui.cells.HeaderCell;
 
@@ -40,6 +41,8 @@ public class PillStackSettingsActivity extends BaseNekoSettingsActivity {
     private final ArrayList<Integer> hiddenPills = new ArrayList<>();
 
     private int infiniteScrollingRow;
+    private int horizontalScrollingRow;
+    private int multiplePillsRow;
     private int scrollingDividerRow;
 
     private int activeHeaderRow;
@@ -102,6 +105,8 @@ public class PillStackSettingsActivity extends BaseNekoSettingsActivity {
         hiddenPills.addAll(PillStackConfig.getHiddenPills());
 
         infiniteScrollingRow = addRow("infiniteScrolling");
+        horizontalScrollingRow = addRow("horizontalScrolling");
+        multiplePillsRow = addRow("multiplePillsInRow");
         scrollingDividerRow = addRow();
 
         activeHeaderRow = addRow("activePills");
@@ -158,12 +163,23 @@ public class PillStackSettingsActivity extends BaseNekoSettingsActivity {
         PillStackEvents.notifyLayoutChanged();
     }
 
+    private ConfigItem getLayoutOption(int position) {
+        if (position == infiniteScrollingRow) return PillStackConfig.infiniteScrolling;
+        if (position == horizontalScrollingRow) return PillStackConfig.horizontalScrolling;
+        if (position == multiplePillsRow) return PillStackConfig.multiplePillsInRow;
+        return null;
+    }
+
     @Override
     protected void onItemClick(View view, int position, float x, float y) {
-        if (position == infiniteScrollingRow) {
-            boolean value = PillStackConfig.infiniteScrolling.toggleConfigBool();
+        ConfigItem layoutOption = getLayoutOption(position);
+        if (layoutOption != null) {
+            boolean value = layoutOption.toggleConfigBool();
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(value);
+            }
+            if (position != infiniteScrollingRow) {
+                PillStackEvents.notifyLayoutChanged();
             }
             return;
         }
@@ -335,7 +351,7 @@ public class PillStackSettingsActivity extends BaseNekoSettingsActivity {
 
         @Override
         public int getItemViewType(int position) {
-            if (position == infiniteScrollingRow) {
+            if (getLayoutOption(position) != null) {
                 return TYPE_CHECK;
             }
             if (position == activeHeaderRow || position == hiddenHeaderRow) {
@@ -368,10 +384,10 @@ public class PillStackSettingsActivity extends BaseNekoSettingsActivity {
             switch (holder.getItemViewType()) {
                 case TYPE_CHECK: {
                     TextCheckCell cell = (TextCheckCell) holder.itemView;
-                    if (position == infiniteScrollingRow) {
-                        cell.setTextAndCheck(getString(R.string.PillStackInfiniteScrolling),
-                                PillStackConfig.infiniteScrolling.Bool(), false);
-                    }
+                    int title = position == infiniteScrollingRow ? R.string.PillStackInfiniteScrolling
+                            : position == horizontalScrollingRow ? R.string.PillStackHorizontalScrolling
+                            : R.string.PillStackMultiplePillsInRow;
+                    cell.setTextAndCheck(getString(title), getLayoutOption(position).Bool(), position != multiplePillsRow);
                     break;
                 }
                 case TYPE_HEADER: {

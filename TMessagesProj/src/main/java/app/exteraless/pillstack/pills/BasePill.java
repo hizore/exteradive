@@ -23,6 +23,8 @@ import org.telegram.ui.Components.AnimatedTextView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LoadingDrawable;
 
+import app.exteraless.pillstack.PillStackView;
+
 /** Общая база для пилюль: автообновление, шиммер загрузки, анимация смены размера. */
 public abstract class BasePill extends FrameLayout {
 
@@ -117,6 +119,10 @@ public abstract class BasePill extends FrameLayout {
     }
 
     public void animateSizeChange() {
+        if (getParent() instanceof PillStackView stack && stack.showsMultiplePillsInRow()) {
+            // A width change can move pills between pages. Reflow together, without overlapping their hit areas.
+            return;
+        }
         if (isLaidOut() && getVisibility() == VISIBLE && getParent() != null && getParent().getParent() instanceof ViewGroup) {
             TransitionManager.beginDelayedTransition((ViewGroup) getParent().getParent(),
                     new TransitionSet()

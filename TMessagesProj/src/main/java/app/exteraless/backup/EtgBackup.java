@@ -394,6 +394,8 @@ public final class EtgBackup {
         bool(list, "pauseOnMinimizeRound", ChatsConfig.pauseOnMinimizeRound);
         bool(list, "useSystemIconShape", IconPacksConfig.useSystemIconShape);
         bool(list, "infiniteScrolling", PillStackConfig.infiniteScrolling);
+        bool(list, "horizontalScrolling", PillStackConfig.horizontalScrolling);
+        bool(list, "multiplePillsInRow", PillStackConfig.multiplePillsInRow);
 
         bool(list, "useGoogleCrashlytics", GeneralConfig.crashReports);
 

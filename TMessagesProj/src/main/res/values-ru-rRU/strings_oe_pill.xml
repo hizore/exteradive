@@ -5,6 +5,8 @@
     <string name="PillStackActivePills">Активные виджеты</string>
     <string name="PillStackHiddenPills">Скрытые виджеты</string>
     <string name="PillStackInfiniteScrolling">Бесконечная прокрутка</string>
+    <string name="PillStackHorizontalScrolling">Горизонтальная прокрутка</string>
+    <string name="PillStackMultiplePillsInRow">Плашки в одной полосе</string>
     <string name="PillStackListEmpty">Пусто</string>
     <string name="PillStackReset">Сбросить настройки</string>
     <string name="PillStackResetDone">Раскладка виджетов сброшена</string>

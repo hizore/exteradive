@@ -45,6 +45,12 @@ object PillStackConfig {
     @JvmField
     val infiniteScrolling = addConfig("OEPillInfiniteScrolling", ConfigItem.configTypeBool, true)
 
+    @JvmField
+    val horizontalScrolling = addConfig("OEPillHorizontalScrolling", ConfigItem.configTypeBool, false)
+
+    @JvmField
+    val multiplePillsInRow = addConfig("OEPillMultiplePillsInRow", ConfigItem.configTypeBool, false)
+
     /** Какая пилюля была показана последней — чтобы восстановить её при следующем открытии. */
     @JvmField
     val lastActivePillId = addConfig("OEPillLastActiveId", ConfigItem.configTypeInt, -1)

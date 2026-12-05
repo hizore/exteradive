@@ -44,6 +44,8 @@ import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 
 import java.util.ArrayList;
 
+import app.exteraless.pillstack.PillStackController;
+import app.exteraless.pillstack.PillStackView;
 import me.vkryl.android.AnimatorUtils;
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
@@ -51,15 +53,25 @@ import java.util.HashSet;
 
 @SuppressLint("ViewConstructor")
 public class FragmentSearchField extends FrameLayout implements FactorAnimator.Target, Theme.Colorable {
-    private app.exteraless.pillstack.PillStackController pillStackController;
+    private PillStackController pillStackController;
 
-    public void setPillStackController(app.exteraless.pillstack.PillStackController controller) {
+    public void setPillStackController(PillStackController controller) {
         pillStackController = controller;
     }
 
     public void updatePillStack(boolean animated) {
         if (pillStackController != null) {
             pillStackController.rebuildContents();
+        }
+    }
+
+    public boolean allowsPillStack() {
+        return !closeButtonForcedVisible && closeIcon.getVisibility() != VISIBLE && currentSearchFilters.isEmpty();
+    }
+
+    private void updatePillStackVisibility() {
+        if (pillStackController != null) {
+            pillStackController.updateVisibility();
         }
     }
 
@@ -251,13 +263,36 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        PillStackView stack = getVisiblePillStack();
+        if (stack != null) {
+            LayoutParams lp = (LayoutParams) stack.getLayoutParams();
+            int iconsWidth = additionalIconsLayout.getMeasuredWidth();
+            // Leave space for the search icon and a readable, tappable search hint.
+            int start = dp(48) + dp(72);
+            int end = dp(6) + (iconsWidth > 0 ? dp(32) + iconsWidth : 0);
+            lp.leftMargin = LocaleController.isRTL ? end : start;
+            lp.rightMargin = LocaleController.isRTL ? start : end;
+            measureChildWithMargins(stack, MeasureSpec.makeMeasureSpec(getMeasuredWidth(), MeasureSpec.EXACTLY), 0,
+                    MeasureSpec.makeMeasureSpec(getMeasuredHeight(), MeasureSpec.EXACTLY), 0);
+        }
         checkUi_editTextPaddings();
+    }
+
+    private PillStackView getVisiblePillStack() {
+        PillStackView stack = pillStackController == null ? null : pillStackController.getStackView();
+        return stack != null && stack.getVisibility() == VISIBLE ? stack : null;
     }
 
     private void checkUi_editTextPaddings() {
         final int filtersWidth = (int) animatorSearchFiltersWidth.getFactor() + dp(6); //searchFilterLayout.getWidth();
         final int pStart = Math.max(filtersWidth, dp(48));
-        final int pEnd = dp(48) + additionalIconsLayout.getMeasuredWidth();
+        int pEnd = dp(48) + additionalIconsLayout.getMeasuredWidth();
+        PillStackView stack = getVisiblePillStack();
+        if (stack != null && stack.getMeasuredWidth() > 0) {
+            LayoutParams lp = (LayoutParams) stack.getLayoutParams();
+            int edge = LocaleController.isRTL ? lp.leftMargin : lp.rightMargin;
+            pEnd = Math.max(pEnd, edge + stack.getMeasuredWidth() + dp(6));
+        }
 
         final int pLeft = LocaleController.isRTL ? pEnd : pStart;
         final int pRight = LocaleController.isRTL ? pStart : pEnd;
@@ -361,13 +396,18 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
             animatorCloseIconVisible.setInterpolator(visible ? CubicBezierInterpolator.EASE_OUT_QUINT : CubicBezierInterpolator.EASE_OUT);
         }
         animatorCloseIconVisible.setValue(visible, true);
+        updatePillStackVisibility();
     }
 
     @Override
     public void onFactorChanged(int id, float factor, float fraction, FactorAnimator callee) {
         if (id == ANIMATOR_ID_CLOSE_BUTTON_VISIBLE) {
+            boolean wasVisible = closeIcon.getVisibility() == VISIBLE;
             FragmentFloatingButton.setAnimatedVisibility(closeIcon, factor);
             closeIcon.setRotation((1 - factor) * 90);
+            if (wasVisible != (closeIcon.getVisibility() == VISIBLE)) {
+                updatePillStackVisibility();
+            }
         } else if (id == ANIMATOR_ID_SEARCH_ICON_VISIBLE) {
             FragmentFloatingButton.setAnimatedVisibility(searchIcon, factor);
         } else if (id == ANIMATOR_ID_SEARCH_FILTERS_WIDTH) {
@@ -450,6 +490,7 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
 
     private void onFiltersChanged() {
         final boolean visible = !currentSearchFilters.isEmpty();
+        updatePillStackVisibility();
 
         animatorSearchIconVisible.setValue(!visible, true);
 

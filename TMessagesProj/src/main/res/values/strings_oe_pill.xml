@@ -6,6 +6,8 @@
     <string name="PillStackActivePills">Active Pills</string>
     <string name="PillStackHiddenPills">Hidden Pills</string>
     <string name="PillStackInfiniteScrolling">Infinite Scrolling</string>
+    <string name="PillStackHorizontalScrolling">Horizontal Scrolling</string>
+    <string name="PillStackMultiplePillsInRow">Multiple Pills in One Row</string>
     <string name="PillStackListEmpty">Empty</string>
     <string name="PillStackReset">Reset to Default</string>
     <string name="PillStackResetDone">Pill layout has been reset</string>

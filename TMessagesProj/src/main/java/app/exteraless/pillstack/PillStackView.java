@@ -5,35 +5,48 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.graphics.Canvas;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 
+import androidx.annotation.NonNull;
+
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.LocaleController;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 
 import java.util.ArrayList;
 import java.util.List;
 
+import app.exteraless.pillstack.PillStackPages.Axis;
 import app.exteraless.pillstack.pills.BasePill;
 
-/**
- * Полоса пилюль: показывает одну пилюлю, вертикальный свайп переключает на соседнюю.
- *
- * Переписано по мотивам exteraGram — обработчик касаний в декомпиляте не восстановился,
- * поэтому логика жестов написана заново.
- */
+/** A paging strip with one pill or a row of pills on each page. */
 public class PillStackView extends FrameLayout {
+
+    private static final PillStackPages EMPTY = new PillStackPages(new int[0], 0, 0, false);
 
     private final List<BasePill> pills = new ArrayList<>();
     private final float touchSlop;
+    private final int gap;
+    private boolean horizontalScrolling;
+    private boolean multiplePillsInRow;
+    private PillStackPages measuredPages = EMPTY;
+    private PillStackPages pages = EMPTY;
 
     private int currentIndex;
+    private int selectedStart;
+    private int selectedEnd;
     private ValueAnimator currentAnimator;
-    private float currentSwipeProgress;
-    private boolean isSwiping;
-    private boolean isSwipingUp;
-    private boolean maybeClick;
+    private Axis swipeAxis = Axis.NONE;
+    private int swipeNextPage;
+    private boolean swipeForward;
+    private float swipeProgress;
+    private BasePill touchPill;
+    private boolean pillPressed;
+    private boolean touchMoved;
     private boolean longClickPerformed;
     private float startX;
     private float startY;
@@ -41,19 +54,39 @@ public class PillStackView extends FrameLayout {
     private boolean stackOnScreen = true;
 
     private final Runnable longPressRunnable = () -> {
-        if (!maybeClick || isSwiping || pills.isEmpty()) {
+        BasePill pill = touchPill;
+        if (pill == null || touchMoved) {
             return;
         }
-        longClickPerformed = pills.get(currentIndex).onPillLongClicked();
-        if (longClickPerformed) {
-            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+        if (pill.onPillLongClicked() && touchPill == pill) {
+            longClickPerformed = true;
+            rememberPill(pill);
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         }
     };
 
     public PillStackView(Context context) {
         super(context);
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        gap = AndroidUtilities.dp(4);
+        horizontalScrolling = PillStackConfig.horizontalScrolling.Bool();
+        multiplePillsInRow = PillStackConfig.multiplePillsInRow.Bool();
         setClipChildren(false);
+    }
+
+    void setLayoutOptions(boolean horizontalScrolling, boolean multiplePillsInRow) {
+        if (this.horizontalScrolling == horizontalScrolling && this.multiplePillsInRow == multiplePillsInRow) {
+            return;
+        }
+        this.horizontalScrolling = horizontalScrolling;
+        this.multiplePillsInRow = multiplePillsInRow;
+        cancelInteraction();
+        showSelectedPage();
+        requestLayout();
+    }
+
+    public boolean showsMultiplePillsInRow() {
+        return multiplePillsInRow;
     }
 
     public int getPillsCount() {
@@ -61,26 +94,24 @@ public class PillStackView extends FrameLayout {
     }
 
     public void addPill(BasePill pill) {
+        pill.setVisibility(INVISIBLE);
         pills.add(pill);
-        addView(pill);
-        if (pills.size() - 1 != currentIndex) {
-            pill.setAlpha(0f);
-            pill.setScaleX(0.8f);
-            pill.setScaleY(0.8f);
-            pill.setVisibility(GONE);
-        } else {
-            pill.setVisibility(VISIBLE);
-            pill.onPillSelected();
-        }
         pill.onStackVisibilityChanged(stackOnScreen);
+        addView(pill);
+        if (pills.size() == 1) {
+            showSelectedPage();
+        }
     }
 
     public void clearPills() {
-        if (!pills.isEmpty() && currentIndex < pills.size()) {
-            pills.get(currentIndex).onPillUnselected();
+        cancelInteraction();
+        for (int i = selectedStart; i < selectedEnd; i++) {
+            pills.get(i).onPillUnselected();
         }
         pills.clear();
         removeAllViews();
+        pages = measuredPages = EMPTY;
+        selectedStart = selectedEnd = 0;
         currentIndex = 0;
     }
 
@@ -88,18 +119,9 @@ public class PillStackView extends FrameLayout {
         if (index < 0 || index >= pills.size() || index == currentIndex) {
             return;
         }
-        BasePill previous = pills.get(currentIndex);
-        previous.setVisibility(GONE);
-        previous.onPillUnselected();
+        cancelInteraction();
         currentIndex = index;
-        BasePill next = pills.get(index);
-        next.setVisibility(VISIBLE);
-        next.setAlpha(1f);
-        next.setScaleX(1f);
-        next.setScaleY(1f);
-        next.setTranslationY(0f);
-        next.onPillSelected();
-        requestLayout();
+        showSelectedPage();
     }
 
     public void updateColors() {
@@ -133,292 +155,316 @@ public class PillStackView extends FrameLayout {
             return;
         }
         stackOnScreen = isVisible;
+        if (!isVisible) {
+            settleInteraction();
+        }
         for (BasePill pill : pills) {
             pill.onStackVisibilityChanged(isVisible);
         }
     }
 
-    // ---- Жесты ----
+    @Override
+    protected void onDetachedFromWindow() {
+        settleInteraction();
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int horizontalPadding = getPaddingLeft() + getPaddingRight();
+        int verticalPadding = getPaddingTop() + getPaddingBottom();
+        int maxWidth = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED
+                ? MEASURED_SIZE_MASK : Math.max(0, MeasureSpec.getSize(widthMeasureSpec) - horizontalPadding);
+        int[] widths = new int[pills.size()];
+        int height = 0;
+        for (int i = 0; i < pills.size(); i++) {
+            BasePill pill = pills.get(i);
+            LayoutParams lp = (LayoutParams) pill.getLayoutParams();
+            int margins = lp.leftMargin + lp.rightMargin;
+            int childWidthSpec = getChildMeasureSpec(widthMeasureSpec, horizontalPadding + margins, lp.width);
+            int childLimit = Math.max(0, maxWidth - margins);
+            if (MeasureSpec.getSize(childWidthSpec) > childLimit) {
+                childWidthSpec = MeasureSpec.makeMeasureSpec(childLimit, MeasureSpec.getMode(childWidthSpec));
+            }
+            pill.measure(childWidthSpec, getChildMeasureSpec(heightMeasureSpec,
+                    verticalPadding + lp.topMargin + lp.bottomMargin, lp.height));
+            widths[i] = Math.min(maxWidth, Math.max(0, pill.getMeasuredWidth() + margins));
+            height = Math.max(height, pill.getMeasuredHeight() + lp.topMargin + lp.bottomMargin);
+        }
+        measuredPages = new PillStackPages(widths, maxWidth, gap, multiplePillsInRow);
+        // Keep the strip's bounds stable as the user moves between different-width pages.
+        setMeasuredDimension(resolveSize(Math.max(getSuggestedMinimumWidth(), measuredPages.widest + horizontalPadding), widthMeasureSpec),
+                resolveSize(Math.max(getSuggestedMinimumHeight(), height + verticalPadding), heightMeasureSpec));
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        if (!pages.hasSameGroups(measuredPages)) {
+            cancelInteraction();
+        }
+        pages = measuredPages;
+        boolean rtl = LocaleController.isRTL;
+        int innerWidth = getWidth() - getPaddingLeft() - getPaddingRight();
+        int innerHeight = getHeight() - getPaddingTop() - getPaddingBottom();
+        for (int page = 0; page < pages.count; page++) {
+            int offset = 0;
+            for (int i = pages.start(page); i < pages.end(page); i++) {
+                BasePill pill = pills.get(i);
+                LayoutParams lp = (LayoutParams) pill.getLayoutParams();
+                int width = pill.getMeasuredWidth();
+                int height = pill.getMeasuredHeight();
+                int leading = rtl ? lp.rightMargin : lp.leftMargin;
+                int x = getPaddingLeft() + PillStackPages.childLeft(innerWidth, pages.width(page), offset + leading, width, rtl);
+                int y = getPaddingTop() + lp.topMargin + (innerHeight - height - lp.topMargin - lp.bottomMargin) / 2;
+                pill.layout(x, y, x + width, y + height);
+                offset += width + lp.leftMargin + lp.rightMargin + gap;
+            }
+        }
+        if (swipeAxis == Axis.NONE) {
+            showSelectedPage();
+        } else {
+            applySwipeProgress();
+        }
+    }
+
+    @Override
+    protected void dispatchDraw(@NonNull Canvas canvas) {
+        int save = canvas.save();
+        canvas.clipRect(0, 0, getWidth(), getHeight());
+        super.dispatchDraw(canvas);
+        canvas.restoreToCount(save);
+    }
+
+    private void showSelectedPage() {
+        if (pills.isEmpty()) {
+            return;
+        }
+        int page = pages.pageOf(currentIndex);
+        int start = page < 0 ? currentIndex : pages.start(page);
+        int end = page < 0 ? currentIndex + 1 : pages.end(page);
+        for (int i = 0; i < pills.size(); i++) {
+            BasePill pill = pills.get(i);
+            pill.setVisibility(i >= start && i < end ? VISIBLE : INVISIBLE);
+            transform(pill, 0f, 1f, 1f);
+        }
+        int previousStart = selectedStart;
+        int previousEnd = selectedEnd;
+        selectedStart = start;
+        selectedEnd = end;
+        for (int i = previousStart; i < previousEnd; i++) {
+            if (i < start || i >= end) {
+                pills.get(i).onPillUnselected();
+            }
+        }
+        for (int i = start; i < end; i++) {
+            if (i < previousStart || i >= previousEnd) {
+                pills.get(i).onPillSelected();
+            }
+        }
+    }
+
+    private BasePill findPillAt(float x) {
+        for (int i = selectedStart; i < selectedEnd; i++) {
+            BasePill pill = pills.get(i);
+            if (x >= pill.getLeft() && x < pill.getRight()) {
+                return pill;
+            }
+        }
+        return null;
+    }
+
+    private void rememberPill(BasePill pill) {
+        int index = pills.indexOf(pill);
+        if (index >= selectedStart && index < selectedEnd) {
+            currentIndex = index;
+            PillStackConfig.saveLastActivePillId(pill.getPillId());
+        }
+    }
 
     @Override
     public boolean onInterceptTouchEvent(MotionEvent event) {
-        if (pills.isEmpty()) {
-            return super.onInterceptTouchEvent(event);
-        }
-        int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            settleAnimation();
-            startX = event.getRawX();
-            startY = event.getRawY();
-            isSwiping = false;
-        } else if (action == MotionEvent.ACTION_MOVE) {
-            float dx = event.getRawX() - startX;
-            float dy = event.getRawY() - startY;
-            if (Math.abs(dy) > touchSlop && Math.abs(dy) > Math.abs(dx) && pills.size() > 1) {
-                isSwiping = true;
-                if (currentAnimator != null) {
-                    currentAnimator.cancel();
-                }
-                startY = event.getRawY() - (isSwipingUp ? -currentSwipeProgress * getHeight() : currentSwipeProgress * getHeight());
-                if (getParent() != null) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                settleInteraction();
+                touchPill = findPillAt(event.getX());
+                startX = event.getRawX();
+                startY = event.getRawY();
+                if (touchPill != null && getParent() != null) {
                     getParent().requestDisallowInterceptTouchEvent(true);
                 }
-                return true;
-            }
+                break;
+            case MotionEvent.ACTION_MOVE:
+                // A plugin child may handle its own clicks, but the strip owns a page swipe.
+                return touchPill != null && updateDrag(event);
+            case MotionEvent.ACTION_POINTER_DOWN:
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                resetTouch();
+                break;
         }
-        return super.onInterceptTouchEvent(event);
+        return false;
     }
 
     @SuppressLint("ClickableViewAccessibility")
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (pills.isEmpty()) {
+        BasePill pill = touchPill;
+        if (pill == null) {
             return super.onTouchEvent(event);
         }
-        BasePill current = pills.get(currentIndex);
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                if (settleAnimation()) {
-                    current = pills.get(currentIndex);
-                }
-                startX = event.getRawX();
-                startY = event.getRawY();
-                isSwiping = false;
-                maybeClick = true;
-                longClickPerformed = false;
-                current.setPressed(true);
-                current.drawableHotspotChanged(event.getX(), event.getY());
-                removeCallbacks(longPressRunnable);
+                pillPressed = true;
+                pill.setPressed(true);
+                pill.drawableHotspotChanged(event.getX() - pill.getLeft(), event.getY() - pill.getTop());
                 postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout());
-                if (getParent() != null) {
-                    getParent().requestDisallowInterceptTouchEvent(true);
-                }
-                return true;
-
-            case MotionEvent.ACTION_MOVE: {
-                float dx = event.getRawX() - startX;
-                float dy = event.getRawY() - startY;
-                if (!isSwiping && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
-                    maybeClick = false;
-                    removeCallbacks(longPressRunnable);
-                    current.setPressed(false);
-                    if (Math.abs(dy) > Math.abs(dx) && pills.size() > 1) {
-                        isSwiping = true;
-                        if (currentAnimator != null) {
-                            currentAnimator.cancel();
-                        }
-                        startY = event.getRawY();
-                        dy = 0;
-                    }
-                }
-                if (isSwiping) {
-                    handleSwipeProgress(dy);
-                }
-                return true;
-            }
-
+                break;
+            case MotionEvent.ACTION_MOVE:
+                updateDrag(event);
+                break;
             case MotionEvent.ACTION_UP: {
-                removeCallbacks(longPressRunnable);
-                current.setPressed(false);
-                if (isSwiping) {
-                    finishSwipe(event.getRawY() - startY);
-                } else if (maybeClick && !longClickPerformed) {
-                    current.onPillClicked();
+                updateDrag(event);
+                boolean tap = !touchMoved && !longClickPerformed;
+                resetTouch();
+                if (swipeAxis != Axis.NONE) {
+                    float threshold = swipeAxis == Axis.HORIZONTAL ? Math.min(0.25f, AndroidUtilities.dp(48) / swipeExtent()) : 0.25f;
+                    animateSwipe(swipeNextPage >= 0 && swipeProgress > threshold);
+                } else if (tap) {
+                    rememberPill(pill);
+                    pill.onPillClicked();
                 }
-                maybeClick = false;
-                isSwiping = false;
-                return true;
+                break;
             }
-
-            case MotionEvent.ACTION_CANCEL: {
-                removeCallbacks(longPressRunnable);
-                current.setPressed(false);
-                if (isSwiping) {
-                    cancelSwipe(isSwipingUp);
+            case MotionEvent.ACTION_POINTER_DOWN:
+            case MotionEvent.ACTION_CANCEL:
+                resetTouch();
+                if (swipeAxis != Axis.NONE) {
+                    animateSwipe(false);
                 }
-                maybeClick = false;
-                isSwiping = false;
-                return true;
-            }
+                break;
         }
-        return super.onTouchEvent(event);
-    }
-
-    private boolean settleAnimation() {
-        ValueAnimator animator = currentAnimator;
-        if (animator == null || !animator.isStarted()) {
-            return false;
-        }
-        currentAnimator = null;
-        animator.end();
         return true;
     }
 
-    private void handleSwipeProgress(float dy) {
-        if (pills.size() <= 1) {
-            return;
+    private boolean updateDrag(MotionEvent event) {
+        if (longClickPerformed) {
+            return false;
         }
-        int height = getHeight();
-        if (height <= 0) {
-            return;
+        float dx = event.getRawX() - startX;
+        float dy = event.getRawY() - startY;
+        if (!touchMoved && Math.max(Math.abs(dx), Math.abs(dy)) > touchSlop) {
+            touchMoved = true;
+            releasePress();
+            if (pages.count > 1) {
+                swipeAxis = PillStackPages.dragAxis(dx, dy, touchSlop, horizontalScrolling);
+            }
         }
-        isSwipingUp = dy < 0;
-        float progress = Math.abs(dy) / height;
-        int next = isSwipingUp ? currentIndex + 1 : currentIndex - 1;
-        if (PillStackConfig.infiniteScrolling() || (next >= 0 && next < pills.size())) {
-            currentSwipeProgress = Math.min(progress, 1f);
-        } else {
-            currentSwipeProgress = progress;
+        if (swipeAxis == Axis.NONE) {
+            return false;
         }
-        applyProgress(currentSwipeProgress, isSwipingUp);
+        float delta = swipeAxis == Axis.HORIZONTAL ? dx : dy;
+        swipeForward = delta * PillStackPages.forwardSign(swipeAxis, LocaleController.isRTL) > 0;
+        swipeNextPage = pages.adjacent(pages.pageOf(currentIndex), swipeForward, PillStackConfig.infiniteScrolling());
+        float progress = Math.max(0f, Math.abs(delta) - touchSlop) / swipeExtent();
+        swipeProgress = swipeNextPage >= 0 ? Math.min(1f, progress) : progress;
+        applySwipeProgress();
+        return true;
     }
 
-    private void finishSwipe(float dy) {
-        int height = getHeight();
-        if (height <= 0) {
-            cancelSwipe(isSwipingUp);
-            return;
-        }
-        boolean canSwitch = true;
-        if (!PillStackConfig.infiniteScrolling()) {
-            int next = isSwipingUp ? currentIndex + 1 : currentIndex - 1;
-            canSwitch = next >= 0 && next < pills.size();
-        }
-        if (Math.abs(dy) > height * 0.25f && canSwitch) {
-            animateToNextPill(isSwipingUp);
-        } else {
-            cancelSwipe(isSwipingUp);
-        }
+    private float swipeExtent() {
+        return Math.max(1, swipeAxis == Axis.HORIZONTAL ? getWidth() : getHeight());
     }
 
-    private void applyProgress(float progress, boolean up) {
-        BasePill current = pills.get(currentIndex);
-        int next = up ? currentIndex + 1 : currentIndex - 1;
-        if (PillStackConfig.infiniteScrolling()) {
-            if (next >= pills.size()) next = 0;
-            if (next < 0) next = pills.size() - 1;
-        }
+    private void applySwipeProgress() {
+        float extent = swipeExtent();
+        int direction = PillStackPages.forwardSign(swipeAxis, LocaleController.isRTL) * (swipeForward ? 1 : -1);
+        float offset = direction * extent * (swipeNextPage >= 0 ? swipeProgress : 1f - 1f / (swipeProgress * 0.18f + 1f));
+        int currentPage = pages.pageOf(currentIndex);
         for (int i = 0; i < pills.size(); i++) {
-            if (i != currentIndex && i != next && pills.get(i).getVisibility() != GONE) {
-                pills.get(i).setVisibility(GONE);
+            BasePill pill = pills.get(i);
+            int page = pages.pageOf(i);
+            if (page == currentPage) {
+                float fade = swipeNextPage >= 0 ? swipeProgress : 0f;
+                transform(pill, offset, 1f - fade, swipeAxis == Axis.VERTICAL ? 1f - 0.2f * fade : 1f);
+                pill.setVisibility(VISIBLE);
+            } else if (swipeNextPage >= 0 && page == swipeNextPage && swipeProgress > 0f) {
+                transform(pill, offset - direction * extent, swipeProgress,
+                        swipeAxis == Axis.VERTICAL ? 0.8f + 0.2f * swipeProgress : 1f);
+                pill.setVisibility(VISIBLE);
+            } else {
+                pill.setVisibility(INVISIBLE);
             }
         }
-        if (!PillStackConfig.infiniteScrolling() && (next >= pills.size() || next < 0)) {
-            // некуда листать — оттягиваем текущую с сопротивлением
-            float overscroll = getHeight() * (float) (1.0 - 1.0 / (progress * 0.18f + 1.0));
-            current.setTranslationY(up ? -overscroll : overscroll);
-            current.setAlpha(1f);
-            return;
-        }
-        float value = Math.min(progress, 1f);
-        BasePill nextPill = pills.get(next);
-        if (nextPill.getVisibility() != VISIBLE) {
-            nextPill.setVisibility(VISIBLE);
-        }
-        float offset = getHeight() * value;
-        current.setTranslationY(up ? -offset : offset);
-        current.setAlpha(1f - value);
-        float scaleDelta = 0.2f * value;
-        current.setScaleX(1f - scaleDelta);
-        current.setScaleY(1f - scaleDelta);
-        nextPill.setScaleX(0.8f + scaleDelta);
-        nextPill.setScaleY(0.8f + scaleDelta);
-        nextPill.setAlpha(value);
-        float from = up ? getHeight() : -getHeight();
-        nextPill.setTranslationY(from - value * from);
     }
 
-    private void animateToNextPill(boolean up) {
-        if (currentAnimator != null) {
-            currentAnimator.cancel();
-        }
-        currentAnimator = ValueAnimator.ofFloat(currentSwipeProgress, 1f);
-        currentAnimator.setDuration(250);
-        currentAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
-        currentAnimator.addUpdateListener(animation -> applyProgress((float) animation.getAnimatedValue(), up));
-        currentAnimator.addListener(new AnimatorListenerAdapter() {
-            private boolean cancelled;
-
-            @Override
-            public void onAnimationCancel(Animator animation) {
-                cancelled = true;
-            }
-
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (cancelled) {
-                    return;
-                }
-                BasePill previous = pills.get(currentIndex);
-                previous.setVisibility(GONE);
-                previous.setPressed(false);
-                previous.setScaleX(1f);
-                previous.setScaleY(1f);
-                previous.onPillUnselected();
-
-                currentIndex = up ? currentIndex + 1 : currentIndex - 1;
-                if (PillStackConfig.infiniteScrolling()) {
-                    if (currentIndex >= pills.size()) currentIndex = 0;
-                    if (currentIndex < 0) currentIndex = pills.size() - 1;
-                }
-                currentIndex = Math.max(0, Math.min(currentIndex, pills.size() - 1));
-
-                for (int i = 0; i < pills.size(); i++) {
-                    if (i != currentIndex) {
-                        pills.get(i).setVisibility(GONE);
-                    }
-                }
-                BasePill selected = pills.get(currentIndex);
-                selected.setVisibility(VISIBLE);
-                selected.setScaleX(1f);
-                selected.setScaleY(1f);
-                selected.setTranslationY(0f);
-                selected.setAlpha(1f);
-                selected.onPillSelected();
-                currentSwipeProgress = 0f;
-                PillStackConfig.saveLastActivePillId(selected.getPillId());
-            }
-        });
-        currentAnimator.start();
+    private void transform(BasePill pill, float offset, float alpha, float scale) {
+        pill.setTranslationX(swipeAxis == Axis.HORIZONTAL ? offset : 0f);
+        pill.setTranslationY(swipeAxis == Axis.VERTICAL ? offset : 0f);
+        pill.setAlpha(alpha);
+        pill.setScaleX(scale);
+        pill.setScaleY(scale);
     }
 
-    private void cancelSwipe(boolean up) {
-        if (currentAnimator != null) {
-            currentAnimator.cancel();
-        }
-        currentAnimator = ValueAnimator.ofFloat(currentSwipeProgress, 0f);
-        currentAnimator.setDuration(200);
-        currentAnimator.addUpdateListener(animation -> applyProgress((float) animation.getAnimatedValue(), up));
-        currentAnimator.addListener(new AnimatorListenerAdapter() {
-            private boolean cancelled;
-
-            @Override
-            public void onAnimationCancel(Animator animation) {
-                cancelled = true;
-            }
-
+    private void animateSwipe(boolean advance) {
+        int newIndex = advance ? pages.start(swipeNextPage) : -1;
+        ValueAnimator animator = ValueAnimator.ofFloat(swipeProgress, advance ? 1f : 0f);
+        currentAnimator = animator;
+        animator.setDuration(advance ? 250 : 200);
+        animator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
+        animator.addUpdateListener(animation -> {
+            swipeProgress = (float) animation.getAnimatedValue();
+            applySwipeProgress();
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
-                if (cancelled) {
+                if (currentAnimator != animation) {
                     return;
                 }
-                for (int i = 0; i < pills.size(); i++) {
-                    if (i != currentIndex) {
-                        BasePill pill = pills.get(i);
-                        pill.setVisibility(GONE);
-                        pill.setPressed(false);
-                        pill.setScaleX(1f);
-                        pill.setScaleY(1f);
-                    }
+                currentAnimator = null;
+                swipeAxis = Axis.NONE;
+                if (newIndex >= 0) {
+                    currentIndex = newIndex;
+                    PillStackConfig.saveLastActivePillId(pills.get(newIndex).getPillId());
                 }
-                BasePill current = pills.get(currentIndex);
-                current.setTranslationY(0f);
-                current.setAlpha(1f);
-                current.setScaleX(1f);
-                current.setScaleY(1f);
-                currentSwipeProgress = 0f;
+                showSelectedPage();
             }
         });
-        currentAnimator.start();
+        animator.start();
+    }
+
+    private void releasePress() {
+        removeCallbacks(longPressRunnable);
+        if (pillPressed && touchPill != null) {
+            touchPill.setPressed(false);
+        }
+        pillPressed = false;
+    }
+
+    private void resetTouch() {
+        releasePress();
+        touchPill = null;
+        touchMoved = false;
+        longClickPerformed = false;
+    }
+
+    private void settleInteraction() {
+        resetTouch();
+        if (currentAnimator != null) {
+            currentAnimator.end();
+        } else if (swipeAxis != Axis.NONE) {
+            swipeAxis = Axis.NONE;
+            showSelectedPage();
+        }
+    }
+
+    private void cancelInteraction() {
+        resetTouch();
+        if (currentAnimator != null) {
+            ValueAnimator animator = currentAnimator;
+            currentAnimator = null;
+            animator.cancel();
+        }
+        swipeAxis = Axis.NONE;
     }
 }
