@@ -19,9 +19,9 @@ final class ForwardSourceLink {
     private static final String HASH = "[0-9a-f]{32}";
     private static final Pattern PROFILE = Pattern.compile("https://t\\.me/(" + NAME + ")\\?profile|tg://user\\?id=(" + ID + ")");
     private static final String POST_SOURCE = "(" + ID + ")(?::(" + ID + ")(?::(" + NAME + "))?)?";
-    private static final Pattern LEGACY_POST = Pattern.compile("https://t\\.me/(?:c/(" + ID + ")|(" + NAME + "))/(" + MID + ")"
-            + "(?:#ed1:" + POST_SOURCE + ")?");
-    private static final Pattern POST = Pattern.compile("tg://(?:privatepost\\?channel=(" + ID + ")|resolve\\?domain=(" + NAME + "))&post=(" + MID + ")"
+    private static final Pattern POST = Pattern.compile("https://t\\.me/(?:c/(" + ID + ")|(" + NAME + "))/(" + MID + ")"
+            + "(?:(?:\\?ed1=|#ed1:)" + POST_SOURCE + ")?");
+    private static final Pattern LEGACY_TG_POST = Pattern.compile("tg://(?:privatepost\\?channel=(" + ID + ")|resolve\\?domain=(" + NAME + "))&post=(" + MID + ")"
             + "(?:&ed1=" + POST_SOURCE + ")?");
     private static final Pattern LOCAL = Pattern.compile("(?:https://t\\.me/(" + NAME + ")\\?profile|tg://openmessage\\?user_id=(" + ID + "))"
             + "#ed1:(?:g(" + ID + ")|d(" + HASH + ")):(" + HASH + "):(" + MID + "):(" + MID + "):(" + HASH + "):(" + ID + ")");
@@ -45,10 +45,10 @@ final class ForwardSourceLink {
 
     static String post(long chatId, String username, int postId, long authorId, String authorUsername) {
         boolean isPublic = username != null && username.matches(NAME);
-        String link = (isPublic ? "tg://resolve?domain=" + username : "tg://privatepost?channel=" + chatId) + "&post=" + postId;
-        // Other clients route the standard post parameter. A fragment on a t.me post can
-        // prevent that routing. Keep the stable chat ID and fallback in a separate parameter.
-        if (isPublic || authorId > 0) link += "&ed1=" + chatId;
+        String link = "https://t.me/" + (isPublic ? username : "c/" + chatId) + "/" + postId;
+        // The path addresses the actual post in other clients. Keep the stable chat ID and
+        // author fallback in a query parameter: some clients don't recognize a post with a fragment.
+        if (isPublic || authorId > 0) link += "?ed1=" + chatId;
         if (authorId > 0) link += ":" + authorId + (authorUsername != null && authorUsername.matches(NAME) ? ":" + authorUsername : "");
         return link;
     }
@@ -103,7 +103,7 @@ final class ForwardSourceLink {
     static ForwardSourceLink parse(String url) {
         if (url == null || url.length() > 280) return null;
         try {
-            Matcher p = (url.startsWith("tg://") ? POST : LEGACY_POST).matcher(url);
+            Matcher p = (url.startsWith("tg://") ? LEGACY_TG_POST : POST).matcher(url);
             if (p.matches()) {
                 long id = number(p.group(1)), stableId = number(p.group(4));
                 if (id != 0 && stableId != 0 && id != stableId) return null;

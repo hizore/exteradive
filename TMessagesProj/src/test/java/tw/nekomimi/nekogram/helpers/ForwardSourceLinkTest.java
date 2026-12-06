@@ -29,13 +29,16 @@ public class ForwardSourceLinkTest {
         assertEquals(0, post.fallbackUser(copy, null, A));
         for (String username : new String[]{"dive", null}) {
             String url = ForwardSourceLink.post(post.chatId, username, post.id, 0, null);
-            URI nativeLink = URI.create(url);
-            assertEquals("tg", nativeLink.getScheme());
-            assertEquals(username == null ? "privatepost" : "resolve", nativeLink.getHost());
-            assertEquals(username == null ? "channel=12345&post=28" : "domain=dive&post=28&ed1=12345", nativeLink.getRawQuery());
-            assertNull(nativeLink.getFragment());
+            URI shareLink = URI.create(url);
+            assertEquals("https", shareLink.getScheme());
+            assertEquals("t.me", shareLink.getHost());
+            assertEquals(username == null ? "/c/12345/28" : "/dive/28", shareLink.getPath());
+            assertEquals(username == null ? null : "ed1=12345", shareLink.getRawQuery());
+            assertNull(shareLink.getFragment());
             ForwardSourceLink target = ForwardSourceLink.parse(url);
+            assertTrue(target.isPost());
             assertEquals(GROUP, target.chatId);
+            assertEquals(username, target.chatUsername);
             assertEquals(28, target.messageId);
             assertEquals(0, target.authorId);
         }
@@ -53,6 +56,20 @@ public class ForwardSourceLinkTest {
         assertEquals(28, publicPost.messageId);
     }
 
+    @Test public void previouslySentLinksKeepTheirAccessFallbacks() {
+        for (String url : Arrays.asList("https://t.me/dive/28#ed1:12345:7123456789:anna",
+                "tg://resolve?domain=dive&post=28&ed1=12345:7123456789:anna",
+                "tg://privatepost?channel=12345&post=28&ed1=12345:7123456789:anna")) {
+            ForwardSourceLink target = ForwardSourceLink.parse(url);
+            assertNotNull(url, target);
+            assertTrue(target.isPost());
+            assertEquals(GROUP, target.chatId);
+            assertEquals(28, target.messageId);
+            assertEquals(A, target.authorId);
+            assertEquals("anna", target.authorUsername);
+        }
+    }
+
     @Test public void supergroupMessageAndItsUserFallbackAreIndependent() {
         TLRPC.Message m = message(33, channel(GROUP), "text");
         m.from_id = user(A);
@@ -62,8 +79,10 @@ public class ForwardSourceLinkTest {
         for (String name : new String[]{"groupname", null}) {
             String url = ForwardSourceLink.post(post.chatId, name, post.id,
                     post.fallbackUser(m, group, ForwardCopyLayout.sourceId(m, B)), "anna");
-            assertTrue(URI.create(url).getRawQuery().contains("&post=33&ed1="));
-            assertNull(URI.create(url).getFragment());
+            URI shareLink = URI.create(url);
+            assertEquals(name == null ? "/c/12345/33" : "/groupname/33", shareLink.getPath());
+            assertEquals("ed1=12345:7123456789:anna", shareLink.getRawQuery());
+            assertNull(shareLink.getFragment());
             ForwardSourceLink link = ForwardSourceLink.parse(url);
             assertEquals(GROUP, link.chatId);
             assertEquals(33, link.messageId);
@@ -75,6 +94,7 @@ public class ForwardSourceLinkTest {
     @Test public void privateMessageIsResolvedInTheReadersNamespaceOrToTheRealAuthor() {
         TLRPC.Message sent = message(800, user(B), "🌊");
         sent.out = true; // Telegram can omit from_id in PMs.
+        assertNull(ForwardSourceLink.postOf(sent)); // An account-local ID isn't shareable.
         String url = ForwardSourceLink.local(sent, A, A, null);
         ForwardSourceLink link = ForwardSourceLink.parse(url);
         assertTrue(link.isOwner(A));
@@ -94,6 +114,7 @@ public class ForwardSourceLinkTest {
 
     @Test public void groupHistoryRequiresOneMatchInTheCorrectPeerAtTheCorrectSecond() {
         TLRPC.Message original = groupMessage(345, "как дела");
+        assertNull(ForwardSourceLink.postOf(original));
         ForwardSourceLink link = ForwardSourceLink.parse(ForwardSourceLink.local(original, A, B, "anna_dive"));
         assertEquals(GROUP, link.chatId);
         assertEquals(B, link.authorId);
@@ -130,6 +151,7 @@ public class ForwardSourceLinkTest {
     @Test public void malformedAddressesCannotRedirectToOtherPeersOrWrappedIds() {
         for (String url : Arrays.asList("https://t.me/c/1/23#ed1:2:33", "https://t.me/channel/2147483648", "https://t.me/c/9223372036854775808/3",
                 "https://t.me/c/12/0", "https://example.org/channel/2", "https://t.me/news/8#ed1:42:32:evil/path", "tg://user?id=-12",
+                "https://t.me/c/73/8?ed1=74", "https://t.me/dive/8?ed1=73&profile", "https://t.me/dive/8?ed1=73#ed1:74",
                 "tg://privatepost?channel=73&post=8&ed1=74", "tg://resolve?domain=dive&post=2147483648", "tg://resolve?domain=dive&post=8&start=foo")) {
             assertNull(url, ForwardSourceLink.parse(url));
         }

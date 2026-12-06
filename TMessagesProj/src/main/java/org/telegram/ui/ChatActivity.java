@@ -14147,7 +14147,7 @@ public class ChatActivity extends BaseFragment implements
         final Runnable send = () -> {
             boolean sent = attributeSource
                     ? AttributedForward.send(getAccountInstance(), messages, target, threadMessage, notify, scheduleDate,
-                            mode, shortcut, shortcutId, payStars, monoForumPeerId, suggestionParams, after, onLoadFailed)
+                            mode, shortcut, shortcutId, payStars, monoForumPeerId, suggestionParams, after)
                     : getMessageHelper().sendMessagesAsCopy(messages, target, null, threadMessage, null, notify, scheduleDate,
                             mode, shortcut, shortcutId, payStars, monoForumPeerId, suggestionParams);
             if (!sent) {

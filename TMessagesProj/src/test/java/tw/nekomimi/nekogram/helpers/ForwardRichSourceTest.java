@@ -21,7 +21,7 @@ public class ForwardRichSourceTest {
     private static final String NAME = "🌊 Автор";
     private final TL_textWithEntities source = ForwardCopyLayout.channelHeader(FROM, NAME, null, 73, 8);
 
-    @Test public void onlyPremiumOutsideSecretChatsUsesARichButton() {
+    @Test public void plainTextUsesARichButtonOnlyForPremiumOutsideSecretChats() {
         TL_textWithEntities body = body("Текст\nс новой строки 🌊");
         for (boolean premium : new boolean[]{false, true}) {
             for (boolean encrypted : new boolean[]{false, true}) {
@@ -50,7 +50,7 @@ public class ForwardRichSourceTest {
     @Test public void addressOfTheExactSourceSurvivesWireSerialization() {
         TL_iv.RichMessage received = roundTrip(ForwardRichSource.create(source, FROM, true, false, 1));
         TL_iv.textButton button = button(received);
-        assertEquals("tg://privatepost?channel=73&post=8", ((TL_keyboard.TL_inlineButtonTypeUrl) button.type).url);
+        assertEquals("https://t.me/c/73/8", ((TL_keyboard.TL_inlineButtonTypeUrl) button.type).url);
         ForwardSourceLink link = ForwardRichSource.tapTarget(received, button, "Forwarded from");
         assertNotNull(link);
         assertEquals(73, link.chatId);
@@ -60,11 +60,11 @@ public class ForwardRichSourceTest {
         assertNull(ForwardRichSource.tapTarget(received, button, FROM));
     }
 
-    @Test public void sentPublicButtonUsesNativeDomainAndPostParameters() {
+    @Test public void sentPublicButtonUsesAStandardTelegramPostPath() {
         TL_textWithEntities publicPost = ForwardCopyLayout.channelHeader(FROM, NAME, "dive", 73, 8);
         TL_iv.RichMessage received = roundTrip(ForwardRichSource.create(publicPost, FROM, true, false, 1));
         TL_iv.textButton button = button(received);
-        assertEquals("tg://resolve?domain=dive&post=8&ed1=73", ((TL_keyboard.TL_inlineButtonTypeUrl) button.type).url);
+        assertEquals("https://t.me/dive/8?ed1=73", ((TL_keyboard.TL_inlineButtonTypeUrl) button.type).url);
         ForwardSourceLink link = ForwardRichSource.tapTarget(received, button, FROM);
         assertNotNull(link);
         assertEquals("dive", link.chatUsername);
@@ -126,7 +126,7 @@ public class ForwardRichSourceTest {
         TL_textWithEntities body = body("🌊" + "1".repeat(100));
         List<Part> parts = new ArrayList<>();
         ForwardCopyLayout.layoutPost(parts, Kind.TEXT, Collections.emptyList(), source, body, 64, 32, true,
-                ForwardRichSource.create(source, FROM, true, false, 1), 256, false);
+                ForwardRichSource.create(source, FROM, true, false, 1), 256);
         assertEquals(1, parts.size());
         TL_iv.RichMessage received = roundTrip(parts.get(0).richSource);
         assertEquals(body.text, ((TL_iv.textPlain) received.blocks.get(1).text).text);
@@ -178,63 +178,86 @@ public class ForwardRichSourceTest {
         assertEquals(3, regular.get(0).messageCount());
     }
 
-    @Test public void videoAndCaptionStayWithTheSourceButtonInOneRichMessage() {
+    @Test public void premiumVideoUsesOneNativeMessageWithSourceAndCaption() {
         TL_textWithEntities source = ForwardCopyLayout.channelHeader("Forwarded from", "kraydan", "kraydan", 73, 8);
-        TL_textWithEntities caption = body("Дмитрий Анатольевич Медведев — российский государственный и политический деятель.");
+        TL_textWithEntities caption = body("🌊 Скрытая подпись");
+        TLRPC.TL_messageEntitySpoiler spoiler = new TLRPC.TL_messageEntitySpoiler();
+        spoiler.offset = "🌊 ".length();
+        spoiler.length = "Скрытая подпись".length();
+        caption.entities.add(spoiler);
+        List<MessageObject> items = Collections.singletonList(null);
         List<Part> parts = new ArrayList<>();
-        ForwardCopyLayout.layoutPost(parts, Kind.VISUAL, Collections.singletonList(null), source, caption, 4096, 1024, true,
-                ForwardRichSource.create(source, "Forwarded from", true, false, 1), 32768, true);
+        ForwardCopyLayout.layoutPost(parts, Kind.VISUAL, items, source, caption, 4096, 1024, true,
+                ForwardRichSource.create(source, "Forwarded from", true, false, 1), 32768);
         assertEquals(1, parts.size());
         Part part = parts.get(0);
+        assertEquals(Kind.VISUAL, part.kind);
+        assertSame(items, part.items);
         assertEquals(1, part.messageCount());
-        assertEquals(source.text + "\n" + caption.text, part.content.text); // Still one media message if upload fails.
+        assertNull(part.richSource);
+        assertFalse(part.captionAbove);
+        assertEquals(source.text + "\n" + caption.text, part.content.text);
         assertEquals(source.text.length() + 1, ForwardCopyLayout.captionBodyStart(part.content.text, part.content.entities, FROM));
-        assertNotNull(part.richSource);
-
-        TLRPC.TL_document video = new TLRPC.TL_document();
-        video.id = 101;
-        video.access_hash = 1234;
-        video.mime_type = "video/mp4";
-        TLRPC.TL_documentAttributeVideo attr = new TLRPC.TL_documentAttributeVideo();
-        attr.w = 310;
-        attr.h = 228;
-        attr.duration = 13;
-        video.attributes.add(attr);
-        assertFalse(part.richSource.addVideo(video, true));
-        assertEquals(1, part.richSource.message.blocks.size());
-        video.file_reference = new byte[]{1};
-        assertTrue(part.richSource.addVideo(video, true));
-
-        TL_iv.RichMessage received = roundTrip(part.richSource);
-        assertEquals(2, received.blocks.size());
-        assertEquals("kraydan", ((TL_iv.textPlain) button(received).text).text);
-        assertEquals(8, ForwardRichSource.tapTarget(received, button(received), FROM).messageId);
-        TL_iv.pageBlockVideo block = (TL_iv.pageBlockVideo) received.blocks.get(1);
-        assertEquals(video.id, block.video_id);
-        assertTrue(block.spoiler);
-        assertEquals(video.id, received.documents.get(0).id);
-        assertEquals(caption.text, ((TL_iv.textPlain) block.caption.text).text);
+        assertEquals(3, part.content.entities.size());
+        TLRPC.MessageEntity link = ForwardCopyLayout.findSource(part.content.text, part.content.entities, FROM);
+        assertNotNull(link);
+        assertEquals(8, ForwardSourceLink.parse(link.url).messageId);
+        TLRPC.MessageEntity actualSpoiler = part.content.entities.get(2);
+        assertTrue(actualSpoiler instanceof TLRPC.TL_messageEntitySpoiler);
+        assertEquals(source.text.length() + 1 + spoiler.offset, actualSpoiler.offset);
+        assertEquals(spoiler.length, actualSpoiler.length);
     }
 
-    @Test public void richPhotoCanKeepTheWholeCaptionEvenIfTheNativeCaptionLimitIsSmaller() {
-        TL_textWithEntities caption = body("Подпись 🌊");
-        List<Part> parts = new ArrayList<>();
-        ForwardCopyLayout.layoutPost(parts, Kind.VISUAL, Collections.singletonList(null), source, caption, 4096, 12, true,
-                ForwardRichSource.create(source, FROM, true, false, 1), 32768, true);
+    @Test public void premiumPhotoWithoutCaptionKeepsSourceAboveNativeMedia() {
+        List<Part> parts = layout(Kind.VISUAL, Collections.singletonList(null), body(""), 64, true, false);
         assertEquals(1, parts.size());
         Part part = parts.get(0);
+        assertEquals(Kind.VISUAL, part.kind);
         assertEquals(1, part.messageCount());
-        assertNull(part.content);
-        TLRPC.TL_photo photo = new TLRPC.TL_photo();
-        photo.id = 102;
-        photo.access_hash = 5678;
-        photo.file_reference = new byte[]{2};
-        assertTrue(part.richSource.addPhoto(photo, false));
-        TL_iv.RichMessage received = roundTrip(part.richSource);
-        TL_iv.pageBlockPhoto block = (TL_iv.pageBlockPhoto) received.blocks.get(1);
-        assertEquals(photo.id, block.photo_id);
-        assertEquals(caption.text, ((TL_iv.textPlain) block.caption.text).text);
-        assertEquals(photo.id, received.photos.get(0).id);
+        assertTrue(part.captionAbove);
+        assertNull(part.richSource);
+        assertEquals(source.text, part.content.text);
+        assertNotNull(ForwardCopyLayout.findSource(part.content.text, part.content.entities, FROM));
+    }
+
+    @Test public void onlyCaptionOverflowContinuesInTextEvenWhenRichIsAvailable() {
+        TL_textWithEntities caption = body("Подпись 🌊 ".repeat(20));
+        List<Part> parts = new ArrayList<>();
+        ForwardCopyLayout.layoutPost(parts, Kind.VISUAL, Collections.singletonList(null), source, caption, 4096, 64, true,
+                ForwardRichSource.create(source, FROM, true, false, 1), 32768);
+        assertEquals(2, parts.size());
+        Part media = parts.get(0);
+        assertEquals(Kind.VISUAL, media.kind);
+        assertNull(media.richSource);
+        int start = ForwardCopyLayout.captionBodyStart(media.content.text, media.content.entities, FROM);
+        assertEquals(source.text.length() + 1, start);
+        Part rest = parts.get(1);
+        assertEquals(Kind.TEXT, rest.kind);
+        assertNull(rest.richSource);
+        assertNull(ForwardCopyLayout.findSource(rest.content.text, rest.content.entities, FROM));
+        assertEquals(caption.text, media.content.text.substring(start) + rest.content.text);
+    }
+
+    @Test public void sourceButtonsInAlreadySentRichMediaStillOpenTheOriginal() {
+        TL_iv.PageCaption caption = new TL_iv.PageCaption();
+        caption.text = new TL_iv.textEmpty();
+        caption.credit = new TL_iv.textEmpty();
+        TL_iv.pageBlockPhoto photo = new TL_iv.pageBlockPhoto();
+        photo.photo_id = 101;
+        photo.caption = caption;
+        TL_iv.pageBlockVideo video = new TL_iv.pageBlockVideo();
+        video.video_id = 102;
+        video.caption = caption;
+        for (TL_iv.PageBlock media : new TL_iv.PageBlock[]{photo, video}) {
+            ForwardRichSource original = ForwardRichSource.create(source, FROM, true, false, 1);
+            ((TL_keyboard.TL_inlineButtonTypeUrl) button(original.message).type).url = "tg://privatepost?channel=73&post=8";
+            original.message.blocks.add(media);
+            TL_iv.RichMessage received = roundTrip(original);
+            ForwardSourceLink target = ForwardRichSource.tapTarget(received, button(received), FROM);
+            assertNotNull(target);
+            assertEquals(73, target.chatId);
+            assertEquals(8, target.messageId);
+        }
     }
 
     @Test public void webPreviewStaysAttachedToItsOriginalText() {

@@ -27,7 +27,7 @@ final class ForwardCopyLayout {
     static final class Part {
         final Kind kind;
         final List<MessageObject> items;
-        final TL_textWithEntities content; // Null only for a rich visual with no native caption backup.
+        final TL_textWithEntities content;
         final boolean captionAbove;
         final ForwardRichSource richSource;
 
@@ -52,8 +52,6 @@ final class ForwardCopyLayout {
         MessagesController controller = account.getMessagesController();
         boolean encrypted = DialogObject.isEncryptedDialog(target);
         boolean premium = account.getUserConfig().isPremium();
-        boolean targetIsChat = DialogObject.isChatDialog(target);
-        TLRPC.Chat targetChat = targetIsChat ? controller.getChat(-target) : null;
         int richLimit = controller.richEditorAllowed() && controller.config.richMessageMaxBlocks.get() >= 2
                 && controller.config.richMessageMaxDepth.get() >= 2 ? controller.config.richMessageLengthLimit.get() : 0;
         String label = LocaleController.getString(R.string.ForwardCopyFrom);
@@ -97,12 +95,8 @@ final class ForwardCopyLayout {
             TL_textWithEntities source = source(account, first, encrypted, label);
             ForwardRichSource richSource = ForwardRichSource.create(source, label, premium,
                     encrypted || DialogObject.isEncryptedDialog(first.getDialogId()), account.getUserConfig().getClientUserId());
-            boolean richVisual = richSource != null && richLimit > 0 && kind == Kind.VISUAL && items.size() == 1
-                    && controller.config.richMessageMaxMedia.get() >= 1 && ForwardRichSource.canAttachVisual(first)
-                    && (!targetIsChat || targetChat != null && ChatObject.canSendPlain(targetChat)
-                        && (first.isPhoto() ? ChatObject.canSendPhoto(targetChat) : ChatObject.canSendVideo(targetChat)));
             layoutPost(parts, kind, items, source, body, controller.getMaxMessageLength(), controller.getCaptionMaxLengthLimit(),
-                    !encrypted, richSource, richLimit, richVisual);
+                    !encrypted, richSource, richLimit);
         }
         return parts;
     }
@@ -126,28 +120,21 @@ final class ForwardCopyLayout {
 
     static void layoutPost(List<Part> out, Kind kind, List<MessageObject> items, TL_textWithEntities source,
                             TL_textWithEntities body, int textLimit, int captionLimit, boolean canInvert, ForwardRichSource richSource) {
-        layoutPost(out, kind, items, source, body, textLimit, captionLimit, canInvert, richSource, textLimit, true);
+        layoutPost(out, kind, items, source, body, textLimit, captionLimit, canInvert, richSource, textLimit);
     }
 
     static void layoutPost(List<Part> out, Kind kind, List<MessageObject> items, TL_textWithEntities source,
-                           TL_textWithEntities body, int textLimit, int captionLimit, boolean canInvert, ForwardRichSource richSource,
-                           int richLimit, boolean richVisual) {
+                            TL_textWithEntities body, int textLimit, int captionLimit, boolean canInvert, ForwardRichSource richSource,
+                            int richLimit) {
         final int length = body.text.codePointCount(0, body.text.length());
         textLimit = Math.max(1, textLimit);
         final int sourceLength = source.text.codePointCount(0, source.text.length());
         final boolean quoteBody = richSource == null;
         final int combinedLength = sourceLength + (length == 0 ? 0 : 1 + length);
-        if (richSource != null && source.text.length() + body.text.length() <= richLimit) {
-            if (kind == Kind.TEXT && richSource.addBody(body)) {
-                out.add(new Part(Kind.TEXT, Collections.emptyList(), source, false, richSource));
-                return;
-            }
-            if (kind == Kind.VISUAL && items.size() == 1 && richVisual && richSource.setCaption(body)) {
-                // The native backup is also one message. Never submit a heading on its own if the upload fails.
-                TL_textWithEntities backup = combinedLength <= captionLimit ? copyBody(body, 0, body.text.length(), source, false, true) : null;
-                out.add(new Part(kind, items, backup, length == 0, richSource));
-                return;
-            }
+        if (kind == Kind.TEXT && richSource != null && source.text.length() + body.text.length() <= richLimit
+                && richSource.addBody(body)) {
+            out.add(new Part(Kind.TEXT, Collections.emptyList(), source, false, richSource));
+            return;
         }
         if (kind == Kind.TEXT && sourceLength <= textLimit && (canInvert || combinedLength <= textLimit)) {
             int end = bodyEnd(body, textLimit - sourceLength - 1);
@@ -156,6 +143,7 @@ final class ForwardCopyLayout {
             return;
         }
         if (canInvert && (kind == Kind.VISUAL || kind == Kind.DOCUMENT) && sourceLength <= captionLimit) {
+            // Use the native media queue for all accounts. ExteraDive draws the marked source above a single photo/video.
             int end = bodyEnd(body, captionLimit - sourceLength - 1);
             out.add(new Part(kind, items, copyBody(body, 0, end, source, quoteBody, kind == Kind.VISUAL), kind == Kind.VISUAL && end == 0));
             addBodyText(out, body, end, textLimit, quoteBody);

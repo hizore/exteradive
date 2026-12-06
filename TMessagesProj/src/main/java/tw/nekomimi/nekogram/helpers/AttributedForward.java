@@ -10,7 +10,6 @@ import org.telegram.messenger.SendMessageChatArguments;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.VideoEditedInfo;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.ui.iv.RichMediaUploader;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -30,11 +29,11 @@ public final class AttributedForward {
     private final MessageSuggestionParams suggestion;
     private final ArrayDeque<Part> pending;
     private final HashMap<MessageObject, String> paths = new HashMap<>();
-    private final Runnable after, onMediaError;
+    private final Runnable after;
 
     private AttributedForward(AccountInstance account, ArrayList<Part> parts, long dialogId, MessageObject thread,
                               boolean notify, int scheduleDate, int mode, String shortcut, int shortcutId,
-                              long payStars, long monoForumPeer, MessageSuggestionParams suggestion, Runnable after, Runnable onMediaError) {
+                              long payStars, long monoForumPeer, MessageSuggestionParams suggestion, Runnable after) {
         this.account = account;
         this.dialogId = dialogId;
         this.thread = thread;
@@ -47,7 +46,6 @@ public final class AttributedForward {
         this.monoForumPeer = monoForumPeer;
         this.suggestion = suggestion;
         this.after = after;
-        this.onMediaError = onMediaError;
         pending = new ArrayDeque<>(parts);
     }
 
@@ -59,11 +57,11 @@ public final class AttributedForward {
 
     public static boolean send(AccountInstance account, ArrayList<MessageObject> messages, long dialogId, MessageObject thread,
                                boolean notify, int scheduleDate, int mode, String shortcut, int shortcutId,
-                               long payStars, long monoForumPeer, MessageSuggestionParams suggestion, Runnable after, Runnable onMediaError) {
+                               long payStars, long monoForumPeer, MessageSuggestionParams suggestion, Runnable after) {
         if (!account.getMessageHelper().canSendMessagesAsCopy(messages)) return false;
         ArrayList<Part> parts = ForwardCopyLayout.plan(account, messages, dialogId);
         AttributedForward batch = new AttributedForward(account, parts, dialogId, thread, notify, scheduleDate, mode,
-                shortcut, shortcutId, payStars, monoForumPeer, suggestion, after, onMediaError);
+                shortcut, shortcutId, payStars, monoForumPeer, suggestion, after);
         // Check every attachment before sending the first part of the batch.
         for (Part part : parts) {
             switch (part.kind) {
@@ -101,8 +99,7 @@ public final class AttributedForward {
     private void submit(Part part, SendMessageChatArguments args) {
         MessageObject first = part.items.isEmpty() ? null : part.items.get(0);
         if (part.richSource != null) {
-            if (part.kind == ForwardCopyLayout.Kind.VISUAL) uploadRichVisual(part, first, args);
-            else sendRich(part.richSource, args);
+            sendRich(part.richSource, args);
             return;
         }
         String text = part.content.text;
@@ -134,39 +131,6 @@ public final class AttributedForward {
                 account.getSendMessagesHelper().sendSticker(first.getDocument(), null, dialogId, thread, thread, null, null, null, notify, scheduleDate, 0, false, null, args, payStars, monoForumPeer, suggestion);
                 break;
         }
-    }
-
-    private void uploadRichVisual(Part part, MessageObject item, SendMessageChatArguments args) {
-        boolean spoiler = item.hasMediaSpoilers();
-        boolean isVideo = item.isVideo();
-        TLRPC.TL_documentAttributeVideo video = isVideo ? ForwardRichSource.videoAttribute(item.getDocument()) : null;
-        if (isVideo && video == null) {
-            sendVisualBackup(part, args);
-            return;
-        }
-        // Upload the local copy, just as for a regular copied video. Don't reuse its original file reference.
-        new RichMediaUploader(account.getCurrentAccount(), paths.get(item), isVideo,
-                video != null ? video.w : 0, video != null ? video.h : 0, video != null ? (int) Math.ceil(video.duration) : 0,
-                new RichMediaUploader.Listener() {
-                    @Override public void onPhotoUploaded(TLRPC.Photo photo) {
-                        if (part.richSource.addPhoto(photo, spoiler)) sendRich(part.richSource, args);
-                        else onError();
-                    }
-
-                    @Override public void onVideoUploaded(TLRPC.Document video) {
-                        if (part.richSource.addVideo(video, spoiler)) sendRich(part.richSource, args);
-                        else onError();
-                    }
-
-                    @Override public void onError() {
-                        sendVisualBackup(part, args);
-                    }
-                }).start();
-    }
-
-    private void sendVisualBackup(Part part, SendMessageChatArguments args) {
-        if (part.content != null) sendVisual(part, args);
-        else if (onMediaError != null) onMediaError.run();
     }
 
     private void sendVisual(Part part, SendMessageChatArguments args) {
