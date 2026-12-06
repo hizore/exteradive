@@ -66,7 +66,7 @@ public class ForwardCopyLayoutTest {
         assertSame(source, ForwardCopyLayout.findSource(received.text, received.entities, FROM));
     }
 
-    @Test public void captionOnAnyAlbumItemAppearsOnceUnderTheWholeAlbum() {
+    @Test public void albumKeepsOneSourceAndCaptionAcrossAllItsItems() {
         TL_textWithEntities body = new TL_textWithEntities();
         ForwardCopyLayout.appendBody(body, "", null, null, false);
         ForwardCopyLayout.appendBody(body, "Вторая 🌊", null, null, false);
@@ -75,19 +75,32 @@ public class ForwardCopyLayoutTest {
         ForwardCopyLayout.appendBody(body, "Третья", Collections.singletonList(bold), null, false);
         for (int count : new int[]{1, 4}) {
             List<Part> parts = layout(Kind.VISUAL, count, body, 4096, 1024, true);
-            assertEquals(2, parts.size());
-            assertEquals(Kind.TEXT, parts.get(0).kind);
-            TL_textWithEntities heading = onWire(parts.get(0).content);
-            assertEquals("Переслано от Канал 🌊", heading.text);
-            assertEquals("Канал 🌊", range(heading, 0));
-            assertSame(heading.entities.get(0), ForwardCopyLayout.findSource(heading.text, heading.entities, "Forwarded from"));
-            Part album = parts.get(1);
+            assertEquals(1, parts.size());
+            Part album = parts.get(0);
             assertEquals(Kind.VISUAL, album.kind);
             assertFalse(album.captionAbove);
-            assertEquals(count + 1, album.messageCount() + parts.get(0).messageCount());
-            assertEquals("Вторая 🌊\n\nТретья", range(album.content, 0));
-            assertEquals("Третья", range(album.content, 1));
+            assertEquals(count, album.messageCount());
+            TL_textWithEntities caption = onWire(album.content);
+            assertEquals("Переслано от Канал 🌊\nВторая 🌊\n\nТретья", caption.text);
+            assertEquals(channel.text, range(caption, 0));
+            assertEquals("Канал 🌊", range(caption, 1));
+            assertSame(caption.entities.get(1), ForwardCopyLayout.findSource(caption.text, caption.entities, "Forwarded from"));
+            assertTrue(caption.entities.get(2) instanceof TLRPC.TL_messageEntityBlockquote);
+            assertEquals("Вторая 🌊\n\nТретья", range(caption, 2));
+            assertEquals("Третья", range(caption, 3));
             assertEquals(0, bold.offset);
+        }
+    }
+
+    @Test public void documentsCanCarryTheSourceAndTheCaptionWithoutAnExtraMessage() {
+        TL_textWithEntities body = new TL_textWithEntities();
+        body.text = "A document caption";
+        for (int count : new int[]{1, 3}) {
+            List<Part> parts = layout(Kind.DOCUMENT, count, body, 4096, 1024, true);
+            assertEquals(1, parts.size());
+            assertEquals(count, parts.get(0).messageCount());
+            assertEquals(channel.text + "\n" + body.text, parts.get(0).content.text);
+            assertEquals(body.text, range(parts.get(0).content, 1));
         }
     }
 
@@ -119,12 +132,15 @@ public class ForwardCopyLayoutTest {
         link.url = "https://example.com";
         TL_textWithEntities body = new TL_textWithEntities();
         ForwardCopyLayout.appendBody(body, original, Collections.singletonList(link), null, false);
-        List<Part> parts = layout(Kind.VISUAL, 2, body, 4, 3, true);
-        assertEquals(Kind.VISUAL, parts.get(1).kind);
-        assertTrue(parts.get(1).content.text.isEmpty());
-        StringBuilder reconstructed = new StringBuilder();
+        int captionLimit = channel.text.codePointCount(0, channel.text.length()) + 1 + 3;
+        List<Part> parts = layout(Kind.VISUAL, 2, body, 4, captionLimit, true);
+        assertEquals(Kind.VISUAL, parts.get(0).kind);
+        TL_textWithEntities caption = onWire(parts.get(0).content);
+        assertEquals(channel.text + "\n🌊🌊🌊", caption.text);
+        assertEquals(captionLimit, caption.text.codePointCount(0, caption.text.length()));
+        StringBuilder reconstructed = new StringBuilder(range(caption, 2));
         int links = 0;
-        for (Part part : parts.subList(2, parts.size())) {
+        for (Part part : parts.subList(1, parts.size())) {
             assertEquals(Kind.TEXT, part.kind);
             TL_textWithEntities received = onWire(part.content);
             assertTrue(received.text.codePointCount(0, received.text.length()) <= 4);
@@ -136,6 +152,47 @@ public class ForwardCopyLayoutTest {
         }
         assertEquals(original, reconstructed.toString());
         assertEquals(1, links);
+    }
+
+    @Test public void nativeVideoSeparatesSourceFromQuotedBodyWithoutChangingUtf16Offsets() {
+        TL_textWithEntities source = ForwardCopyLayout.channelHeader("Forwarded from", "kraydan 🎥", "kraydan", 73, 8);
+        TL_textWithEntities body = new TL_textWithEntities();
+        TLRPC.TL_messageEntityTextUrl link = new TLRPC.TL_messageEntityTextUrl();
+        link.url = "https://example.com";
+        link.offset = "🌊 ".length();
+        link.length = "ссылка".length();
+        ForwardCopyLayout.appendBody(body, "🌊 ссылка", Collections.singletonList(link), null, false);
+        List<Part> parts = new ArrayList<>();
+        ForwardCopyLayout.layoutPost(parts, Kind.VISUAL, Collections.singletonList(null), source, body, 4096, 1024, true);
+        assertEquals(1, parts.size());
+        Part video = parts.get(0);
+        assertEquals(1, video.messageCount());
+        assertFalse(video.captionAbove);
+        TL_textWithEntities caption = onWire(video.content);
+        Collections.reverse(caption.entities);
+        int start = ForwardCopyLayout.captionBodyStart(caption.text, caption.entities, FROM);
+        assertEquals(source.text.length() + 1, start);
+        assertEquals(source.text, caption.text.substring(0, start - 1));
+        assertEquals(body.text, caption.text.substring(start));
+        assertEquals("ссылка", range(caption, 0));
+        assertEquals(start + link.offset, caption.entities.get(0).offset);
+        assertTrue(caption.entities.get(1) instanceof TLRPC.TL_messageEntityBlockquote);
+        assertEquals(body.text, range(caption, 1));
+        assertEquals(8, ForwardSourceLink.parse(ForwardCopyLayout.findSource(caption.text, caption.entities, FROM).url).messageId);
+    }
+
+    @Test public void nativeHiddenAuthorHasAHeaderButNoLinkAndOnlyMarkedCaptionsSplit() {
+        TL_textWithEntities source = ForwardCopyLayout.header(FROM, "Скрытый автор", null);
+        TL_textWithEntities body = new TL_textWithEntities();
+        body.text = "Подпись";
+        List<Part> parts = new ArrayList<>();
+        ForwardCopyLayout.layoutPost(parts, Kind.VISUAL, Collections.singletonList(null), source, body, 4096, 1024, true);
+        assertEquals(1, parts.size());
+        TL_textWithEntities caption = onWire(parts.get(0).content);
+        assertEquals(source.text.length() + 1, ForwardCopyLayout.captionBodyStart(caption.text, caption.entities, "Forwarded from"));
+        assertNull(ForwardCopyLayout.findSource(caption.text, caption.entities, FROM));
+        assertEquals(0, ForwardCopyLayout.captionBodyStart(caption.text, caption.entities.subList(1, 2), FROM));
+        assertEquals(0, ForwardCopyLayout.captionBodyStart(caption.text.replace(FROM, "Источник:  "), caption.entities, FROM));
     }
 
     @Test public void identityComesFromTheVisibleOriginAndNeverFromTheForwarderOfAHiddenPost() {

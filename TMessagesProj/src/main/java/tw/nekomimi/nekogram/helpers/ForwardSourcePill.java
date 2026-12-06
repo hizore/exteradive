@@ -2,6 +2,8 @@ package tw.nekomimi.nekogram.helpers;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.text.Layout;
 import android.text.Spannable;
@@ -72,6 +74,45 @@ public final class ForwardSourcePill extends ReplacementSpan {
         }
         layout.setSpan(new ForwardSourcePill(text.subSequence(start, end).toString(), paint, maxWidth), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         return layout;
+    }
+
+    public static final class CaptionHeader {
+        public final int bodyStart;
+        public final StaticLayout layout;
+        public final URLSpan link;
+        public final RectF linkBounds = new RectF();
+
+        private CaptionHeader(int bodyStart, StaticLayout layout) {
+            this.bodyStart = bodyStart;
+            this.layout = layout;
+            URLSpan sourceLink = null;
+            if (layout.getText() instanceof Spanned) {
+                Spanned text = (Spanned) layout.getText();
+                int start = text.getSpanStart(SOURCE_NAME), end = text.getSpanEnd(SOURCE_NAME);
+                if (start >= 0 && end > start) {
+                    for (URLSpan span : text.getSpans(start, end, URLSpan.class)) {
+                        if (text.getSpanStart(span) != start || text.getSpanEnd(span) != end) continue;
+                        Path path = new Path();
+                        layout.getSelectionPath(start, end, path);
+                        path.computeBounds(linkBounds, true);
+                        sourceLink = span;
+                        break;
+                    }
+                }
+            }
+            link = sourceLink;
+        }
+    }
+
+    /** Split only the display, keeping the full caption and its original clickable spans on the wire. */
+    public static CaptionHeader captionHeader(TLRPC.Message message, CharSequence caption, TextPaint paint, int width) {
+        if (caption == null || width <= dp(48) || message.fwd_from != null || message.action != null || message.invert_media) return null;
+        int start = ForwardCopyLayout.captionBodyStart(message.message, message.entities, LocaleController.getString(R.string.ForwardCopyFrom));
+        if (start == 0 || start >= caption.length() || !TextUtils.regionMatches(message.message, 0, caption, 0, start)) return null;
+        CharSequence text = forLayout(caption.subSequence(0, start - 1), paint, width);
+        StaticLayout layout = StaticLayout.Builder.obtain(text, 0, text.length(), paint, width)
+                .setIncludePad(false).build();
+        return new CaptionHeader(start, layout);
     }
 
     static ForwardSourceLink target(CharSequence text, CharacterStyle pressed) {

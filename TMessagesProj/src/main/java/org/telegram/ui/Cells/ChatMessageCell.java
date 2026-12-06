@@ -1312,6 +1312,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     public MessageObject.TextLayoutBlocks captionLayout, prevCaptionLayout;
     public QuoteHighlight quoteHighlight;
     private CharSequence currentCaption;
+    private ForwardSourcePill.CaptionHeader captionSourceHeader;
+    private boolean captionSourcePressed;
     public MessageObject.TextLayoutBlocks explanationLayout;
     private int captionOffsetX;
     float captionX;
@@ -2915,10 +2917,61 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     }
 
     private MessageObject.TextLayoutBlocks layoutCaption(int width) {
-        // The album determines placement; the actual caption carries its own source/link spans.
         TextPaint paint = Theme.chat_msgTextPaint;
-        CharSequence text = captionAbove ? ForwardSourcePill.forLayout(currentCaption, paint, width) : currentCaption;
+        CharSequence text = ForwardSourcePill.forLayout(currentCaption, paint, width);
         return new MessageObject.TextLayoutBlocks(getPrimaryMessageObject(), text, paint, width);
+    }
+
+    private MessageObject.TextLayoutBlocks layoutVisualCaption(MessageObject message, int width) {
+        if (currentMessagesGroup == null && !captionAbove && !message.preview
+                && (message.type == MessageObject.TYPE_PHOTO || message.type == MessageObject.TYPE_VIDEO)) {
+            ForwardSourcePill.CaptionHeader header = ForwardSourcePill.captionHeader(message.messageOwner, currentCaption, Theme.chat_msgTextPaint, width);
+            if (header != null) {
+                MessageObject.TextLayoutBlocks body = new MessageObject.TextLayoutBlocks(getPrimaryMessageObject(), currentCaption,
+                        Theme.chat_msgTextPaint, width, header.bodyStart);
+                if (!body.textLayoutBlocks.isEmpty()) {
+                    captionSourceHeader = header;
+                    return body;
+                }
+            }
+        }
+        return layoutCaption(width);
+    }
+
+    private float captionSourceX() {
+        return isCompactLayout() ? getCompactLeft() : photoImage.getImageX() + dp(5) + getExtraTextX();
+    }
+
+    private float captionSourceY() {
+        return photoImage.getImageY() - dp(5) - captionSourceHeader.layout.getHeight();
+    }
+
+    boolean getCaptionSourceLinkBounds(ClickableSpan link, Rect out) {
+        if (captionSourceHeader == null || link != captionSourceHeader.link || captionSourceHeader.linkBounds.isEmpty()) return false;
+        captionSourceHeader.linkBounds.roundOut(out);
+        out.offset((int) captionSourceX(), (int) captionSourceY());
+        return true;
+    }
+
+    private boolean checkCaptionSourceMotionEvent(MotionEvent event) {
+        if (captionSourceHeader == null || captionSourceHeader.link == null || AndroidUtilities.isAccessibilityScreenReaderEnabled()) return false;
+        boolean hit = captionSourceHeader.linkBounds.contains(getEventX(event) - captionSourceX(), getEventY(event) - captionSourceY());
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                return captionSourcePressed = hit;
+            case MotionEvent.ACTION_MOVE:
+                if (!hit) captionSourcePressed = false;
+                return captionSourcePressed;
+            case MotionEvent.ACTION_UP:
+                if (!captionSourcePressed) return false;
+                captionSourcePressed = false;
+                if (hit && delegate != null) {
+                    playSoundEffect(SoundEffectConstants.CLICK);
+                    delegate.didPressUrl(this, captionSourceHeader.link, false);
+                }
+                return true;
+        }
+        return false;
     }
 
     private static boolean isDeletedReplyQuoteBlock(MessageObject messageObject, MessageObject.TextLayoutBlock block) {
@@ -4772,7 +4825,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             result = checkSponsoredCloseMotionEvent(event);
         }
         if (!result) {
-            result = checkCaptionMotionEvent(event);
+            result = checkCaptionSourceMotionEvent(event) || checkCaptionMotionEvent(event);
         }
         if (!result) {
             result = poll != null && poll.checkExplanationMotionEvent(event);
@@ -4839,6 +4892,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
 
         if (event.getAction() == MotionEvent.ACTION_CANCEL) {
+            captionSourcePressed = false;
             spoilerPressed = null;
             buttonPressed = 0;
             miniButtonPressed = 0;
@@ -6969,6 +7023,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             captionHeight = 0;
             captionOffsetX = 0;
             currentCaption = null;
+            captionSourceHeader = null;
+            captionSourcePressed = false;
             explanationLayout = null;
             AnimatedEmojiSpan.release(this, animatedEmojiPollQuestion);
             AnimatedEmojiSpan.release(this, animatedEmojiPollExplanation);
@@ -9979,7 +10035,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         try {
                             captionFullWidth = widthForCaption;
                             widthForCaption -= getExtraTextX() * 2;
-                            captionLayout = layoutCaption(widthForCaption);
+                            captionLayout = layoutVisualCaption(messageObject, widthForCaption);
                             captionLayout.bounceFrom(prevCaptionLayout);
                             if (fixPhotoWidth) {
                                 captionWidth = captionLayout.textWidth;
@@ -10344,6 +10400,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 }
                 if (captionLayout != null && captionAbove && (currentPosition == null || (currentPosition.flags & captionFlag()) != 0)) {
                     additionalTop = captionLayout.textHeight() + dp(8);
+                } else if (captionSourceHeader != null) {
+                    int headerHeight = captionSourceHeader.layout.getHeight() + dp(8);
+                    additionalTop += headerHeight;
+                    totalHeight += headerHeight;
                 }
 
                 int y = 0;
@@ -11283,6 +11343,12 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     }
                 }
             }
+        }
+        if (captionSourcePressed && captionSourceHeader != null && delegate != null) {
+            captionSourcePressed = false;
+            hadLongPress = true;
+            delegate.didPressUrl(this, captionSourceHeader.link, true);
+            return true;
         }
         if (factCheck != null && factCheck.pressedLink != null) {
             if (factCheck.pressedLink.getSpan() instanceof URLSpanMono) {
@@ -13899,6 +13965,13 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
         }
 
+        if (captionSourceHeader != null) {
+            setupTextColors();
+            canvas.save();
+            canvas.translate(captionSourceX(), captionSourceY());
+            captionSourceHeader.layout.draw(canvas);
+            canvas.restore();
+        }
         if (captionLayout != null || hasFactCheck() || transitionParams.animateFactCheck) {
             updateCaptionLayout();
         }

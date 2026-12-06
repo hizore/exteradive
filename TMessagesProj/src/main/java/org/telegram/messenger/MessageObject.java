@@ -9790,7 +9790,13 @@ public class MessageObject {
         }
 
         public TextLayoutBlocks(MessageObject messageObject, @NonNull CharSequence text, TextPaint textPaint, int width) {
+            this(messageObject, text, textPaint, width, 0);
+        }
+
+        public TextLayoutBlocks(MessageObject messageObject, @NonNull CharSequence text, TextPaint textPaint, int width, int textStart) {
+            // A split caption lays out only its body, but links, selections and reply quotes still use wire offsets.
             this.text = text;
+            if (textStart > 0) text = text.subSequence(textStart, text.length());
             textWidth = 0;
             boolean noforwards = messageObject != null && messageObject.messageOwner != null && messageObject.messageOwner.noforwards;
             if (messageObject != null && !noforwards) {
@@ -9940,7 +9946,7 @@ public class MessageObject {
                 }
 
                 block.index = a;
-                block.start = range.start;
+                block.start = textStart + range.start;
                 block.first = a == 0;
                 block.last = a == textRanges.size() - 1;
 
@@ -10038,6 +10044,8 @@ public class MessageObject {
                     CodeHighlighting.highlight((Spannable) block.textLayout.getText(), 0, block.textLayout.getText().length(), range.language, 0, null, true);
                 }
 
+                block.charactersOffset += textStart;
+                block.charactersEnd += textStart;
                 textLayoutBlocks.add(block);
 
                 final int currentBlockLinesCount = block.textLayout.getLineCount();

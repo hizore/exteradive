@@ -27,7 +27,7 @@ final class ForwardCopyLayout {
     static final class Part {
         final Kind kind;
         final List<MessageObject> items;
-        final TL_textWithEntities content;
+        final TL_textWithEntities content; // Null only for a rich visual with no native caption backup.
         final boolean captionAbove;
         final ForwardRichSource richSource;
 
@@ -52,6 +52,10 @@ final class ForwardCopyLayout {
         MessagesController controller = account.getMessagesController();
         boolean encrypted = DialogObject.isEncryptedDialog(target);
         boolean premium = account.getUserConfig().isPremium();
+        boolean targetIsChat = DialogObject.isChatDialog(target);
+        TLRPC.Chat targetChat = targetIsChat ? controller.getChat(-target) : null;
+        int richLimit = controller.richEditorAllowed() && controller.config.richMessageMaxBlocks.get() >= 2
+                && controller.config.richMessageMaxDepth.get() >= 2 ? controller.config.richMessageLengthLimit.get() : 0;
         String label = LocaleController.getString(R.string.ForwardCopyFrom);
         ArrayList<Part> parts = new ArrayList<>();
         for (int start = 0, end; start < selected.size(); start = end) {
@@ -93,7 +97,12 @@ final class ForwardCopyLayout {
             TL_textWithEntities source = source(account, first, encrypted, label);
             ForwardRichSource richSource = ForwardRichSource.create(source, label, premium,
                     encrypted || DialogObject.isEncryptedDialog(first.getDialogId()), account.getUserConfig().getClientUserId());
-            layoutPost(parts, kind, items, source, body, controller.getMaxMessageLength(), controller.getCaptionMaxLengthLimit(), !encrypted, richSource);
+            boolean richVisual = richSource != null && richLimit > 0 && kind == Kind.VISUAL && items.size() == 1
+                    && controller.config.richMessageMaxMedia.get() >= 1 && ForwardRichSource.canAttachVisual(first)
+                    && (!targetIsChat || targetChat != null && ChatObject.canSendPlain(targetChat)
+                        && (first.isPhoto() ? ChatObject.canSendPhoto(targetChat) : ChatObject.canSendVideo(targetChat)));
+            layoutPost(parts, kind, items, source, body, controller.getMaxMessageLength(), controller.getCaptionMaxLengthLimit(),
+                    !encrypted, richSource, richLimit, richVisual);
         }
         return parts;
     }
@@ -116,30 +125,55 @@ final class ForwardCopyLayout {
     }
 
     static void layoutPost(List<Part> out, Kind kind, List<MessageObject> items, TL_textWithEntities source,
-                           TL_textWithEntities body, int textLimit, int captionLimit, boolean canInvert, ForwardRichSource richSource) {
+                            TL_textWithEntities body, int textLimit, int captionLimit, boolean canInvert, ForwardRichSource richSource) {
+        layoutPost(out, kind, items, source, body, textLimit, captionLimit, canInvert, richSource, textLimit, true);
+    }
+
+    static void layoutPost(List<Part> out, Kind kind, List<MessageObject> items, TL_textWithEntities source,
+                           TL_textWithEntities body, int textLimit, int captionLimit, boolean canInvert, ForwardRichSource richSource,
+                           int richLimit, boolean richVisual) {
         final int length = body.text.codePointCount(0, body.text.length());
         textLimit = Math.max(1, textLimit);
         final int sourceLength = source.text.codePointCount(0, source.text.length());
         final boolean quoteBody = richSource == null;
-        if (kind == Kind.TEXT && length > 0 && sourceLength + 1 + length <= textLimit) {
-            if (quoteBody) {
-                addText(out, copyBody(body, 0, body.text.length(), source, true));
-                return;
-            }
-            if (body.entities.isEmpty()) {
-                richSource.addPlainBody(body.text);
+        final int combinedLength = sourceLength + (length == 0 ? 0 : 1 + length);
+        if (richSource != null && source.text.length() + body.text.length() <= richLimit) {
+            if (kind == Kind.TEXT && richSource.addBody(body)) {
                 out.add(new Part(Kind.TEXT, Collections.emptyList(), source, false, richSource));
                 return;
             }
-            // Keep wire entities on a regular message instead of approximating them as rich text.
+            if (kind == Kind.VISUAL && items.size() == 1 && richVisual && richSource.setCaption(body)) {
+                // The native backup is also one message. Never submit a heading on its own if the upload fails.
+                TL_textWithEntities backup = combinedLength <= captionLimit ? copyBody(body, 0, body.text.length(), source, false, true) : null;
+                out.add(new Part(kind, items, backup, length == 0, richSource));
+                return;
+            }
         }
-        // With no body, a photo (or an entire album) can carry its own linked heading.
-        if (richSource == null && kind == Kind.VISUAL && canInvert && length == 0 && sourceLength <= captionLimit) {
-            out.add(new Part(kind, items, source, true));
+        if (kind == Kind.TEXT && sourceLength <= textLimit && (canInvert || combinedLength <= textLimit)) {
+            int end = bodyEnd(body, textLimit - sourceLength - 1);
+            addText(out, copyBody(body, 0, end, source, quoteBody));
+            addBodyText(out, body, end, textLimit, quoteBody);
             return;
         }
-        // Media captions don't support rich buttons. Put the heading before the unmodified media.
-        out.add(new Part(Kind.TEXT, Collections.emptyList(), source, false, richSource));
+        if (canInvert && (kind == Kind.VISUAL || kind == Kind.DOCUMENT) && sourceLength <= captionLimit) {
+            int end = bodyEnd(body, captionLimit - sourceLength - 1);
+            out.add(new Part(kind, items, copyBody(body, 0, end, source, quoteBody, kind == Kind.VISUAL), kind == Kind.VISUAL && end == 0));
+            addBodyText(out, body, end, textLimit, quoteBody);
+            return;
+        }
+        if (canInvert && kind == Kind.WEB_PREVIEW && length > 0 && sourceLength < textLimit - 1) {
+            int end = bodyEnd(body, textLimit - sourceLength - 1);
+            if (end > 0) {
+                out.add(new Part(kind, items, copyBody(body, 0, end, source, quoteBody), true));
+                addBodyText(out, body, end, textLimit, quoteBody);
+                return;
+            }
+        }
+        // Stickers, round videos and the old secret-chat layout have no suitable caption slot.
+        out.add(new Part(Kind.TEXT, Collections.emptyList(), source, false, source.text.length() <= richLimit ? richSource : null));
+        if (kind == Kind.TEXT && length == 0) {
+            return;
+        }
         if (kind == Kind.WEB_PREVIEW && length > 0) {
             int end = splitEnd(body, 0, textLimit);
             out.add(new Part(kind, items, copyBody(body, 0, end, null, quoteBody), true));
@@ -155,6 +189,16 @@ final class ForwardCopyLayout {
             out.add(new Part(kind, items, new TL_textWithEntities(), false));
         }
         addBodyText(out, body, 0, textLimit, quoteBody);
+    }
+
+    private static int bodyEnd(TL_textWithEntities body, int limit) {
+        if (limit <= 0) return 0;
+        int end = splitEnd(body, 0, limit);
+        // Don't cut the first link or emoji just to squeeze part of it into the caption.
+        for (TLRPC.MessageEntity entity : body.entities) {
+            if (entity.offset == 0 && entity.length > end && isAtomic(entity)) return 0;
+        }
+        return end;
     }
 
     private static void addText(List<Part> out, TL_textWithEntities text) {
@@ -175,19 +219,37 @@ final class ForwardCopyLayout {
         int end = text.offsetByCodePoints(start, limit);
         // Keep a link or custom emoji in one message whenever it fits in the next one.
         for (TLRPC.MessageEntity entity : body.entities) {
-            if (entity.offset > start && entity.offset < end && entity.offset + entity.length > end &&
-                    (entity instanceof TLRPC.TL_messageEntityCustomEmoji || entity instanceof TLRPC.TL_messageEntityTextUrl || entity instanceof TLRPC.TL_messageEntityUrl)) {
+            if (entity.offset > start && entity.offset < end && entity.offset + entity.length > end && isAtomic(entity)) {
                 end = entity.offset;
             }
         }
         return end;
     }
 
+    private static boolean isAtomic(TLRPC.MessageEntity entity) {
+        return entity instanceof TLRPC.TL_messageEntityCustomEmoji || entity instanceof TLRPC.TL_messageEntityTextUrl
+                || entity instanceof TLRPC.TL_messageEntityUrl;
+    }
+
     private static TL_textWithEntities copyBody(TL_textWithEntities body, int start, int end, TL_textWithEntities source, boolean quoteBody) {
+        return copyBody(body, start, end, source, quoteBody, false);
+    }
+
+    private static TL_textWithEntities copyBody(TL_textWithEntities body, int start, int end, TL_textWithEntities source,
+                                                 boolean quoteBody, boolean visualCaption) {
+        if (source != null && start == end) return source;
         TL_textWithEntities result = new TL_textWithEntities();
         String prefix = source == null ? "" : source.text + "\n";
         result.text = prefix + body.text.substring(start, end);
-        if (source != null) result.entities.addAll(source.entities);
+        if (source != null) {
+            if (visualCaption || !quoteBody && !source.entities.isEmpty()) {
+                // Mark the source line with standard formatting. Other clients can still read the caption as-is.
+                TLRPC.TL_messageEntityItalic heading = new TLRPC.TL_messageEntityItalic();
+                heading.length = source.text.length();
+                result.entities.add(heading);
+            }
+            result.entities.addAll(source.entities);
+        }
         if (quoteBody) {
             TLRPC.TL_messageEntityBlockquote quote = new TLRPC.TL_messageEntityBlockquote();
             quote.offset = prefix.length();
@@ -306,12 +368,31 @@ final class ForwardCopyLayout {
     private static final Pattern SOURCE_URL = Pattern.compile(
         "https://t\\.me/[A-Za-z][A-Za-z0-9_]{0,31}|tg://openmessage\\?chat_id=[1-9][0-9]{0,18}");
 
-    /** Recognize a linked source line, either alone or followed by our quoted body. */
+    /** The native caption body starts after a marked source line, even for a hidden author. */
+    static int captionBodyStart(String text, List<TLRPC.MessageEntity> entities, String localLabel) {
+        if (text == null || entities == null) return 0;
+        int end = text.indexOf('\n');
+        if (end <= 0 || end + 1 == text.length()) return 0;
+        for (TLRPC.MessageEntity e : entities) {
+            if (!(e instanceof TLRPC.TL_messageEntityItalic) || e.offset != 0 || e.length != end) continue;
+            if (localLabel != null && hasSourcePrefix(text, end, localLabel)) return end + 1;
+            for (String known : SOURCE_LABELS) if (hasSourcePrefix(text, end, known)) return end + 1;
+            break;
+        }
+        return 0;
+    }
+
+    private static boolean hasSourcePrefix(String text, int end, String label) {
+        return !label.isEmpty() && end > label.length() + 1 && text.startsWith(label) && text.charAt(label.length()) == ' ';
+    }
+
+    /** Recognize a linked source line, either alone or with an attributed body. */
     static TLRPC.MessageEntity findSource(String text, List<TLRPC.MessageEntity> entities, String localLabel) {
         if (text == null || entities == null || entities.isEmpty()) return null;
         int newline = text.indexOf('\n');
         int end = newline < 0 ? text.length() : newline;
         boolean quotedBody = false;
+        boolean markedHeading = false;
         TLRPC.MessageEntity source = null;
         for (TLRPC.MessageEntity e : entities) {
             if (e == null) continue;
@@ -319,6 +400,11 @@ final class ForwardCopyLayout {
                 if (e instanceof TLRPC.TL_messageEntityBlockquote && e.offset == end + 1 && e.length > 0 && e.length == text.length() - e.offset) {
                     quotedBody = true;
                 }
+                continue;
+            }
+            if (newline >= 0 && e instanceof TLRPC.TL_messageEntityItalic && e.offset == 0 && e.length == end) {
+                if (markedHeading) return null;
+                markedHeading = true;
                 continue;
             }
             if (source != null || e.offset <= 1 || e.length != end - e.offset || text.charAt(e.offset - 1) != ' ') return null;
@@ -334,7 +420,7 @@ final class ForwardCopyLayout {
             }
             source = e;
         }
-        if (source == null || newline >= 0 && !quotedBody) return null;
+        if (source == null || newline >= 0 && !quotedBody && !markedHeading) return null;
         return isSourceLabel(text.substring(0, source.offset - 1), localLabel) ? source : null;
     }
 

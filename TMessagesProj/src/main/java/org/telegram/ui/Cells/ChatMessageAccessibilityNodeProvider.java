@@ -594,29 +594,34 @@ class ChatMessageAccessibilityNodeProvider extends AccessibilityNodeProvider {
                     return null;
                 }
                 Spannable buffer = (Spannable) cell.currentMessageObject.caption;
-                ClickableSpan link = getLinkById(virtualViewId, false);
+                ClickableSpan link = getLinkById(virtualViewId, true);
                 if (link == null) {
                     return null;
                 }
                 int[] linkPos = cell.getRealSpanStartAndEnd(buffer, link);
                 String content = buffer.subSequence(linkPos[0], linkPos[1]).toString();
                 info.setText(content);
-                for (MessageObject.TextLayoutBlock block : cell.captionLayout.textLayoutBlocks) {
-                    int length = block.textLayout.getText().length();
-                    if (block.charactersOffset <= linkPos[0] && block.charactersOffset + length >= linkPos[1]) {
-                        block.textLayout.getSelectionPath(linkPos[0] - block.charactersOffset, linkPos[1] - block.charactersOffset, linkPath);
-                        linkPath.computeBounds(rectF, true);
-                        rect.set((int) rectF.left, (int) rectF.top, (int) rectF.right, (int) rectF.bottom);
-                        rect.offset(0, (int) block.textYOffset(cell.captionLayout.textLayoutBlocks, cell.transitionParams));
-                        rect.offset(cell.textX, cell.textY);
-                        info.setBoundsInParent(rect);
-                        if (cell.accessibilityVirtualViewBounds.get(virtualViewId) == null) {
-                            cell.accessibilityVirtualViewBounds.put(virtualViewId, new Rect(rect));
+                boolean positioned = cell.getCaptionSourceLinkBounds(link, rect);
+                if (!positioned) {
+                    for (MessageObject.TextLayoutBlock block : cell.captionLayout.textLayoutBlocks) {
+                        int length = block.textLayout.getText().length();
+                        if (block.charactersOffset <= linkPos[0] && block.charactersOffset + length >= linkPos[1]) {
+                            linkPath.reset();
+                            block.textLayout.getSelectionPath(linkPos[0] - block.charactersOffset, linkPos[1] - block.charactersOffset, linkPath);
+                            linkPath.computeBounds(rectF, true);
+                            rectF.roundOut(rect);
+                            rect.offset((int) cell.captionX - (block.isRtl() ? (int) cell.captionLayout.textXOffset : 0),
+                                    (int) (cell.captionY + block.textYOffset(cell.captionLayout.textLayoutBlocks, cell.transitionParams) + block.padTop));
+                            positioned = true;
+                            break;
                         }
-                        rect.offset(pos[0], pos[1]);
-                        info.setBoundsInScreen(rect);
-                        break;
                     }
+                }
+                if (positioned) {
+                    info.setBoundsInParent(rect);
+                    cell.accessibilityVirtualViewBounds.put(virtualViewId, new Rect(rect));
+                    rect.offset(pos[0], pos[1]);
+                    info.setBoundsInScreen(rect);
                 }
 
                 info.setClassName("android.widget.TextView");

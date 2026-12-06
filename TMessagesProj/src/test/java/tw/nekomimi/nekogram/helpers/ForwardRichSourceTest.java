@@ -105,27 +105,31 @@ public class ForwardRichSourceTest {
         assertEquals(author.user_id, ((TL_keyboard.TL_inlineButtonTypeUserProfile) button(roundTrip(rich)).type).user_id);
     }
 
-    @Test public void formattedOrLongTextStaysUnquotedWithoutLosingEntities() {
+    @Test public void formattedTextSharesTheMessageWithTheSourceButton() {
         TL_textWithEntities body = body("Курсив 🌊");
         TLRPC.TL_messageEntityItalic italic = new TLRPC.TL_messageEntityItalic();
         italic.length = 6;
         body.entities.add(italic);
         List<Part> parts = layout(Kind.TEXT, Collections.emptyList(), body, 64, true, false);
-        assertEquals(2, parts.size());
-        assertEquals(1, parts.get(0).richSource.message.blocks.size());
-        assertNull(parts.get(1).richSource);
-        assertEquals(body.text, parts.get(1).content.text);
-        assertEquals(1, parts.get(1).content.entities.size());
-        assertTrue(parts.get(1).content.entities.get(0) instanceof TLRPC.TL_messageEntityItalic);
-        assertEquals(6, parts.get(1).content.entities.get(0).length);
+        assertEquals(1, parts.size());
+        TL_iv.RichMessage received = roundTrip(parts.get(0).richSource);
+        assertEquals(2, received.blocks.size());
+        assertTrue(received.blocks.get(1) instanceof TL_iv.pageBlockParagraph);
+        List<TL_iv.RichText> runs = received.blocks.get(1).text.texts;
+        assertTrue(runs.get(0) instanceof TL_iv.textItalic);
+        assertEquals("Курсив", ((TL_iv.textPlain) runs.get(0).text).text);
+        assertEquals(" 🌊", ((TL_iv.textPlain) runs.get(1)).text);
+        assertNotNull(ForwardRichSource.tapTarget(received, button(received), FROM));
+    }
 
-        body = body("🌊12345");
-        parts = layout(Kind.TEXT, Collections.emptyList(), body, 4, true, false);
-        assertEquals(3, parts.size());
-        assertEquals(1, parts.get(0).richSource.message.blocks.size());
-        assertEquals(body.text, parts.get(1).content.text + parts.get(2).content.text);
-        assertTrue(parts.get(1).content.entities.isEmpty());
-        assertTrue(parts.get(2).content.entities.isEmpty());
+    @Test public void richTextUsesTheRichLimitNotTheStandardMessageLimit() {
+        TL_textWithEntities body = body("🌊" + "1".repeat(100));
+        List<Part> parts = new ArrayList<>();
+        ForwardCopyLayout.layoutPost(parts, Kind.TEXT, Collections.emptyList(), source, body, 64, 32, true,
+                ForwardRichSource.create(source, FROM, true, false, 1), 256, false);
+        assertEquals(1, parts.size());
+        TL_iv.RichMessage received = roundTrip(parts.get(0).richSource);
+        assertEquals(body.text, ((TL_iv.textPlain) received.blocks.get(1).text).text);
     }
 
     @Test public void aQuoteAuthoredInTheOriginalPostIsNotAnAddedWrapper() {
@@ -137,12 +141,15 @@ public class ForwardRichSourceTest {
         ForwardCopyLayout.appendBody(body, text, Collections.singletonList(quote), null, false);
 
         List<Part> rich = layout(Kind.TEXT, Collections.emptyList(), body, 64, true, false);
-        assertEquals(2, rich.size());
-        assertEquals(text, rich.get(1).content.text);
-        assertEquals(1, rich.get(1).content.entities.size());
-        TLRPC.MessageEntity original = rich.get(1).content.entities.get(0);
+        assertEquals(1, rich.size());
+        assertNull(rich.get(0).richSource);
+        TL_textWithEntities combined = rich.get(0).content;
+        assertEquals(source.text + "\n" + text, combined.text);
+        assertEquals(3, combined.entities.size());
+        assertSame(combined.entities.get(1), ForwardCopyLayout.findSource(combined.text, combined.entities, FROM));
+        TLRPC.MessageEntity original = combined.entities.get(2);
         assertTrue(original instanceof TLRPC.TL_messageEntityBlockquote);
-        assertEquals(quote.offset, original.offset);
+        assertEquals(source.text.length() + 1 + quote.offset, original.offset);
         assertEquals(quote.length, original.length);
 
         List<Part> regular = layout(Kind.TEXT, Collections.emptyList(), body, 64, false, false);
@@ -151,28 +158,83 @@ public class ForwardRichSourceTest {
         assertEquals(text.length(), regular.get(0).content.entities.get(1).length);
     }
 
-    @Test public void mediaAlbumStaysTogetherAndAddsExactlyOneHeadingBeforeIt() {
+    @Test public void mediaAlbumKeepsItsGroupAndCarriesTheSourceWithoutAnotherMessage() {
         List<MessageObject> media = Collections.nCopies(3, null);
         for (String caption : new String[]{"", "Подпись 🌊"}) {
             List<Part> parts = layout(Kind.VISUAL, media, body(caption), 64, true, false);
-            assertEquals(2, parts.size());
-            Part heading = parts.get(0);
-            assertEquals(Kind.TEXT, heading.kind);
-            assertNotNull(heading.richSource);
-            assertEquals(1, heading.richSource.message.blocks.size());
-            Part album = parts.get(1);
+            assertEquals(1, parts.size());
+            Part album = parts.get(0);
             assertEquals(Kind.VISUAL, album.kind);
             assertSame(media, album.items);
-            assertFalse(album.captionAbove);
+            assertEquals(caption.isEmpty(), album.captionAbove);
             assertNull(album.richSource);
-            assertEquals(caption, album.content.text);
-            assertTrue(album.content.entities.isEmpty());
-            assertEquals(4, heading.messageCount() + album.messageCount());
+            assertEquals(source.text + (caption.isEmpty() ? "" : "\n" + caption), album.content.text);
+            assertNotNull(ForwardCopyLayout.findSource(album.content.text, album.content.entities, FROM));
+            assertEquals(3, album.messageCount());
         }
         List<Part> regular = layout(Kind.VISUAL, media, body(""), 64, false, false);
         assertEquals(1, regular.size());
         assertTrue(regular.get(0).captionAbove);
         assertEquals(3, regular.get(0).messageCount());
+    }
+
+    @Test public void videoAndCaptionStayWithTheSourceButtonInOneRichMessage() {
+        TL_textWithEntities source = ForwardCopyLayout.channelHeader("Forwarded from", "kraydan", "kraydan", 73, 8);
+        TL_textWithEntities caption = body("Дмитрий Анатольевич Медведев — российский государственный и политический деятель.");
+        List<Part> parts = new ArrayList<>();
+        ForwardCopyLayout.layoutPost(parts, Kind.VISUAL, Collections.singletonList(null), source, caption, 4096, 1024, true,
+                ForwardRichSource.create(source, "Forwarded from", true, false, 1), 32768, true);
+        assertEquals(1, parts.size());
+        Part part = parts.get(0);
+        assertEquals(1, part.messageCount());
+        assertEquals(source.text + "\n" + caption.text, part.content.text); // Still one media message if upload fails.
+        assertEquals(source.text.length() + 1, ForwardCopyLayout.captionBodyStart(part.content.text, part.content.entities, FROM));
+        assertNotNull(part.richSource);
+
+        TLRPC.TL_document video = new TLRPC.TL_document();
+        video.id = 101;
+        video.access_hash = 1234;
+        video.mime_type = "video/mp4";
+        TLRPC.TL_documentAttributeVideo attr = new TLRPC.TL_documentAttributeVideo();
+        attr.w = 310;
+        attr.h = 228;
+        attr.duration = 13;
+        video.attributes.add(attr);
+        assertFalse(part.richSource.addVideo(video, true));
+        assertEquals(1, part.richSource.message.blocks.size());
+        video.file_reference = new byte[]{1};
+        assertTrue(part.richSource.addVideo(video, true));
+
+        TL_iv.RichMessage received = roundTrip(part.richSource);
+        assertEquals(2, received.blocks.size());
+        assertEquals("kraydan", ((TL_iv.textPlain) button(received).text).text);
+        assertEquals(8, ForwardRichSource.tapTarget(received, button(received), FROM).messageId);
+        TL_iv.pageBlockVideo block = (TL_iv.pageBlockVideo) received.blocks.get(1);
+        assertEquals(video.id, block.video_id);
+        assertTrue(block.spoiler);
+        assertEquals(video.id, received.documents.get(0).id);
+        assertEquals(caption.text, ((TL_iv.textPlain) block.caption.text).text);
+    }
+
+    @Test public void richPhotoCanKeepTheWholeCaptionEvenIfTheNativeCaptionLimitIsSmaller() {
+        TL_textWithEntities caption = body("Подпись 🌊");
+        List<Part> parts = new ArrayList<>();
+        ForwardCopyLayout.layoutPost(parts, Kind.VISUAL, Collections.singletonList(null), source, caption, 4096, 12, true,
+                ForwardRichSource.create(source, FROM, true, false, 1), 32768, true);
+        assertEquals(1, parts.size());
+        Part part = parts.get(0);
+        assertEquals(1, part.messageCount());
+        assertNull(part.content);
+        TLRPC.TL_photo photo = new TLRPC.TL_photo();
+        photo.id = 102;
+        photo.access_hash = 5678;
+        photo.file_reference = new byte[]{2};
+        assertTrue(part.richSource.addPhoto(photo, false));
+        TL_iv.RichMessage received = roundTrip(part.richSource);
+        TL_iv.pageBlockPhoto block = (TL_iv.pageBlockPhoto) received.blocks.get(1);
+        assertEquals(photo.id, block.photo_id);
+        assertEquals(caption.text, ((TL_iv.textPlain) block.caption.text).text);
+        assertEquals(photo.id, received.photos.get(0).id);
     }
 
     @Test public void webPreviewStaysAttachedToItsOriginalText() {
@@ -183,17 +245,18 @@ public class ForwardRichSourceTest {
         body.entities.add(entity);
         List<MessageObject> messages = Collections.singletonList(null);
         List<Part> parts = layout(Kind.WEB_PREVIEW, messages, body, 64, true, false);
-        assertEquals(2, parts.size());
-        assertNotNull(parts.get(0).richSource);
-        Part preview = parts.get(1);
+        assertEquals(1, parts.size());
+        Part preview = parts.get(0);
         assertEquals(Kind.WEB_PREVIEW, preview.kind);
         assertSame(messages, preview.items);
         assertTrue(preview.captionAbove);
         assertNull(preview.richSource);
-        assertEquals(url, preview.content.text);
-        assertEquals(1, preview.content.entities.size());
-        assertTrue(preview.content.entities.get(0) instanceof TLRPC.TL_messageEntityUrl);
-        assertEquals(url.length(), preview.content.entities.get(0).length);
+        assertEquals(source.text + "\n" + url, preview.content.text);
+        assertEquals(3, preview.content.entities.size());
+        TLRPC.MessageEntity original = preview.content.entities.get(2);
+        assertTrue(original instanceof TLRPC.TL_messageEntityUrl);
+        assertEquals(url.length(), original.length);
+        assertEquals(source.text.length() + 1, original.offset);
     }
 
     @Test public void formattedAlbumCaptionIsNotWrappedInAQuote() {
@@ -204,13 +267,13 @@ public class ForwardRichSourceTest {
         body.entities.add(bold);
 
         List<Part> parts = layout(Kind.VISUAL, Collections.nCopies(2, null), body, 64, true, false);
-        assertEquals(2, parts.size());
-        TL_textWithEntities caption = parts.get(1).content;
-        assertEquals(body.text, caption.text);
-        assertEquals(1, caption.entities.size());
-        assertTrue(caption.entities.get(0) instanceof TLRPC.TL_messageEntityBold);
-        assertEquals(bold.offset, caption.entities.get(0).offset);
-        assertEquals(bold.length, caption.entities.get(0).length);
+        assertEquals(1, parts.size());
+        TL_textWithEntities caption = parts.get(0).content;
+        assertEquals(source.text + "\n" + body.text, caption.text);
+        assertEquals(3, caption.entities.size());
+        assertTrue(caption.entities.get(2) instanceof TLRPC.TL_messageEntityBold);
+        assertEquals(source.text.length() + 1 + bold.offset, caption.entities.get(2).offset);
+        assertEquals(bold.length, caption.entities.get(2).length);
     }
 
     private List<Part> layout(Kind kind, List<MessageObject> items, TL_textWithEntities body, int limit,

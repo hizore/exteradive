@@ -14143,14 +14143,15 @@ public class ChatActivity extends BaseFragment implements
         final long monoForumPeerId = getForwardMonoPeer(picked);
         final MessageSuggestionParams suggestionParams = currentTopic ? getSendMessageSuggestionParams() : null;
         final ArrayList<MessageObject> messages = new ArrayList<>(arrayList);
+        final Runnable onLoadFailed = () -> BulletinFactory.of(this).createErrorBulletin(getString(R.string.OEAyuForwardLoadFailed)).show();
         final Runnable send = () -> {
             boolean sent = attributeSource
                     ? AttributedForward.send(getAccountInstance(), messages, target, threadMessage, notify, scheduleDate,
-                            mode, shortcut, shortcutId, payStars, monoForumPeerId, suggestionParams, after)
+                            mode, shortcut, shortcutId, payStars, monoForumPeerId, suggestionParams, after, onLoadFailed)
                     : getMessageHelper().sendMessagesAsCopy(messages, target, null, threadMessage, null, notify, scheduleDate,
                             mode, shortcut, shortcutId, payStars, monoForumPeerId, suggestionParams);
             if (!sent) {
-                BulletinFactory.of(this).createErrorBulletin(getString(R.string.OEAyuForwardLoadFailed)).show();
+                onLoadFailed.run();
             }
         };
         final ArrayList<MessageObject> missing = com.radolyn.ayugram.messages.AyuForwardLoader.getMissingMedia(currentAccount, messages);

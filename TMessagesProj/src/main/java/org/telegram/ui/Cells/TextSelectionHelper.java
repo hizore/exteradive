@@ -2718,14 +2718,16 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                     if (firstBlock.code && !firstBlock.quote) {
                         layoutBlock.xOffset += firstBlock.compactCode ? dp(MessageObject.TextLayoutBlock.COMPACT_CODE_HPAD) : dp(8);
                     }
-                    layoutBlock.charOffset = 0;
+                    layoutBlock.charOffset = block.charactersOffset;
                     return;
                 }
 
                 for (int i = 0; i < captionLayout.textLayoutBlocks.size(); i++) {
                     MessageObject.TextLayoutBlock block = captionLayout.textLayoutBlocks.get(i);
                     int blockOffset = offset - block.charactersOffset;
-                    if (blockOffset >= 0 && blockOffset <= block.textLayout.getText().length()) {
+                    // Select all may start in the source line above a split caption.
+                    if ((blockOffset >= 0 || i == 0 && block.charactersOffset > 0 && offset >= 0)
+                            && blockOffset <= block.textLayout.getText().length()) {
                         layoutBlock.layout = block.textLayout;
                         layoutBlock.yOffset = block.textYOffset(captionLayout.textLayoutBlocks) + block.padTop;
                         int offsetX = 0;
