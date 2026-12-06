@@ -1,9 +1,7 @@
 package tw.nekomimi.nekogram.helpers;
 
-import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
-import android.text.TextUtils;
 
 import org.telegram.utils.code.highlight.CodeHighlighting;
 import org.telegram.messenger.LinkifyPort;
@@ -27,15 +25,16 @@ public class EntitiesHelper {
             Pattern.compile("[|]{2}([^|\\n]+)[|]{2}"), // spoiler
             Pattern.compile("\\[([^]]+?)]\\(" + LinkifyPort.WEB_URL_REGEX + "\\)")}; // link
 
+    private record Match(int start, int end, int contentStart, int contentEnd, String argument) {}
+
     public static void parseMarkdown(CharSequence[] message, boolean allowStrike) {
-        var spannable = message[0] instanceof Spannable ? (Spannable) message[0] : Spannable.Factory.getInstance().newSpannable(message[0]);
+        var spannable = new SpannableStringBuilder(message[0]);
         for (int i = 0; i < PATTERNS.length; i++) {
             if (!allowStrike && i == 6) {
                 continue;
             }
             var m = PATTERNS[i].matcher(spannable);
-            var sources = new ArrayList<String>();
-            var destinations = new ArrayList<CharSequence>();
+            var matches = new ArrayList<Match>();
             find:
             while (m.find()) {
                 var start = m.start();
@@ -61,44 +60,39 @@ public class EntitiesHelper {
                     }
                 }
 
-                var destination = new SpannableStringBuilder(spannable.subSequence(m.start(i == 0 ? 2 : 1), m.end(i == 0 ? 2 : 1)));
-                if (destination.length() > 0) {
-                    if (i == 0) {
-                        if (destination.charAt(destination.length() - 1) == '\n') {
-                            destination = (SpannableStringBuilder) destination.subSequence(0, destination.length() - 1);
-                        }
-                        destination.setSpan(new CodeHighlighting.Span(true, 0, null, m.group(1), destination.toString()), 0, destination.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    } else if (i < 8) {
-                        var run = new TextStyleSpan.TextStyleRun();
-                        switch (i) {
-                            case 1:
-                            case 2:
-                            case 3:
-                                run.flags |= TextStyleSpan.FLAG_STYLE_MONO;
-                                break;
-                            case 4:
-                                run.flags |= TextStyleSpan.FLAG_STYLE_BOLD;
-                                break;
-                            case 5:
-                                run.flags |= TextStyleSpan.FLAG_STYLE_ITALIC;
-                                break;
-                            case 6:
-                                run.flags |= TextStyleSpan.FLAG_STYLE_STRIKE;
-                                break;
-                            case 7:
-                                run.flags |= TextStyleSpan.FLAG_STYLE_SPOILER;
-                                break;
-                        }
-                        MediaDataController.addStyleToText(new TextStyleSpan(run), 0, destination.length(), destination, true);
-                    } else {
-                        destination.setSpan(new URLSpanReplacement(app.exteraless.utils.AppUtils.ensureUrlHasHttps(m.group(2))), 0, destination.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    }
+                int group = i == 0 ? 2 : 1;
+                int contentStart = m.start(group);
+                int contentEnd = m.end(group);
+                if (i == 0 && contentEnd > contentStart && spannable.charAt(contentEnd - 1) == '\n') {
+                    contentEnd--;
                 }
-                sources.add(m.group(0));
-                destinations.add(destination);
+                matches.add(new Match(start, end, contentStart, contentEnd, i == 0 ? m.group(1) : i == 8 ? m.group(2) : null));
             }
-            for (int j = 0; j < sources.size(); j++) {
-                spannable = (Spannable) TextUtils.replace(spannable, new String[]{sources.get(j)}, new CharSequence[]{destinations.get(j)});
+            // Use the match offsets: an identical occurrence may have been skipped inside code.
+            for (int j = matches.size() - 1; j >= 0; j--) {
+                Match match = matches.get(j);
+                spannable.delete(match.contentEnd, match.end);
+                spannable.delete(match.start, match.contentStart);
+                int end = match.start + match.contentEnd - match.contentStart;
+                if (end == match.start) {
+                    continue;
+                }
+                if (i == 0) {
+                    String code = spannable.subSequence(match.start, end).toString();
+                    spannable.setSpan(new CodeHighlighting.Span(true, 0, null, match.argument, code), match.start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                } else if (i < 8) {
+                    var run = new TextStyleSpan.TextStyleRun();
+                    run.flags = switch (i) {
+                        case 1, 2, 3 -> TextStyleSpan.FLAG_STYLE_MONO;
+                        case 4 -> TextStyleSpan.FLAG_STYLE_BOLD;
+                        case 5 -> TextStyleSpan.FLAG_STYLE_ITALIC;
+                        case 6 -> TextStyleSpan.FLAG_STYLE_STRIKE;
+                        default -> TextStyleSpan.FLAG_STYLE_SPOILER;
+                    };
+                    MediaDataController.addStyleToText(new TextStyleSpan(run), match.start, end, spannable, true);
+                } else {
+                    spannable.setSpan(new URLSpanReplacement(app.exteraless.utils.AppUtils.ensureUrlHasHttps(match.argument)), match.start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
             }
         }
         message[0] = spannable;

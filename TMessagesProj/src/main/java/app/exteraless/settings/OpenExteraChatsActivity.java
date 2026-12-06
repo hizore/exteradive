@@ -197,6 +197,7 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
     private int chatsDividerRow = -1;
 
     private int inputHeaderRow = -1;
+    private int disableMarkdownRow = -1;
     private int inputDividerRow = -1;
     private int searchHeaderRow = -1;
     private int searchDividerRow = -1;
@@ -502,6 +503,7 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
         inlineMathSettingsRow = addRow("inlineMathSettings");
         tapToSwitchRecordRow = addRow("tapToSwitchRecord", "UseChatAttachEnterMenu");
         keepAttachButtonRow = addRow("keepAttachButton");
+        disableMarkdownRow = addRow("disableMarkdown", "DisableMarkdown");
         inputDividerRow = addRow();
 
         searchHeaderRow = addRow("searchHeader");
@@ -2159,6 +2161,7 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
         if (position == inlineMathRow) return ChatsConfig.inlineMathResult;
         if (position == hideSendAsPeerRow) return NekoConfig.hideSendAsChannel;
         if (position == keepAttachButtonRow) return ChatsConfig.keepAttachButton;
+        if (position == disableMarkdownRow) return NaConfig.INSTANCE.getDisableMarkdown();
         if (position == removeMessageTailRow) return ChatsConfig.removeMessageTail;
         if (position == unreadCapsuleRow) return ChatsConfig.unreadCapsule;
         if (position == replaceEditedRow) return NaConfig.INSTANCE.getUseEditedIcon();
@@ -2869,7 +2872,10 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
             } else if (position == tapToSwitchRecordRow) {
                 cell.setTextAndCheck(getString(R.string.OEChatsTapToSwitchRecord), !NekoConfig.useChatAttachMediaMenu.Bool(), true);
             } else if (position == keepAttachButtonRow) {
-                cell.setTextAndCheck(getString(R.string.OEChatsKeepAttachButton), ChatsConfig.keepAttachButton.Bool(), false);
+                cell.setTextAndCheck(getString(R.string.OEChatsKeepAttachButton), ChatsConfig.keepAttachButton.Bool(), true);
+            } else if (position == disableMarkdownRow) {
+                cell.setTextAndValueAndCheck(getString(R.string.DisableMarkdown), getString(R.string.OEChatsDisableMarkdownInfo),
+                        NaConfig.INSTANCE.getDisableMarkdown().Bool(), true, false);
             } else if (position == removeMessageTailRow) {
                 cell.setTextAndCheck(getString(R.string.OEChatsRemoveMessageTail), ChatsConfig.removeMessageTail.Bool(), true);
             } else if (position == unreadCapsuleRow) {

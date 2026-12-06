@@ -7515,12 +7515,26 @@ public class MediaDataController extends BaseController {
     }
 
     public ArrayList<TLRPC.MessageEntity> getEntities(CharSequence[] message, boolean allowStrike, boolean parseMarkdown) {
+        return getEntitiesWithMarkdownOverride(message, allowStrike, parseMarkdown ? null : Boolean.FALSE);
+    }
+
+    public boolean containsMarkdown(CharSequence text, boolean allowStrike) {
+        CharSequence trimmed = AndroidUtilities.getTrimmedString(text);
+        if (TextUtils.isEmpty(trimmed)) {
+            return false;
+        }
+        // Entity extraction can change spans. Probe a copy and check only for changes to text syntax.
+        CharSequence[] message = {new SpannableStringBuilder(trimmed)};
+        getEntitiesWithMarkdownOverride(message, allowStrike, Boolean.TRUE);
+        return !TextUtils.equals(trimmed, message[0]);
+    }
+
+    /** A null override follows the global setting. Explicit spans are collected in every mode. */
+    public ArrayList<TLRPC.MessageEntity> getEntitiesWithMarkdownOverride(CharSequence[] message, boolean allowStrike, @Nullable Boolean markdownOverride) {
         if (message == null || message[0] == null) {
             return null;
         }
-        if (NaConfig.INSTANCE.getDisableMarkdown().Bool()) {
-            parseMarkdown = false;
-        }
+        boolean parseMarkdown = markdownOverride != null ? markdownOverride : !NaConfig.INSTANCE.getDisableMarkdown().Bool();
         ArrayList<TLRPC.MessageEntity> entities = null;
         int index;
         int start = -1;

@@ -186,6 +186,7 @@
     <string name="OEChatsMedia">Медиа и камера</string>
     <string name="OEChatsMediaInfo">Камера, фото, видео и голосовые</string>
     <string name="OEChatsInputHeader">Поле ввода</string>
+    <string name="OEChatsDisableMarkdownInfo">По умолчанию символы Markdown остаются в тексте. Стили, применённые к выделению, сохраняются.</string>
     <string name="OEChatsButtonsHeader">Кнопки</string>
     <string name="OEChatsMenusHeader">Меню</string>
     <string name="OEChatsPlaybackHeader">Воспроизведение</string>

@@ -187,6 +187,7 @@
     <string name="OEChatsMedia">Media and Camera</string>
     <string name="OEChatsMediaInfo">Camera, photos, videos and voice messages</string>
     <string name="OEChatsInputHeader">Input Field</string>
+    <string name="OEChatsDisableMarkdownInfo">Keep typed Markdown markers as text by default. Styles applied to selected text still work.</string>
     <string name="OEChatsButtonsHeader">Buttons</string>
     <string name="OEChatsMenusHeader">Menus</string>
     <string name="OEChatsPlaybackHeader">Playback</string>

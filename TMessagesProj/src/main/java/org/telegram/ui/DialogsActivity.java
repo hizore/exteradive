@@ -14651,9 +14651,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private void checkUi_searchFieldHint() {
         final boolean topics = getRightSlidingProgress() > 0.5f;
         final String hint = getString(topics ? R.string.SearchTopics : R.string.SearchChats);
+        if (TextUtils.equals(fragmentSearchField.editText.getHint(), hint)) {
+            return;
+        }
 
         fragmentSearchField.editText.setContentDescription(hint);
         fragmentSearchField.editText.setHint(hint);
+        fragmentSearchField.requestLayout(); // Refit the pills for the new hint width.
     }
 
     private void checkUi_menuItems() {

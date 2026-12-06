@@ -983,10 +983,7 @@ public class MessageHelper extends BaseController {
     }
 
     public static boolean containsMarkdown(CharSequence text) {
-        CharSequence newText = AndroidUtilities.getTrimmedString(text);
-        var message = new CharSequence[]{AndroidUtilities.getTrimmedString(newText)};
-        var entities = MediaDataController.getInstance(UserConfig.selectedAccount).getEntities(message, true);
-        return entities != null && !entities.isEmpty();
+        return MediaDataController.getInstance(UserConfig.selectedAccount).containsMarkdown(text, true);
     }
 
     public static boolean canSendAsDice(String text, ChatActivity parentFragment, long dialog_id) {

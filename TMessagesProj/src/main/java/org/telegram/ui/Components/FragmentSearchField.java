@@ -13,6 +13,8 @@ import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.Layout;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.transition.ChangeBounds;
 import android.transition.Transition;
@@ -53,6 +55,8 @@ import java.util.HashSet;
 
 @SuppressLint("ViewConstructor")
 public class FragmentSearchField extends FrameLayout implements FactorAnimator.Target, Theme.Colorable {
+    private static final int PILL_STACK_GAP_DP = 6;
+
     private PillStackController pillStackController;
 
     public void setPillStackController(PillStackController controller) {
@@ -124,6 +128,7 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         editText.setCursorWidth(1.5f);
         editText.setInputType(editText.getInputType() | InputType.TYPE_TEXT_VARIATION_FILTER);
         editText.setSingleLine(true);
+        editText.setEllipsize(TextUtils.TruncateAt.END);
         editText.setBackground(null);
         editText.setVerticalScrollBarEnabled(false);
         editText.setHorizontalScrollBarEnabled(false);
@@ -267,15 +272,22 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         if (stack != null) {
             LayoutParams lp = (LayoutParams) stack.getLayoutParams();
             int iconsWidth = additionalIconsLayout.getMeasuredWidth();
-            // Leave space for the search icon and a readable, tappable search hint.
-            int start = dp(48) + dp(72);
-            int end = dp(6) + (iconsWidth > 0 ? dp(32) + iconsWidth : 0);
+            CharSequence hint = editText.getHint();
+            int hintWidth = hint == null ? 0 : (int) Math.ceil(Layout.getDesiredWidth(hint, editText.getPaint()));
+            int gap = dp(PILL_STACK_GAP_DP);
+            // Give the localized hint its full width before fitting pills into the remaining space.
+            int start = getEditTextStartPadding() + Math.max(dp(72), hintWidth + gap);
+            int end = gap + (iconsWidth > 0 ? dp(32) + iconsWidth : 0);
             lp.leftMargin = LocaleController.isRTL ? end : start;
             lp.rightMargin = LocaleController.isRTL ? start : end;
             measureChildWithMargins(stack, MeasureSpec.makeMeasureSpec(getMeasuredWidth(), MeasureSpec.EXACTLY), 0,
                     MeasureSpec.makeMeasureSpec(getMeasuredHeight(), MeasureSpec.EXACTLY), 0);
         }
-        checkUi_editTextPaddings();
+        if (checkUi_editTextPaddings()) {
+            // The first measure used the previous padding; lay out the hint with the new text width.
+            editText.measure(MeasureSpec.makeMeasureSpec(editText.getMeasuredWidth(), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(editText.getMeasuredHeight(), MeasureSpec.EXACTLY));
+        }
     }
 
     private PillStackView getVisiblePillStack() {
@@ -283,15 +295,19 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         return stack != null && stack.getVisibility() == VISIBLE ? stack : null;
     }
 
-    private void checkUi_editTextPaddings() {
-        final int filtersWidth = (int) animatorSearchFiltersWidth.getFactor() + dp(6); //searchFilterLayout.getWidth();
-        final int pStart = Math.max(filtersWidth, dp(48));
+    private int getEditTextStartPadding() {
+        final int filtersWidth = (int) animatorSearchFiltersWidth.getFactor() + dp(6);
+        return Math.max(filtersWidth, dp(48));
+    }
+
+    private boolean checkUi_editTextPaddings() {
+        final int pStart = getEditTextStartPadding();
         int pEnd = dp(48) + additionalIconsLayout.getMeasuredWidth();
         PillStackView stack = getVisiblePillStack();
         if (stack != null && stack.getMeasuredWidth() > 0) {
             LayoutParams lp = (LayoutParams) stack.getLayoutParams();
             int edge = LocaleController.isRTL ? lp.leftMargin : lp.rightMargin;
-            pEnd = Math.max(pEnd, edge + stack.getMeasuredWidth() + dp(6));
+            pEnd = edge + stack.getMeasuredWidth() + dp(PILL_STACK_GAP_DP);
         }
 
         final int pLeft = LocaleController.isRTL ? pEnd : pStart;
@@ -303,7 +319,11 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
             editText.getMeasuredHeight()
         );
         editText.setClipBounds(AndroidUtilities.rectTmp2);
+        if (pLeft == editText.getPaddingLeft() && pRight == editText.getPaddingRight()) {
+            return false;
+        }
         editText.setPadding(pLeft, 0, pRight, 0);
+        return true;
     }
 
     public boolean isSectionBackground;

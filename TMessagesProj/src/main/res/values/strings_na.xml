@@ -34,7 +34,7 @@
     <string name="AlwaysShowDownloadIcon">Always Show Download Icon</string>
     <string name="HideTitle">Hide Title</string>
     <string name="IgnoreUnreadCount">Hide Unread Counter</string>
-    <string name="SendWithoutMarkdown">Send without markdown</string>
+    <string name="SendWithoutMarkdown">Send without Markdown</string>
     <string name="SendAsEmoji">Send as emoji</string>
     <string name="CustomEditedMessage">Custom Edited Mark</string>
     <string name="NotificationIcon">Notification Icon</string>
@@ -57,7 +57,7 @@
     <string name="DisableStories">Disable Stories</string>
     <string name="CopyPhotoAsSticker">Copy as Sticker</string>
     <string name="ProviderTranSmartTranslate">TranSmart Translator</string>
-    <string name="DisableMarkdown">Disable Markdown</string>
+    <string name="DisableMarkdown">Disable Markdown parsing</string>
     <string name="SendWithMarkdown">Send with Markdown</string>
     <string name="TipsChannel">Features Tips Channel</string>
     <string name="ShowSmallGIF">Show Small GIF</string>

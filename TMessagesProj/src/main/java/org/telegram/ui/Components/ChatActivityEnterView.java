@@ -9,7 +9,6 @@
 package org.telegram.ui.Components;
 
 import static tw.nekomimi.nekogram.helpers.MessageHelper.canSendAsDice;
-import static tw.nekomimi.nekogram.helpers.MessageHelper.containsMarkdown;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.dpf2;
 import static org.telegram.messenger.AndroidUtilities.lerp;
@@ -8312,7 +8311,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             });
         }
         if (messageEditText != null && messageEditText.getText().length() > 0) {
-            if (containsMarkdown(messageEditText.getText())) {
+            if (MediaDataController.getInstance(currentAccount).containsMarkdown(messageEditText.getTextToUse(), supportsSendingNewEntities())) {
                 boolean withoutMarkdown = NaConfig.INSTANCE.getDisableMarkdown().Bool();
                 int markdownButtonDrawable = withoutMarkdown ? R.drawable.round_code_white : R.drawable.round_code_off_white;
                 String markdownButtonStr = withoutMarkdown ? getString(R.string.SendWithMarkdown) : getString(R.string.SendWithoutMarkdown);
@@ -9290,7 +9289,6 @@ public class ChatActivityEnterView extends FrameLayout implements
                 }
             }
         };
-        messageEditText.setShowDisableMarkdown(true);
         // Вместо голого InputConnectionCompat поле получает
         // полноценный приёмник контента: клавиатура, «Вставить» и drag&drop идут одной дорогой
         if (parentFragment != null && !isEditingBusinessLink() && !isLiveComment) {
@@ -13552,21 +13550,14 @@ public class ChatActivityEnterView extends FrameLayout implements
             BotWebViewVibrationEffect.APP_ERROR.vibrate();
             return;
         }
-        ArrayList<TLRPC.MessageEntity> entities = MediaDataController.getInstance(currentAccount).getEntities(message, supportsSendingNewEntities());
+        ArrayList<TLRPC.MessageEntity> entities = MediaDataController.getInstance(currentAccount).getEntities(message, supportsSendingNewEntities(), withMarkdown);
         if (editingQuotePrefix != null) {
-            if (withMarkdown) {
-                entities = editingQuotePrefix.prependEntities(message[0], entities);
-                message[0] = editingQuotePrefix.prepend(message[0]);
-            } else {
-                String plain = messageEditText.getText().toString();
-                entities = editingQuotePrefix.prependEntities(plain, null);
-                message[0] = editingQuotePrefix.prepend(plain);
-                withMarkdown = true;
-            }
+            entities = editingQuotePrefix.prependEntities(message[0], entities);
+            message[0] = editingQuotePrefix.prepend(message[0]);
         }
         if (!TextUtils.equals(message[0], editingMessageObject.messageText) || entities != null && !entities.isEmpty() || !editingMessageObject.messageOwner.entities.isEmpty() || editingMessageObject.messageOwner.media instanceof TLRPC.TL_messageMediaWebPage) {
-            editingMessageObject.editingMessage = withMarkdown ? message[0] : messageEditText.getText().toString();
-            editingMessageObject.editingMessageEntities = withMarkdown ? entities : new ArrayList<>();
+            editingMessageObject.editingMessage = message[0];
+            editingMessageObject.editingMessageEntities = entities;
             editingMessageObject.editingMessageSearchWebPage = messageWebPageSearch;
             if (parentFragment != null && parentFragment.getCurrentChat() != null && (editingMessageObject.type == MessageObject.TYPE_TEXT || editingMessageObject.type == MessageObject.TYPE_EMOJIS) && !ChatObject.canSendEmbed(parentFragment.getCurrentChat())) {
                 editingMessageObject.editingMessageSearchWebPage = false;
@@ -13658,7 +13649,6 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public boolean processSendingText(CharSequence text, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long payStars, SendMessageInternalParams internalParams) {
-        boolean withMarkdown = internalParams.withMarkdown == null ? !NaConfig.INSTANCE.getDisableMarkdown().Bool() : internalParams.withMarkdown;
         boolean withGame = internalParams.withGame;
         Boolean canUsePangu = internalParams.canUsePangu;
         if (replyingQuote != null && parentFragment != null && replyingQuote.outdated) {
@@ -13743,14 +13733,12 @@ public class ChatActivityEnterView extends FrameLayout implements
                 app.exteraless.chats.MentionAllHelper.Result mentionResult = null;
                 if (SharedConfig.mentionAllEnabled) {
                     mentionResult = app.exteraless.chats.MentionAllHelper.apply(dialog_id, part, currentAccount);
-                    if (mentionResult != null) {
-                        message[0] = mentionResult.text;
-                        entities = mentionResult.entities;
-                    } else {
-                        entities = MediaDataController.getInstance(currentAccount).getEntities(message, supportsNewEntities);
-                    }
+                }
+                if (mentionResult != null) {
+                    message[0] = mentionResult.text;
+                    entities = mentionResult.entities;
                 } else {
-                    entities = MediaDataController.getInstance(currentAccount).getEntities(message, supportsNewEntities);
+                    entities = MediaDataController.getInstance(currentAccount).getEntitiesWithMarkdownOverride(message, supportsNewEntities, internalParams.withMarkdown);
                 }
                 MessageObject.SendAnimationData sendAnimationData = null;
 
@@ -13770,11 +13758,6 @@ public class ChatActivityEnterView extends FrameLayout implements
                     sendAnimationData = new MessageObject.SendAnimationData();
                     sendAnimationData.fromPreview = System.currentTimeMillis() - sentFromPreview < 200;
                 }
-                if (!withMarkdown) {
-                    message[0] = text.toString();
-                    entities = new ArrayList<>();
-                }
-
                 boolean updateStickersOrder = false;
                 updateStickersOrder = SendMessagesHelper.checkUpdateStickersOrder(text);
 
