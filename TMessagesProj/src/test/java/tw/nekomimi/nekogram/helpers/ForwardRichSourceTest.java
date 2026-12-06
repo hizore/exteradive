@@ -40,8 +40,9 @@ public class ForwardRichSourceTest {
                 assertEquals(FROM + " ", ((TL_iv.textPlain) received.blocks.get(0).text.texts.get(0)).text);
                 assertEquals(NAME, ((TL_iv.textPlain) button(received).text).text);
                 assertEquals(2, received.blocks.size());
-                assertTrue(received.blocks.get(1) instanceof TL_iv.pageBlockBlockquote);
+                assertTrue(received.blocks.get(1) instanceof TL_iv.pageBlockParagraph);
                 assertEquals(body.text, ((TL_iv.textPlain) received.blocks.get(1).text).text);
+                assertNotNull(ForwardRichSource.tapTarget(received, button(received), "Forwarded from"));
             }
         }
     }
@@ -49,7 +50,7 @@ public class ForwardRichSourceTest {
     @Test public void addressOfTheExactSourceSurvivesWireSerialization() {
         TL_iv.RichMessage received = roundTrip(ForwardRichSource.create(source, FROM, true, false, 1));
         TL_iv.textButton button = button(received);
-        assertEquals("https://t.me/c/73/8", ((TL_keyboard.TL_inlineButtonTypeUrl) button.type).url);
+        assertEquals("tg://privatepost?channel=73&post=8", ((TL_keyboard.TL_inlineButtonTypeUrl) button.type).url);
         ForwardSourceLink link = ForwardRichSource.tapTarget(received, button, "Forwarded from");
         assertNotNull(link);
         assertEquals(73, link.chatId);
@@ -57,6 +58,33 @@ public class ForwardRichSourceTest {
         assertNull(ForwardRichSource.tapTarget(received, new TL_iv.textButton(), FROM));
         ((TL_iv.textPlain) received.blocks.get(0).text.texts.get(0)).text = "Read more ";
         assertNull(ForwardRichSource.tapTarget(received, button, FROM));
+    }
+
+    @Test public void sentPublicButtonUsesNativeDomainAndPostParameters() {
+        TL_textWithEntities publicPost = ForwardCopyLayout.channelHeader(FROM, NAME, "dive", 73, 8);
+        TL_iv.RichMessage received = roundTrip(ForwardRichSource.create(publicPost, FROM, true, false, 1));
+        TL_iv.textButton button = button(received);
+        assertEquals("tg://resolve?domain=dive&post=8&ed1=73", ((TL_keyboard.TL_inlineButtonTypeUrl) button.type).url);
+        ForwardSourceLink link = ForwardRichSource.tapTarget(received, button, FROM);
+        assertNotNull(link);
+        assertEquals("dive", link.chatUsername);
+        assertEquals(73, link.chatId);
+        assertEquals(8, link.messageId);
+    }
+
+    @Test public void existingRichCopiesWithAQuoteAndLegacyLinksStillOpen() {
+        ForwardRichSource original = ForwardRichSource.create(source, FROM, true, false, 1);
+        ((TL_keyboard.TL_inlineButtonTypeUrl) button(original.message).type).url = "https://t.me/dive/8#ed1:73";
+        TL_iv.pageBlockBlockquote quote = new TL_iv.pageBlockBlockquote();
+        quote.text = new TL_iv.textPlain();
+        ((TL_iv.textPlain) quote.text).text = "Старая цитата";
+        quote.caption = new TL_iv.textEmpty();
+        original.message.blocks.add(quote);
+        TL_iv.RichMessage received = roundTrip(original);
+        ForwardSourceLink link = ForwardRichSource.tapTarget(received, button(received), FROM);
+        assertNotNull(link);
+        assertEquals(73, link.chatId);
+        assertEquals(8, link.messageId);
     }
 
     @Test public void hiddenAuthorHasADisabledButtonAndKnownPrivateAuthorUsesAProfileButton() {
@@ -77,7 +105,7 @@ public class ForwardRichSourceTest {
         assertEquals(author.user_id, ((TL_keyboard.TL_inlineButtonTypeUserProfile) button(roundTrip(rich)).type).user_id);
     }
 
-    @Test public void formattedOrLongTextUsesSeparateOrdinaryQuoteWithoutLosingEntities() {
+    @Test public void formattedOrLongTextStaysUnquotedWithoutLosingEntities() {
         TL_textWithEntities body = body("Курсив 🌊");
         TLRPC.TL_messageEntityItalic italic = new TLRPC.TL_messageEntityItalic();
         italic.length = 6;
@@ -87,15 +115,40 @@ public class ForwardRichSourceTest {
         assertEquals(1, parts.get(0).richSource.message.blocks.size());
         assertNull(parts.get(1).richSource);
         assertEquals(body.text, parts.get(1).content.text);
-        assertTrue(parts.get(1).content.entities.get(0) instanceof TLRPC.TL_messageEntityBlockquote);
-        assertTrue(parts.get(1).content.entities.get(1) instanceof TLRPC.TL_messageEntityItalic);
-        assertEquals(6, parts.get(1).content.entities.get(1).length);
+        assertEquals(1, parts.get(1).content.entities.size());
+        assertTrue(parts.get(1).content.entities.get(0) instanceof TLRPC.TL_messageEntityItalic);
+        assertEquals(6, parts.get(1).content.entities.get(0).length);
 
         body = body("🌊12345");
         parts = layout(Kind.TEXT, Collections.emptyList(), body, 4, true, false);
         assertEquals(3, parts.size());
         assertEquals(1, parts.get(0).richSource.message.blocks.size());
         assertEquals(body.text, parts.get(1).content.text + parts.get(2).content.text);
+        assertTrue(parts.get(1).content.entities.isEmpty());
+        assertTrue(parts.get(2).content.entities.isEmpty());
+    }
+
+    @Test public void aQuoteAuthoredInTheOriginalPostIsNotAnAddedWrapper() {
+        String text = "Вступление\nЦитата\nКонец";
+        TLRPC.TL_messageEntityBlockquote quote = new TLRPC.TL_messageEntityBlockquote();
+        quote.offset = text.indexOf("Цитата");
+        quote.length = "Цитата".length();
+        TL_textWithEntities body = new TL_textWithEntities();
+        ForwardCopyLayout.appendBody(body, text, Collections.singletonList(quote), null, false);
+
+        List<Part> rich = layout(Kind.TEXT, Collections.emptyList(), body, 64, true, false);
+        assertEquals(2, rich.size());
+        assertEquals(text, rich.get(1).content.text);
+        assertEquals(1, rich.get(1).content.entities.size());
+        TLRPC.MessageEntity original = rich.get(1).content.entities.get(0);
+        assertTrue(original instanceof TLRPC.TL_messageEntityBlockquote);
+        assertEquals(quote.offset, original.offset);
+        assertEquals(quote.length, original.length);
+
+        List<Part> regular = layout(Kind.TEXT, Collections.emptyList(), body, 64, false, false);
+        assertEquals(1, regular.size());
+        assertEquals(2, regular.get(0).content.entities.size());
+        assertEquals(text.length(), regular.get(0).content.entities.get(1).length);
     }
 
     @Test public void mediaAlbumStaysTogetherAndAddsExactlyOneHeadingBeforeIt() {
@@ -113,6 +166,7 @@ public class ForwardRichSourceTest {
             assertFalse(album.captionAbove);
             assertNull(album.richSource);
             assertEquals(caption, album.content.text);
+            assertTrue(album.content.entities.isEmpty());
             assertEquals(4, heading.messageCount() + album.messageCount());
         }
         List<Part> regular = layout(Kind.VISUAL, media, body(""), 64, false, false);
@@ -137,8 +191,26 @@ public class ForwardRichSourceTest {
         assertTrue(preview.captionAbove);
         assertNull(preview.richSource);
         assertEquals(url, preview.content.text);
-        assertTrue(preview.content.entities.get(1) instanceof TLRPC.TL_messageEntityUrl);
-        assertEquals(url.length(), preview.content.entities.get(1).length);
+        assertEquals(1, preview.content.entities.size());
+        assertTrue(preview.content.entities.get(0) instanceof TLRPC.TL_messageEntityUrl);
+        assertEquals(url.length(), preview.content.entities.get(0).length);
+    }
+
+    @Test public void formattedAlbumCaptionIsNotWrappedInAQuote() {
+        TL_textWithEntities body = body("🌊 Подпись");
+        TLRPC.TL_messageEntityBold bold = new TLRPC.TL_messageEntityBold();
+        bold.offset = "🌊 ".length();
+        bold.length = "Подпись".length();
+        body.entities.add(bold);
+
+        List<Part> parts = layout(Kind.VISUAL, Collections.nCopies(2, null), body, 64, true, false);
+        assertEquals(2, parts.size());
+        TL_textWithEntities caption = parts.get(1).content;
+        assertEquals(body.text, caption.text);
+        assertEquals(1, caption.entities.size());
+        assertTrue(caption.entities.get(0) instanceof TLRPC.TL_messageEntityBold);
+        assertEquals(bold.offset, caption.entities.get(0).offset);
+        assertEquals(bold.length, caption.entities.get(0).length);
     }
 
     private List<Part> layout(Kind kind, List<MessageObject> items, TL_textWithEntities body, int limit,

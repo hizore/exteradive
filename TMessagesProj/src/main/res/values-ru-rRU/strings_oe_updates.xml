@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="OEUpdates">Обновления</string>
-    <string name="OEUpdateAutoCheck">Проверять автоматически</string>
+    <string name="OEUpdateAutoCheck">Проверять при запуске</string>
     <string name="OEUpdateChecking">Проверяем релизы на GitHub…</string>
     <string name="OEUpdateNoNewer">На GitHub нет более нового стабильного релиза.</string>
     <string name="OEUpdateNewVersion">Новая версия</string>

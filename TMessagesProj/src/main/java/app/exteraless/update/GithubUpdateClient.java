@@ -9,13 +9,17 @@ import android.os.Build;
 import androidx.core.content.pm.PackageInfoCompat;
 
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
+import java.net.ProtocolException;
+import java.net.SocketException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -38,8 +42,17 @@ final class GithubUpdateClient {
             .build();
 
     static final class Operation {
+        private final Call.Factory calls;
         private boolean cancelled;
         private Call call;
+
+        Operation() {
+            this(HTTP);
+        }
+
+        Operation(Call.Factory calls) {
+            this.calls = calls;
+        }
 
         synchronized void cancel() {
             cancelled = true;
@@ -56,14 +69,27 @@ final class GithubUpdateClient {
 
         private synchronized Call prepare(Request request) throws InterruptedIOException {
             ensureActive();
-            return call = HTTP.newCall(request);
+            return call = calls.newCall(request);
         }
     }
 
     static final class UnsupportedBuildException extends IOException {
     }
 
-    static GithubRelease check(Context context, Operation operation) throws IOException, PackageManager.NameNotFoundException {
+    static final class HttpStatusException extends IOException {
+        final boolean retryable;
+
+        HttpStatusException(Response response) {
+            super("GitHub HTTP " + response.code());
+            int code = response.code();
+            String retryAfter = response.header("Retry-After");
+            retryable = (code == 408 || code == 500 || code == 502 || code == 503 || code == 504)
+                    && (retryAfter == null || retryAfter.equals("0"));
+        }
+    }
+
+    static GithubRelease check(Context context, Operation operation, long timeoutMillis)
+            throws IOException, PackageManager.NameNotFoundException {
         PackageInfo installed = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
         GithubRelease.Abi abi = installedAbi(installed);
         if (abi == null) {
@@ -71,10 +97,41 @@ final class GithubUpdateClient {
         }
         long versionCode = PackageInfoCompat.getLongVersionCode(installed);
         pruneCache(context, null, versionCode);
+        return checkLatest(abi, versionCode, operation, timeoutMillis);
+    }
+
+    static GithubRelease checkLatest(GithubRelease.Abi abi, long versionCode, Operation operation, long timeoutMillis)
+            throws IOException {
+        long budget = TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        long startedAt = System.nanoTime();
+        String metadata;
+        try {
+            // Leave time for one retry within this check, not a new check later in the session.
+            metadata = readLatestMetadata(operation, budget * 2 / 3);
+        } catch (IOException error) {
+            operation.ensureActive();
+            long remaining = budget - (System.nanoTime() - startedAt);
+            if (remaining <= 0 || !isRetryable(error)) {
+                throw error;
+            }
+            metadata = readLatestMetadata(operation, remaining);
+        }
+        return GithubRelease.select(metadata, abi, versionCode);
+    }
+
+    private static boolean isRetryable(IOException error) {
+        if (error instanceof HttpStatusException status) {
+            return status.retryable;
+        }
+        return error instanceof InterruptedIOException || error instanceof SocketException
+                || error instanceof UnknownHostException || error instanceof EOFException || error instanceof ProtocolException;
+    }
+
+    private static String readLatestMetadata(Operation operation, long timeoutNanos) throws IOException {
         Call call = operation.prepare(request(GithubRelease.LATEST_URL)
                 .header("Accept", "application/vnd.github+json")
                 .build());
-        call.timeout().timeout(30, TimeUnit.SECONDS);
+        call.timeout().timeout(timeoutNanos, TimeUnit.NANOSECONDS);
         try (Response response = call.execute()) {
             ResponseBody body = requireBody(response);
             ByteArrayOutputStream json = new ByteArrayOutputStream();
@@ -87,7 +144,7 @@ final class GithubUpdateClient {
                 }
                 json.write(buffer, 0, count);
             }
-            return GithubRelease.select(new String(json.toByteArray(), StandardCharsets.UTF_8), abi, versionCode);
+            return new String(json.toByteArray(), StandardCharsets.UTF_8);
         }
     }
 
@@ -206,9 +263,12 @@ final class GithubUpdateClient {
     }
 
     private static ResponseBody requireBody(Response response) throws IOException {
+        if (response.code() != 200) {
+            throw new HttpStatusException(response);
+        }
         ResponseBody body = response.body();
-        if (response.code() != 200 || body == null) {
-            throw new IOException("GitHub HTTP " + response.code());
+        if (body == null) {
+            throw new IOException("GitHub response has no body");
         }
         return body;
     }

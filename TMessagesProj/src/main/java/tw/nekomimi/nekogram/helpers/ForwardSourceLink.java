@@ -11,15 +11,18 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** A native Telegram link on the source name. Only ExteraDive interprets its optional fragment. */
+/** A native Telegram link on the source name. Only ExteraDive interprets its extra source metadata. */
 final class ForwardSourceLink {
     private static final String NAME = "[A-Za-z][A-Za-z0-9_]{0,31}";
     private static final String ID = "[1-9][0-9]{0,18}";
     private static final String MID = "[1-9][0-9]{0,9}";
     private static final String HASH = "[0-9a-f]{32}";
     private static final Pattern PROFILE = Pattern.compile("https://t\\.me/(" + NAME + ")\\?profile|tg://user\\?id=(" + ID + ")");
-    private static final Pattern POST = Pattern.compile("https://t\\.me/(?:c/(" + ID + ")|(" + NAME + "))/(" + MID + ")"
-            + "(?:#ed1:(" + ID + ")(?::(" + ID + ")(?::(" + NAME + "))?)?)?");
+    private static final String POST_SOURCE = "(" + ID + ")(?::(" + ID + ")(?::(" + NAME + "))?)?";
+    private static final Pattern LEGACY_POST = Pattern.compile("https://t\\.me/(?:c/(" + ID + ")|(" + NAME + "))/(" + MID + ")"
+            + "(?:#ed1:" + POST_SOURCE + ")?");
+    private static final Pattern POST = Pattern.compile("tg://(?:privatepost\\?channel=(" + ID + ")|resolve\\?domain=(" + NAME + "))&post=(" + MID + ")"
+            + "(?:&ed1=" + POST_SOURCE + ")?");
     private static final Pattern LOCAL = Pattern.compile("(?:https://t\\.me/(" + NAME + ")\\?profile|tg://openmessage\\?user_id=(" + ID + "))"
             + "#ed1:(?:g(" + ID + ")|d(" + HASH + ")):(" + HASH + "):(" + MID + "):(" + MID + "):(" + HASH + "):(" + ID + ")");
 
@@ -41,11 +44,12 @@ final class ForwardSourceLink {
     }
 
     static String post(long chatId, String username, int postId, long authorId, String authorUsername) {
-        boolean isPublic = username != null && !username.isEmpty();
-        String path = isPublic ? username : "c/" + chatId;
-        String link = "https://t.me/" + path + "/" + postId;
-        if (isPublic || authorId > 0) link += "#ed1:" + chatId; // A public username can change hands.
-        if (authorId > 0) link += ":" + authorId + (authorUsername == null || authorUsername.isEmpty() ? "" : ":" + authorUsername);
+        boolean isPublic = username != null && username.matches(NAME);
+        String link = (isPublic ? "tg://resolve?domain=" + username : "tg://privatepost?channel=" + chatId) + "&post=" + postId;
+        // Other clients route the standard post parameter. A fragment on a t.me post can
+        // prevent that routing. Keep the stable chat ID and fallback in a separate parameter.
+        if (isPublic || authorId > 0) link += "&ed1=" + chatId;
+        if (authorId > 0) link += ":" + authorId + (authorUsername != null && authorUsername.matches(NAME) ? ":" + authorUsername : "");
         return link;
     }
 
@@ -99,7 +103,7 @@ final class ForwardSourceLink {
     static ForwardSourceLink parse(String url) {
         if (url == null || url.length() > 280) return null;
         try {
-            Matcher p = POST.matcher(url);
+            Matcher p = (url.startsWith("tg://") ? POST : LEGACY_POST).matcher(url);
             if (p.matches()) {
                 long id = number(p.group(1)), stableId = number(p.group(4));
                 if (id != 0 && stableId != 0 && id != stableId) return null;

@@ -719,6 +719,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         checkLayout();
         checkSystemBarColors();
+        githubUpdates.onActivityCreated(savedInstanceState != null);
         handleIntent(getIntent(), false, savedInstanceState != null, false, null, true, true);
         try {
             String os1 = Build.DISPLAY;
@@ -1641,7 +1642,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 }
             }
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.passcodeDismissed, view);
-            checkAppUpdate(false, null);
+            githubUpdates.onAppUnlocked();
             try {
                 NotificationsController.getInstance(UserConfig.selectedAccount).showNotifications();
             } catch (Exception e) {
@@ -6402,7 +6403,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (progress != null) {
             progress.end();
         }
-        githubUpdates.check(force);
+        if (force) {
+            githubUpdates.checkManually();
+        }
     }
 
     public void setAppUpdateAutoCheckEnabled(boolean enabled) {

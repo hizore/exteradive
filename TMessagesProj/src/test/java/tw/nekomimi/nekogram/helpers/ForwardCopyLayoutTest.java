@@ -55,7 +55,7 @@ public class ForwardCopyLayoutTest {
         assertEquals("Переслано от Канал 🌊\n" + text, received.text);
         assertEquals(3, received.entities.size());
         assertEquals("Канал 🌊", range(received, 0));
-        assertEquals("https://t.me/dive/8#ed1:73", received.entities.get(0).url);
+        assertEquals("tg://resolve?domain=dive&post=8&ed1=73", received.entities.get(0).url);
         assertTrue(received.entities.get(1) instanceof TLRPC.TL_messageEntityBlockquote);
         assertEquals(text, range(received, 1));
         assertEquals("ссылка", range(received, 2));
@@ -158,7 +158,7 @@ public class ForwardCopyLayoutTest {
         m.fwd_from.channel_post = 8;
         assertEquals(-73, ForwardCopyLayout.sourceId(m, 99));
         TL_textWithEntities privateChannel = onWire(ForwardCopyLayout.channelHeader(FROM, "Канал", null, 73, 8));
-        assertEquals("https://t.me/c/73/8", privateChannel.entities.get(0).url);
+        assertEquals("tg://privatepost?channel=73&post=8", privateChannel.entities.get(0).url);
         assertEquals("Канал", range(privateChannel, 0));
         TLRPC.TL_inputUser user = new TLRPC.TL_inputUser();
         user.user_id = 42;

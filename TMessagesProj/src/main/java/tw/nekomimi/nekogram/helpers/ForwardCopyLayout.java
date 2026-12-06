@@ -120,17 +120,18 @@ final class ForwardCopyLayout {
         final int length = body.text.codePointCount(0, body.text.length());
         textLimit = Math.max(1, textLimit);
         final int sourceLength = source.text.codePointCount(0, source.text.length());
+        final boolean quoteBody = richSource == null;
         if (kind == Kind.TEXT && length > 0 && sourceLength + 1 + length <= textLimit) {
-            if (richSource == null) {
-                addText(out, quoted(body, 0, body.text.length(), source));
+            if (quoteBody) {
+                addText(out, copyBody(body, 0, body.text.length(), source, true));
                 return;
             }
             if (body.entities.isEmpty()) {
-                richSource.addPlainQuote(body.text);
+                richSource.addPlainBody(body.text);
                 out.add(new Part(Kind.TEXT, Collections.emptyList(), source, false, richSource));
                 return;
             }
-            // Keep wire entities on a regular quote instead of approximating them as rich text.
+            // Keep wire entities on a regular message instead of approximating them as rich text.
         }
         // With no body, a photo (or an entire album) can carry its own linked heading.
         if (richSource == null && kind == Kind.VISUAL && canInvert && length == 0 && sourceLength <= captionLimit) {
@@ -141,29 +142,29 @@ final class ForwardCopyLayout {
         out.add(new Part(Kind.TEXT, Collections.emptyList(), source, false, richSource));
         if (kind == Kind.WEB_PREVIEW && length > 0) {
             int end = splitEnd(body, 0, textLimit);
-            out.add(new Part(kind, items, quoted(body, 0, end, null), true));
-            addQuotedText(out, body, end, textLimit);
+            out.add(new Part(kind, items, copyBody(body, 0, end, null, quoteBody), true));
+            addBodyText(out, body, end, textLimit, quoteBody);
             return;
         }
         if (kind != Kind.TEXT) {
             boolean captionVisible = kind == Kind.VISUAL || kind == Kind.DOCUMENT && items.size() == 1;
             if (captionVisible && length > 0 && length <= captionLimit) {
-                out.add(new Part(kind, items, quoted(body, 0, body.text.length(), null), false));
+                out.add(new Part(kind, items, copyBody(body, 0, body.text.length(), null, quoteBody), false));
                 return;
             }
             out.add(new Part(kind, items, new TL_textWithEntities(), false));
         }
-        addQuotedText(out, body, 0, textLimit);
+        addBodyText(out, body, 0, textLimit, quoteBody);
     }
 
     private static void addText(List<Part> out, TL_textWithEntities text) {
         out.add(new Part(Kind.TEXT, Collections.emptyList(), text, false));
     }
 
-    private static void addQuotedText(List<Part> out, TL_textWithEntities body, int start, int limit) {
+    private static void addBodyText(List<Part> out, TL_textWithEntities body, int start, int limit, boolean quoteBody) {
         while (start < body.text.length()) {
             int end = splitEnd(body, start, limit);
-            addText(out, quoted(body, start, end, null));
+            addText(out, copyBody(body, start, end, null, quoteBody));
             start = end;
         }
     }
@@ -182,16 +183,20 @@ final class ForwardCopyLayout {
         return end;
     }
 
-    private static TL_textWithEntities quoted(TL_textWithEntities body, int start, int end, TL_textWithEntities source) {
+    private static TL_textWithEntities copyBody(TL_textWithEntities body, int start, int end, TL_textWithEntities source, boolean quoteBody) {
         TL_textWithEntities result = new TL_textWithEntities();
         String prefix = source == null ? "" : source.text + "\n";
         result.text = prefix + body.text.substring(start, end);
         if (source != null) result.entities.addAll(source.entities);
-        TLRPC.TL_messageEntityBlockquote quote = new TLRPC.TL_messageEntityBlockquote();
-        quote.offset = prefix.length();
-        quote.length = end - start;
-        result.entities.add(quote);
+        if (quoteBody) {
+            TLRPC.TL_messageEntityBlockquote quote = new TLRPC.TL_messageEntityBlockquote();
+            quote.offset = prefix.length();
+            quote.length = end - start;
+            result.entities.add(quote);
+        }
         for (TLRPC.MessageEntity entity : body.entities) {
+            // Only the legacy layout adds a wrapper quote, which cannot contain nested quotes.
+            if (quoteBody && entity instanceof TLRPC.TL_messageEntityBlockquote) continue;
             int left = Math.max(start, entity.offset), right = Math.min(end, entity.offset + entity.length);
             if (left >= right) continue;
             TLRPC.MessageEntity copy = MessageHelper.copyMessageEntity(entity);
@@ -210,8 +215,7 @@ final class ForwardCopyLayout {
         body.text += separator + text;
         if (entities == null) return;
         for (TLRPC.MessageEntity entity : entities) {
-            // Telegram does not support nested block quotes. Keep their text and inner styling.
-            if (entity == null || entity instanceof TLRPC.TL_messageEntityBlockquote || entity.offset < 0 || entity.length <= 0 || entity.offset > text.length() - entity.length) continue;
+            if (entity == null || entity.offset < 0 || entity.length <= 0 || entity.offset > text.length() - entity.length) continue;
             TLRPC.MessageEntity copy;
             if (entity instanceof TLRPC.TL_messageEntityMentionName) {
                 long id = ((TLRPC.TL_messageEntityMentionName) entity).user_id;

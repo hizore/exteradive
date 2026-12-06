@@ -92,11 +92,11 @@
     <string name="botCommandConfirmText">Do you want to send this command?\n\n%s</string>
     <string name="MessageSavingSaveMedia">Save Media</string>
     <string name="MessageSavingSaveMediaHint">Click for More.</string>
-    <string name="MessageSavingSaveMediaInPrivateChats">тАж in Private Chats</string>
-    <string name="MessageSavingSaveMediaInPublicChannels">тАж in Public Channels</string>
-    <string name="MessageSavingSaveMediaInPrivateChannels">тАж in Private Channels</string>
-    <string name="MessageSavingSaveMediaInPublicGroups">тАж in Public Groups</string>
-    <string name="MessageSavingSaveMediaInPrivateGroups">тАж in Private Groups</string>
+    <string name="MessageSavingSaveMediaInPrivateChats">… in Private Chats</string>
+    <string name="MessageSavingSaveMediaInPublicChannels">… in Public Channels</string>
+    <string name="MessageSavingSaveMediaInPrivateChannels">… in Private Channels</string>
+    <string name="MessageSavingSaveMediaInPublicGroups">… in Public Groups</string>
+    <string name="MessageSavingSaveMediaInPrivateGroups">… in Private Groups</string>
     <string name="TelegramUIAutoTranslate">Translate Entire Chats</string>
     <string name="Translated">translated</string>
     <string name="ProviderRealMicrosoftTranslator">Microsoft Translator</string>
@@ -209,7 +209,7 @@
     <string name="LeftBottomButtonAction">Left Button Action</string>
     <string name="TranscribeProviderOpenAI">OpenAI-Compatible API</string>
     <string name="OpenAiApiCredentialsDialog">Configure OpenAI-compatible API. You can refer to this **documentation**.\n</string>
-    <string name="OpenAiApiBaseUrlHint">API URL ([тАж]/chat/completions)</string>
+    <string name="OpenAiApiBaseUrlHint">API URL ([…]/chat/completions)</string>
     <string name="OpenAiCredentialsNotSet">API credentials are not configured.</string>
     <string name="ApiNotSupportedOnAndroidVersion">This API provider is not supported on your Android version (requires Android 8.0+).</string>
     <string name="AppIconTelegramOriginal">Original</string>

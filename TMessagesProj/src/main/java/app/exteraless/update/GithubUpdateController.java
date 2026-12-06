@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
 import android.provider.Settings;
 
 import androidx.core.content.FileProvider;
@@ -27,20 +28,18 @@ import java.util.function.Consumer;
 public final class GithubUpdateController {
     private static final int UNKNOWN_SOURCE_REQUEST = 0x5d17;
     private static final String AUTO_CHECK = "auto_check";
-    private static final String NEXT_AUTO_CHECK = "next_auto_check";
-    private static final String LAST_AUTO_OFFER = "last_auto_offer";
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> new Thread(r, "ExteraDive OTA"));
+    private static boolean launchedInProcess;
 
     private final Activity activity;
-    private final Runnable autoCheck = () -> check(false);
+    private final GithubLaunchCheck launchCheck = new GithubLaunchCheck();
     private GithubUpdateClient.Operation operation;
     private GithubUpdateSheet sheet;
     private File awaitingInstallPermission;
     private Runnable pendingResult;
     private boolean resumed;
     private boolean pendingManualCheck;
-    private boolean showCheckResult;
-    private boolean checking;
+    private boolean checkingOnLaunch;
 
     public GithubUpdateController(Activity activity) {
         this.activity = activity;
@@ -55,18 +54,15 @@ public final class GithubUpdateController {
     }
 
     public void setAutoCheckEnabled(boolean enabled) {
-        if (enabled == isAutoCheckEnabled(activity)) {
-            return;
+        prefs(activity).edit().putBoolean(AUTO_CHECK, enabled).apply();
+        if (!enabled) {
+            discardLaunchCheck();
         }
-        prefs(activity).edit().putBoolean(AUTO_CHECK, enabled).remove(NEXT_AUTO_CHECK).apply();
-        if (enabled) {
-            check(false);
-        } else {
-            AndroidUtilities.cancelRunOnUIThread(autoCheck);
-            if (checking && !showCheckResult) {
-                cancelOperation();
-            }
-        }
+    }
+
+    public void onActivityCreated(boolean restoringState) {
+        launchCheck.prepare(restoringState, launchedInProcess, isAutoCheckEnabled(activity));
+        launchedInProcess = true;
     }
 
     public void onResume() {
@@ -81,106 +77,94 @@ public final class GithubUpdateController {
         if (result != null) {
             result.run();
         }
-        check(manual);
+        if (manual) {
+            checkManually();
+        } else {
+            checkOnLaunch();
+        }
     }
 
     public void onPause() {
         resumed = false;
-        AndroidUtilities.cancelRunOnUIThread(autoCheck);
+        discardLaunchCheck();
     }
 
-    public void check(boolean manual) {
+    public void checkManually() {
         if (!canShow()) {
             return;
         }
+        discardLaunchCheck();
         if (!resumed) {
-            pendingManualCheck |= manual;
+            pendingManualCheck = true;
             return;
         }
-        if (!manual && !isAutoCheckEnabled(activity)) {
-            return;
+        if (!isBusy()) {
+            startCheck(true);
         }
-        if (sheet != null || awaitingInstallPermission != null || pendingResult != null) {
-            return;
+    }
+
+    public void onAppUnlocked() {
+        checkOnLaunch();
+    }
+
+    private void checkOnLaunch() {
+        if (launchCheck.startIfReady(resumed && canShow(), SystemClock.elapsedRealtime())
+                && isAutoCheckEnabled(activity) && !isBusy()) {
+            startCheck(false);
         }
-        if (operation != null) {
-            if (manual && checking) {
-                // A manual check can use the automatic request already in flight.
-                showCheckResult = true;
-                showSheet(GithubUpdateSheet::showChecking);
-            }
-            return;
+    }
+
+    private boolean isBusy() {
+        return operation != null || sheet != null || awaitingInstallPermission != null || pendingResult != null;
+    }
+
+    private void discardLaunchCheck() {
+        launchCheck.discard();
+        if (checkingOnLaunch) {
+            cancelOperation();
         }
-        if (!manual && autoCheckDelay() > 0) {
-            scheduleAutoCheck();
-            return;
-        }
-        AndroidUtilities.cancelRunOnUIThread(autoCheck);
-        checking = true;
-        showCheckResult = manual;
+    }
+
+    private void startCheck(boolean manual) {
+        checkingOnLaunch = !manual;
         GithubUpdateClient.Operation task = operation = new GithubUpdateClient.Operation();
         if (manual) {
             showSheet(GithubUpdateSheet::showChecking);
         }
-        run(task, GithubUpdateClient::check, this::onCheckFinished);
+        long timeout = manual ? 30_000 : GithubLaunchCheck.WINDOW_MILLIS;
+        run(task, (context, request) -> GithubUpdateClient.check(context, request, timeout), (release, error) -> {
+            checkingOnLaunch = false;
+            if (manual) {
+                deliver(() -> displayManualCheckResult(release, error));
+            } else if (launchCheck.takeOffer(resumed && release != null && isAutoCheckEnabled(activity),
+                    SystemClock.elapsedRealtime())) {
+                // Never queue a launch offer for delivery on a later resume.
+                showOffer(release);
+            }
+        });
     }
 
-    private void onCheckFinished(GithubRelease release, Exception error) {
-        checking = false;
-        boolean manual = showCheckResult;
-        boolean autoEnabled = isAutoCheckEnabled(activity);
-        if (autoEnabled) {
-            // Count from completion, including when the app is paused. Errors must not consume the normal interval.
-            deferAutoCheck(error == null || error instanceof GithubUpdateClient.UnsupportedBuildException);
-        }
-        if (manual || (autoEnabled && release != null)) {
-            deliver(() -> displayCheckResult(release, error, manual));
-        }
-        scheduleAutoCheck();
-    }
-
-    private void displayCheckResult(GithubRelease release, Exception error, boolean manual) {
-        SharedPreferences preferences = prefs(activity);
-        boolean autoEnabled = preferences.getBoolean(AUTO_CHECK, false);
-        if (!manual && (!autoEnabled || autoCheckDelay() == 0)) {
-            // An automatic result queued while paused may be disabled or stale by the time we resume.
-            return;
-        }
+    private void displayManualCheckResult(GithubRelease release, Exception error) {
         if (release != null) {
-            long lastOffered = preferences.getLong(LAST_AUTO_OFFER, 0);
-            if (manual || release.versionCode != lastOffered) {
-                showSheet(view -> view.showOffer(release, () -> download(release)));
-                if (autoEnabled && release.versionCode != lastOffered) {
-                    preferences.edit().putLong(LAST_AUTO_OFFER, release.versionCode).apply();
-                }
-            }
-        } else if (manual) {
-            if (error == null) {
-                showSheet(GithubUpdateSheet::showUpToDate);
-            } else if (error instanceof GithubRelease.MissingAssetException missing) {
-                showError(formatString(R.string.OEUpdateMissingAsset, missing.abi.id));
-            } else {
-                showError(getString(error instanceof GithubUpdateClient.UnsupportedBuildException
-                        ? R.string.OEUpdateUnsupportedBuild : R.string.OEUpdateCheckFailed));
-            }
+            showOffer(release);
+        } else if (error == null) {
+            showSheet(GithubUpdateSheet::showUpToDate);
+        } else if (error instanceof GithubRelease.MissingAssetException missing) {
+            showError(formatString(R.string.OEUpdateMissingAsset, missing.abi.id));
+        } else if (error instanceof GithubUpdateClient.UnsupportedBuildException) {
+            showError(getString(R.string.OEUpdateUnsupportedBuild));
+        } else {
+            showSheet(view -> view.showStatus(R.drawable.baseline_sync_problem_24, R.string.OEUpdateIssue,
+                    getString(R.string.OEUpdateCheckFailed), null, R.string.Retry, 0, () -> {
+                        if (resumed && canShow() && operation == null && sheet == view && !view.isDismissed()) {
+                            startCheck(true);
+                        }
+                    }));
         }
     }
 
-    private void deferAutoCheck(boolean successful) {
-        prefs(activity).edit().putLong(NEXT_AUTO_CHECK,
-                GithubAutoCheckSchedule.nextCheck(System.currentTimeMillis(), successful)).apply();
-    }
-
-    private long autoCheckDelay() {
-        return GithubAutoCheckSchedule.delay(System.currentTimeMillis(), prefs(activity).getLong(NEXT_AUTO_CHECK, 0));
-    }
-
-    private void scheduleAutoCheck() {
-        AndroidUtilities.cancelRunOnUIThread(autoCheck);
-        if (resumed && canShow() && isAutoCheckEnabled(activity) && operation == null
-                && sheet == null && awaitingInstallPermission == null && pendingResult == null) {
-            AndroidUtilities.runOnUIThread(autoCheck, autoCheckDelay());
-        }
+    private void showOffer(GithubRelease release) {
+        showSheet(view -> view.showOffer(release, () -> download(release)));
     }
 
     private void download(GithubRelease release) {
@@ -243,8 +227,6 @@ public final class GithubUpdateController {
         awaitingInstallPermission = null;
         if (apk != null && Build.VERSION.SDK_INT >= 26 && activity.getPackageManager().canRequestPackageInstalls()) {
             deliver(() -> openInstaller(apk));
-        } else {
-            scheduleAutoCheck();
         }
         return true;
     }
@@ -292,11 +274,7 @@ public final class GithubUpdateController {
         if (sheet == previous) {
             sheet = null;
             pendingResult = null;
-            if (checking && isAutoCheckEnabled(activity)) {
-                deferAutoCheck(false);
-            }
             cancelOperation();
-            scheduleAutoCheck();
         }
     }
 
@@ -310,7 +288,7 @@ public final class GithubUpdateController {
     }
 
     private void cancelOperation() {
-        checking = false;
+        checkingOnLaunch = false;
         if (operation != null) {
             operation.cancel();
             operation = null;
@@ -318,7 +296,6 @@ public final class GithubUpdateController {
     }
 
     public void onAppLocked() {
-        AndroidUtilities.cancelRunOnUIThread(autoCheck);
         cancelOperation();
         awaitingInstallPermission = null;
         pendingResult = null;
@@ -328,6 +305,7 @@ public final class GithubUpdateController {
 
     public void destroy() {
         resumed = false;
+        launchCheck.discard();
         onAppLocked();
     }
 
@@ -364,7 +342,8 @@ public final class GithubUpdateController {
                 }
                 operation = null;
                 if (error != null) {
-                    FileLog.d("GitHub OTA: " + error.getClass().getSimpleName());
+                    FileLog.d("GitHub OTA: " + (error instanceof GithubUpdateClient.HttpStatusException
+                            ? error.getMessage() : error.getClass().getSimpleName()));
                 }
                 if (canShow()) {
                     callback.accept(result, error);

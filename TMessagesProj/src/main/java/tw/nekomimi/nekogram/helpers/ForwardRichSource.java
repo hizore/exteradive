@@ -53,16 +53,19 @@ final class ForwardRichSource {
         message.blocks.add(heading);
     }
 
-    void addPlainQuote(String body) {
-        TL_iv.pageBlockBlockquote quote = new TL_iv.pageBlockBlockquote();
-        quote.text = plain(body);
-        quote.caption = new TL_iv.textEmpty();
-        message.blocks.add(quote);
+    void addPlainBody(String body) {
+        TL_iv.pageBlockParagraph paragraph = new TL_iv.pageBlockParagraph();
+        paragraph.text = plain(body);
+        message.blocks.add(paragraph);
     }
 
     static ForwardSourceLink tapTarget(TL_iv.RichMessage message, TL_keyboard.KeyboardButtonProto button, String localLabel) {
         if (!(button instanceof TL_iv.textButton) || message == null || message.blocks.isEmpty() || message.blocks.size() > 2) return null;
-        if (message.blocks.size() == 2 && !(message.blocks.get(1) instanceof TL_iv.pageBlockBlockquote)) return null;
+        if (message.blocks.size() == 2) {
+            TL_iv.PageBlock body = message.blocks.get(1);
+            if (!(body instanceof TL_iv.pageBlockBlockquote) // Older attributed copies.
+                    && !(body instanceof TL_iv.pageBlockParagraph && body.text instanceof TL_iv.textPlain)) return null;
+        }
         TL_iv.PageBlock block = message.blocks.get(0);
         if (!(block instanceof TL_iv.pageBlockParagraph) || !(block.text instanceof TL_iv.textConcat)) return null;
         ArrayList<TL_iv.RichText> parts = block.text.texts;

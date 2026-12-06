@@ -23,17 +23,34 @@ def test_version_menus_and_exteradive_share_the_same_opt_in():
     assert settings.count("activity.setAppUpdateAutoCheckEnabled(enabled)") == 2
     controller = source("app/exteraless/update/GithubUpdateController.java")
     assert "getBoolean(AUTO_CHECK, false)" in controller
-    assert "!manual && !isAutoCheckEnabled(activity)" in controller
+    toggle = controller.split("public void setAutoCheckEnabled(", 1)[1].split("public void onActivityCreated(", 1)[0]
+    assert "discardLaunchCheck();" in toggle
+    assert "startCheck(" not in toggle and "checkOnLaunch(" not in toggle
 
 
-def test_foreground_and_passcode_events_control_automatic_checks():
+def test_only_activity_creation_arms_startup_check():
     launch = source("org/telegram/ui/LaunchActivity.java")
     for hook in ("onResume", "onPause", "onAppLocked", "destroy"):
         assert f"githubUpdates.{hook}();" in launch
     unlock = launch.split("PasscodeView.PasscodeViewDelegate delegate", 1)[1].split("passcodeDialog.passcodeView.setDelegate", 1)[0]
-    assert "checkAppUpdate(false, null);" in unlock
-    assert "githubUpdates.check(force);" in launch
+    assert "githubUpdates.onAppUnlocked();" in unlock
+    assert "githubUpdates.onActivityCreated(savedInstanceState != null);" in launch
+    assert "githubUpdates.checkManually();" in launch
     assert "githubUpdates.setAutoCheckEnabled(enabled);" in launch
+
+    controller = source("app/exteraless/update/GithubUpdateController.java")
+    assert controller.count("launchCheck.prepare(") == 1
+    assert "next_auto_check" not in controller and "scheduleAutoCheck" not in controller
+    pause = controller.split("public void onPause()", 1)[1].split("public void checkManually()", 1)[0]
+    assert "discardLaunchCheck();" in pause
+
+
+def test_only_manual_checks_can_show_a_check_error_or_queue_a_result():
+    controller = source("app/exteraless/update/GithubUpdateController.java")
+    check = controller.split("private void startCheck(", 1)[1].split("private void showOffer(", 1)[0]
+    assert "if (manual) {\n                deliver(() -> displayManualCheckResult(release, error));" in check
+    assert "launchCheck.takeOffer(resumed && release != null && isAutoCheckEnabled(activity)" in check
+    assert "R.string.OEUpdateCheckFailed), null, R.string.Retry" in check
 
 
 def test_version_cards_have_independent_heights_and_data_sources():

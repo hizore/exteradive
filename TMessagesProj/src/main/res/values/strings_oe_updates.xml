@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="OEUpdates">Updates</string>
-    <string name="OEUpdateAutoCheck">Check automatically</string>
+    <string name="OEUpdateAutoCheck">Check on launch</string>
     <string name="OEUpdateChecking">Checking GitHub Releases…</string>
     <string name="OEUpdateNoNewer">No newer stable release is available on GitHub.</string>
     <string name="OEUpdateWordmark" translatable="false">EXTERADIVE</string>
