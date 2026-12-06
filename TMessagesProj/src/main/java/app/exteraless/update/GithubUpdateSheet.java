@@ -9,6 +9,8 @@ import static org.telegram.ui.Components.LayoutHelper.WRAP_CONTENT;
 import android.animation.Animator;
 import android.animation.ObjectAnimator;
 import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
@@ -28,6 +30,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.core.content.pm.PackageInfoCompat;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.view.ViewCompat;
 import androidx.core.widget.NestedScrollView;
@@ -431,12 +434,23 @@ final class GithubUpdateSheet extends BottomSheet {
         VersionComparison(Context context) {
             super(context);
             setBaselineAligned(false);
-            installed = versionCard(context, R.string.OEUpdateCurrentVersion, colors.surfaceHigh, colors.onSurface, colors.onSurfaceVariant);
+            installed = versionCard(context, R.string.OEUpdateCurrentVersion, colors.surfaceHigh, colors.onSurfaceVariant);
             TextView currentVersion = versionName(context, colors.onSurface);
-            currentVersion.setText(BuildConfig.VERSION_NAME);
-            installed.addView(currentVersion);
             TextView currentBuild = text(context, 12, colors.onSurfaceVariant, false);
-            currentBuild.setText(formatString(R.string.OEUpdateBuildLabel, BuildConfig.VERSION_CODE));
+            String version = BuildConfig.VERSION_NAME;
+            long build = BuildConfig.VERSION_CODE;
+            try {
+                PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+                if (!TextUtils.isEmpty(info.versionName)) {
+                    version = info.versionName;
+                }
+                build = PackageInfoCompat.getLongVersionCode(info);
+            } catch (PackageManager.NameNotFoundException ignored) {
+                // Keep the compiled version for this package if Android cannot read its manifest.
+            }
+            currentVersion.setText(version);
+            currentBuild.setText(formatString(R.string.OEUpdateBuildLabel, build));
+            installed.addView(currentVersion);
             installed.addView(currentBuild);
             addView(installed);
 
@@ -446,7 +460,7 @@ final class GithubUpdateSheet extends BottomSheet {
             arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             addView(arrow);
 
-            target = versionCard(context, R.string.OEUpdateTargetVersion, colors.primaryContainer, colors.onPrimaryContainer, colors.onPrimaryContainer);
+            target = versionCard(context, R.string.OEUpdateTargetVersion, colors.primaryContainer, colors.onPrimaryContainer);
             targetVersion = versionName(context, colors.onPrimaryContainer);
             target.addView(targetVersion);
             targetBuild = text(context, 12, colors.onPrimaryContainer, false);
@@ -479,14 +493,15 @@ final class GithubUpdateSheet extends BottomSheet {
             stacked = vertical;
             setOrientation(vertical ? VERTICAL : HORIZONTAL);
             setGravity(Gravity.CENTER_VERTICAL);
-            installed.setLayoutParams(vertical ? LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT) : LayoutHelper.createLinear(0, MATCH_PARENT, 1f));
-            target.setLayoutParams(vertical ? LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT) : LayoutHelper.createLinear(0, MATCH_PARENT, 1f));
+            // In the horizontal row, MATCH_PARENT heights would make the arrow set the row height.
+            installed.setLayoutParams(vertical ? LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT) : LayoutHelper.createLinear(0, WRAP_CONTENT, 1f));
+            target.setLayoutParams(vertical ? LayoutHelper.createLinear(MATCH_PARENT, WRAP_CONTENT) : LayoutHelper.createLinear(0, WRAP_CONTENT, 1f));
             arrow.setImageResource(vertical ? R.drawable.baseline_arrow_downward_24 : R.drawable.baseline_arrow_forward_24);
             arrow.setRotation(!vertical && LocaleController.isRTL ? 180 : 0);
             arrow.setLayoutParams(vertical ? LayoutHelper.createLinear(MATCH_PARENT, 30) : LayoutHelper.createLinear(32, 24));
         }
 
-        private LinearLayout versionCard(Context context, int label, int background, int color, int labelColor) {
+        private LinearLayout versionCard(Context context, int label, int background, int labelColor) {
             LinearLayout card = column(context);
             card.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             card.setPadding(dp(13), dp(12), dp(13), dp(12));

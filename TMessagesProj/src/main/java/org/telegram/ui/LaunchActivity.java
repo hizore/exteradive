@@ -6385,6 +6385,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         githubUpdates.check(force);
     }
 
+    public void setAppUpdateAutoCheckEnabled(boolean enabled) {
+        githubUpdates.setAutoCheckEnabled(enabled);
+    }
+
     public Dialog showAlertDialog(AlertDialog.Builder builder) {
         try {
             AlertDialog dialog = builder.show();

@@ -2,6 +2,7 @@ package app.exteraless.settings;
 
 import static org.telegram.messenger.LocaleController.getString;
 
+import android.app.Activity;
 import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
@@ -18,7 +19,9 @@ import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.LaunchActivity;
 
 import app.exteraless.update.GithubUpdateController;
+import kotlin.Unit;
 import tw.nekomimi.nekogram.settings.BaseNekoSettingsActivity;
+import tw.nekomimi.nekogram.ui.BottomBuilder;
 import tw.nekomimi.nekogram.ui.cells.HeaderCell;
 
 /**
@@ -179,16 +182,31 @@ public class OpenExteraSettingsActivity extends BaseNekoSettingsActivity {
             activity.checkAppUpdate(true, null);
         } else if (position == autoUpdateRow && getParentActivity() instanceof LaunchActivity activity) {
             boolean enabled = !GithubUpdateController.isAutoCheckEnabled(activity);
-            GithubUpdateController.setAutoCheckEnabled(activity, enabled);
+            activity.setAppUpdateAutoCheckEnabled(enabled);
             ((TextCheckCell) view).setChecked(enabled);
-            if (enabled) {
-                activity.checkAppUpdate(false, null);
-            }
         } else if (position == exteralessLinkRow || position == exteradiveLinkRow) {
             getMessagesController().openByUserName(position == exteralessLinkRow ? "exteraless" : "exteradive", this, 1);
         } else if (position == iconAuthorRow) {
             getMessagesController().openByUserName("huecoder", this, 0);
         }
+    }
+
+    public static void addUpdateMenuItems(BottomBuilder builder, Activity parent) {
+        if (!(parent instanceof LaunchActivity activity)) {
+            return;
+        }
+        builder.addItem(getString(R.string.CheckUpdate), R.drawable.msg_search_solar, cell -> {
+            activity.checkAppUpdate(true, null);
+            return Unit.INSTANCE;
+        });
+        builder.addCheckItem(getString(R.string.OEUpdateAutoCheck), GithubUpdateController.isAutoCheckEnabled(activity), true,
+                (cell, enabled) -> {
+                    if (enabled) {
+                        builder.dismiss();
+                    }
+                    activity.setAppUpdateAutoCheckEnabled(enabled);
+                    return Unit.INSTANCE;
+                });
     }
 
     private class ListAdapter extends BaseListAdapter {
