@@ -14,6 +14,8 @@ import java.util.function.IntPredicate;
 
 import app.exteraless.components.QRCodeSheet;
 import app.exteraless.feed.ui.FeedActivity;
+import app.exteraless.plugins.menus.MenuInjector;
+import app.exteraless.plugins.ui.PluginsActivity;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BuildVars;
@@ -55,7 +57,6 @@ import tw.nekomimi.nekogram.settings.GhostModeActivity;
  * Резолвер пунктов главного меню: id из {@link MainMenuLayout} → иконка, подпись и действие.
  *
  * exteraGram: {@code com/exteragram/messenger/utils/chats/MainMenuHelper.java} (12.9.0, 819 строк).
- * Из {@code MenuContext} убран {@code pluginContextData}.
  */
 public final class MainMenuHelper {
 
@@ -63,8 +64,7 @@ public final class MainMenuHelper {
     }
 
     /**
-     * Контекст резолва. exteraGram: {@code MainMenuHelper.MenuContext} — record из четырёх полей,
-     * из них {@code pluginContextData} выброшен вместе с движком плагинов.
+     * Контекст резолва. Плагин получает свой контекст через MenuInjector.
      *
      * @param archiveClick своё действие для «Архива»: в списке чатов архив открывается
      *                     не новым фрагментом, а прокруткой
@@ -137,6 +137,9 @@ public final class MainMenuHelper {
         if (item == MainMenuItem.BOTS) {
             return addAttachMenuBotMenuItems(io, ctx);
         }
+        if (item == MainMenuItem.PLUGINS) {
+            return addPluginsMenuItem(io, ctx);
+        }
         final MenuItemInfo info = resolveMenuItem(id, ctx);
         if (info == null || info.onClick() == null) {
             return false;
@@ -146,6 +149,30 @@ public final class MainMenuHelper {
         return true;
     }
 
+
+    public static boolean addPluginsMenuItem(ItemOptions io, MenuContext ctx) {
+        MenuItemInfo info = resolveMenuItem(MainMenuItem.PLUGINS.getId(), ctx);
+        if (info == null) return false;
+        List<MenuItemInfo> entries = MenuInjector.mainMenuItems(ctx.currentAccount(), ctx.fragment());
+        if (entries.isEmpty()) {
+            io.add(info.iconRes(), info.text(), info.onClick());
+            return true;
+        }
+        ItemOptions submenu = io.makeSwipeback();
+        submenu.add(R.drawable.ic_ab_back, LocaleController.getString(R.string.Back), io::closeSwipeback);
+        submenu.addGap();
+        for (MenuItemInfo entry : entries) {
+            submenu.add(entry.iconRes(), entry.text(), () -> {
+                io.dismiss();
+                entry.onClick().run();
+            });
+        }
+        io.add(info.iconRes(), info.text(), () -> io.openSwipeback(submenu));
+        ActionBarMenuSubItem last = io.getLast();
+        if (last != null) last.setRightIcon(R.drawable.msg_arrowright);
+        bindLongClick(io, info.onClick());
+        return true;
+    }
 
     private static boolean addAttachMenuBotMenuItems(ItemOptions io, MenuContext ctx) {
         final List<AttachMenuBotInfo> bots = getAttachMenuBotItems(ctx);
@@ -183,6 +210,13 @@ public final class MainMenuHelper {
         }
         if (item == MainMenuItem.BOTS) {
             return resolveDrawerBotMenuItems(ctx);
+        }
+        if (item == MainMenuItem.PLUGINS) {
+            List<MenuItemInfo> items = new ArrayList<>();
+            MenuItemInfo info = resolveMenuItem(id, ctx);
+            if (info != null) items.add(info);
+            items.addAll(MenuInjector.mainMenuItems(ctx.currentAccount(), ctx.fragment()));
+            return items;
         }
         if (item == MainMenuItem.ARCHIVE && !hasArchivedChats(ctx.currentAccount())) {
             // Пустой архив в шторке не показывается.
@@ -259,6 +293,9 @@ public final class MainMenuHelper {
             case BROWSER:
                 return new MenuItemInfo(R.drawable.msg2_language, LocaleController.getString(R.string.BrowserSettingsTitle),
                         () -> openBrowserHomepage(fragment), null);
+            case PLUGINS:
+                return new MenuItemInfo(R.drawable.msg_plugins, LocaleController.getString(R.string.OpenExteraPlugins),
+                        () -> fragment.presentFragment(new PluginsActivity()), null);
             case QR:
                 return new MenuItemInfo(R.drawable.msg_qrcode, LocaleController.getString(R.string.AuthAnotherClient),
                         () -> openQrScanner(fragment), null);
@@ -401,6 +438,7 @@ public final class MainMenuHelper {
             case FEED -> new MenuItemInfo(R.drawable.ic_feed, LocaleController.getString(R.string.Feed), null, null);
             case SETTINGS -> new MenuItemInfo(R.drawable.msg_settings, LocaleController.getString(R.string.Settings), null, null);
             case BROWSER -> new MenuItemInfo(R.drawable.msg2_language, LocaleController.getString(R.string.BrowserSettingsTitle), null, null);
+            case PLUGINS -> new MenuItemInfo(R.drawable.msg_plugins, LocaleController.getString(R.string.OpenExteraPlugins), null, null);
             case QR -> new MenuItemInfo(R.drawable.msg_qrcode, LocaleController.getString(R.string.AuthAnotherClient), null, null);
             case GHOST_MODE -> new MenuItemInfo(R.drawable.ayu_ghost, ghostModeTitle(), null, null);
             case RECENT_CHATS -> new MenuItemInfo(R.drawable.menu_recent, LocaleController.getString(R.string.RecentChats), null, null);

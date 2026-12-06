@@ -51,6 +51,8 @@ public class UItem extends AdapterWithDiffUtils.Item implements Cloneable {
     public int spanCount = MAX_SPAN_COUNT;
     public int parentSpanCount;
 
+    /** Settings row model used by the plugin SDK. */
+    public app.exteraless.plugins.models.SettingItem settingItem;
 
     public boolean include;
     public long dialogId;

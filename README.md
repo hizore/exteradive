@@ -30,8 +30,12 @@ https://my.telegram.org (API development tools) — значение по умо
 
 - JDK **21** (Temurin/OpenJDK).
 - Android SDK с `compileSdk 37` (minor 2), `buildTools 36.0.0`,
-  `ndk 27.2.12479018`.
+  `ndk 27.2.12479018` и `cmake 3.22.1`.
 - Запускать Gradle через wrapper (`gradle/wrapper/gradle-wrapper.jar`).
+- Python **3.11** с `Cython==3.0.11`. При необходимости укажите путь к
+  интерпретатору в `CHAQUOPY_BUILD_PYTHON` (окружение или `local.properties`).
+  Библиотеки движка и Java-обработчик прокси собираются из закреплённого подмодуля:
+  `git submodule update --init TMessagesProj/chaquopy`.
 - `local.properties` в корне со строками:
   ```
   sdk.dir=F:\\AndroidSdk
@@ -54,13 +58,17 @@ https://my.telegram.org (API development tools) — значение по умо
 .\Tools\build-release-apks.ps1
 ```
 
-Один запуск Gradle компилирует код и обрабатывает ресурсы сразу для двух ABI. Скрипт проверяет подпись DiveLite, пакет, версию, ABI, строковые ресурсы и совпадение DEX, затем обновляет файлы в `APK/`.
+Скрипт запускает Gradle отдельно для `arm64-v8a` и `armeabi-v7a`, чтобы в каждый APK
+попал Python-движок нужной архитектуры. Проверяет подпись DiveLite, пакет, версию,
+ABI, библиотеки Python, строковые ресурсы и совпадение DEX. Сохраняет файлы с
+версией в имени в уже существующем каталоге `APK/`, ничего не перезаписывая.
+Ключ `-AssetNames` сохраняет имена для GitHub Releases; скрипт не публикует файлы.
 Для контрольной сборки одного ABI без публикации:
 
 ```powershell
 $env:NATIVE_TARGET = "arm64-v8a"
 java -cp "gradle\wrapper\gradle-wrapper.jar" org.gradle.wrapper.GradleWrapperMain `
-  "-Dorg.gradle.jvmargs=-Xmx3500m -XX:MaxMetaspaceSize=768m" :TMessagesProj:assembleRelease
+  "-Dorg.gradle.jvmargs=-Xmx3500m -XX:MaxMetaspaceSize=768m" --no-configuration-cache :TMessagesProj:assembleRelease
 
 # отдельный ABI:
 $env:NATIVE_TARGET = "armeabi-v7a"  # повторить команду выше
@@ -70,7 +78,15 @@ $env:NATIVE_TARGET = "armeabi-v7a"  # повторить команду выше
 
 `build.gradle` поддерживает локальные env-переменные: `BUILD_TIMESTAMP`,
 `COMMIT_ID`, `KEYSTORE_PASS`, `ALIAS_NAME`, `ALIAS_PASS`, `TELEGRAM_APP_ID`,
-`TELEGRAM_APP_HASH`, `MAPS_API_KEY`, `GLYPH_API_KEY`.
+  `TELEGRAM_APP_HASH`, `MAPS_API_KEY`, `GLYPH_API_KEY`.
+
+## Плагины
+
+Движок Python по умолчанию выключен. Включить его можно в **Настройки → exteradive → Плагины**.
+Файлы `.plugin`, `.elyx` и `.eaf` можно открыть в чате, в файловом менеджере
+или выбрать через «Установить из файла».
+Установка и разрешения подтверждаются вручную. Безопасный режим запускает
+приложение без загрузки плагинов.
 
 ## Pill Stack
 

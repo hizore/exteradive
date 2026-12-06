@@ -27,6 +27,7 @@ import app.exteraless.pillstack.pills.weather.WeatherSettingsActivity;
 import app.exteraless.settings.OpenExteraCloudActivity;
 import app.exteraless.settings.OpenExteraGlyphActivity;
 import app.exteraless.pillstack.PillStackSettingsActivity;
+import app.exteraless.plugins.ui.PluginsActivity;
 import app.exteraless.settings.OpenExteraAppNavigationActivity;
 import app.exteraless.settings.OpenExteraAppearanceActivity;
 import app.exteraless.settings.OpenExteraAyuMomentsActivity;
@@ -249,6 +250,9 @@ public class SettingsHelper {
                     break;
                 case "chats":
                     fragment = neko_fragment = new OpenExteraChatsActivity();
+                    break;
+                case "plugins":
+                    fragment = new PluginsActivity();
                     break;
                 case "menus":
                     fragment = neko_fragment = new OpenExteraChatsActivity(OpenExteraChatsActivity.SCREEN_MENUS);

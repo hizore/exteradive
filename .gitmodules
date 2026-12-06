@@ -84,3 +84,6 @@
 [submodule "TMessagesProj/jni/mtproto-engine"]
 	path = TMessagesProj/jni/mtproto-engine
 	url = https://github.com/TelegramMessenger/mtproto-engine.git
+[submodule "TMessagesProj/chaquopy"]
+	path = TMessagesProj/chaquopy
+	url = https://github.com/exteraless/chaquopy.git

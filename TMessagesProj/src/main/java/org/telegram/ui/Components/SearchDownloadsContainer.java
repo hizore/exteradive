@@ -148,6 +148,7 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
                         MediaController.getInstance().playMessage(message);
                         return;
                     }
+                    if (app.exteraless.plugins.PluginInstallHelper.handleMessageTap(parentActivity, message)) return;
                     boolean openInPhotoViewer = message.canPreviewDocument();
                     if (!openInPhotoViewer) {
                         boolean noforwards = message.messageOwner != null && message.messageOwner.noforwards;

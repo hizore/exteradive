@@ -368,6 +368,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -524,7 +525,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private ActionBarMenuItem videoCallItem;
     private ActionBarMenuItem editItem;
     private ActionBarMenuItem otherItem;
-    // exteraless plugins: подменю PROFILE_ACTION_MENU в меню «⋮».
+    private app.exteraless.plugins.menus.MenuInjector.SwipeBackMenu pluginsMenu;
     private ActionBarMenuItem searchItem;
     private ActionBarMenuSubItem editColorItem;
     private ActionBarMenuSubItem linkItem;
@@ -9682,6 +9683,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @SuppressWarnings("unchecked")
     @Override
     public void didReceivedNotification(int id, int account, final Object... args) {
+        if (id == NotificationCenter.pluginMenuItemsUpdated) {
+            if (pluginsMenu != null) pluginsMenu.refresh();
+            else attachPluginMenu();
+            return;
+        }
         if (id == NotificationCenter.uploadStoryEnd || id == NotificationCenter.chatWasBoostedByUser) {
             checkCanSendStoryForPosting();
         } else if (id == NotificationCenter.DiveGramBadgesChanged) {
@@ -13215,8 +13221,28 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
 
 
+        attachPluginMenu();
         updateHeaderItems(animated);
         updateStoriesViewBounds(false);
+    }
+
+    private void attachPluginMenu() {
+        if (otherItem == null || !app.exteraless.plugins.PluginsController.getInstance().isEngineEnabled()) return;
+        Map<String, Object> context = new HashMap<>();
+        context.put("account", currentAccount);
+        context.put("dialog_id", getDialogId());
+        context.put("fragment", this);
+        context.put("context", getParentActivity());
+        if (userId != 0) {
+            context.put("user", getMessagesController().getUser(userId));
+            context.put("userId", userId);
+        }
+        if (chatId != 0) {
+            context.put("chat", getMessagesController().getChat(chatId));
+            context.put("chatId", chatId);
+        }
+        pluginsMenu = app.exteraless.plugins.menus.MenuInjector.attachSwipeBackMenu(otherItem,
+                app.exteraless.plugins.MenuItemRecord.MenuType.PROFILE_ACTION_MENU, context, resourcesProvider, pluginsMenu);
     }
 
     private void createGhostModeExclusionItem(long chatId) {

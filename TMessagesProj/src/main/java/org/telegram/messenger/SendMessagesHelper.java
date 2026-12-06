@@ -4545,7 +4545,12 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
 
     public void sendMessage(SendMessageParams originalParams) {
         // exteraless plugins: исходящее сообщение через on_send_message_hook (CANCEL = не отправлять)
-        final SendMessageParams sendMessageParams = originalParams;
+        app.exteraless.plugins.PluginsController plugins = app.exteraless.plugins.PluginsController.getInstance();
+        app.exteraless.plugins.HookResult hook = plugins.hasSendMessageHooks()
+                ? plugins.executeOnSendMessageHook(currentAccount, originalParams) : app.exteraless.plugins.HookResult.DEFAULT;
+        if (hook.isCancel()) return;
+        SendMessageParams replacement = hook.replacement(SendMessageParams.class);
+        final SendMessageParams sendMessageParams = replacement != null ? replacement : originalParams;
         app.exteraless.chats.DeletedReplyQuote.rewrite(currentAccount, sendMessageParams);
         // exteradive (dive://emoji): если в тексте есть премиум-эмодзи, они
         // заменяются ссылкой целиком, поэтому правим не только сущности,

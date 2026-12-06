@@ -25,6 +25,11 @@ import app.exteraless.components.ActionRow;
 import app.exteraless.components.MessageDetailsPopupWrapper;
 import app.exteraless.appearance.GlassMenuHelper;
 import app.exteraless.appearance.SnapshotFrostDrawable;
+import app.exteraless.plugins.MenuItemRecord;
+import app.exteraless.plugins.PluginInstallHelper;
+import app.exteraless.plugins.PluginsController;
+import app.exteraless.plugins.menus.MenuInjector;
+import app.exteraless.plugins.ui.PluginsActivity;
 
 import org.telegram.utils.wallpaper.drawable.MotionBackgroundDrawable;
 import static org.telegram.messenger.AndroidUtilities.dp;
@@ -607,6 +612,7 @@ public class ChatActivity extends BaseFragment implements
     private ActionBarMenu.LazyItem attachItem;
     private ActionBarMenuItem.Item savedChatsItem, savedChatsGap;
     private ActionBarMenuItem headerItem;
+    private MenuInjector.SwipeBackMenu pluginsMenu;
     protected ActionBarMenuItem searchItem;
     protected ActionBarMenuItem topicCreateItem;
     private ActionBarMenuItem topicsPanelItem;
@@ -3892,6 +3898,7 @@ public class ChatActivity extends BaseFragment implements
 
         getNotificationCenter().removeObserver(this, NotificationCenter.closeChats);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.pluginMenuItemsUpdated);
+        MenuInjector.releaseMessageMenu(this);
 
         if (chatMode == 0 && AndroidUtilities.isTablet()) {
             getNotificationCenter().postNotificationName(NotificationCenter.openedChatChanged, dialog_id, getTopicId(), true);
@@ -5247,6 +5254,7 @@ public class ChatActivity extends BaseFragment implements
             closeTopicItem = headerItem.lazilyAddSubItem(topic_close, R.drawable.msg_topic_close, LocaleController.getString(R.string.CloseTopic));
             closeTopicItem.setVisibility(currentChat != null && ChatObject.canManageTopic(currentAccount, currentChat, forumTopic) && forumTopic != null && !forumTopic.closed ? View.VISIBLE : View.GONE);
         }
+        attachPluginMenu();
         menu.setVisibility(inMenuMode ? View.GONE : View.VISIBLE);
 
         updateTitle(false);
@@ -23500,6 +23508,11 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void didReceivedNotification(int id, int account, final Object... args) {
+        if (id == NotificationCenter.pluginMenuItemsUpdated) {
+            if (pluginsMenu != null) pluginsMenu.refresh();
+            else attachPluginMenu();
+            return;
+        }
         if (id == NotificationCenter.DiveGramBadgesChanged) {
             // exteradive (DiveGram): конфиг бейджей пришёл с сервера - пересчитываем
             // заголовок, чтобы кнопка отобразилась в шапке чата.
@@ -35032,7 +35045,7 @@ public class ChatActivity extends BaseFragment implements
             final boolean isReactionsAvailableFinal = !suggestEdit && isReactionsAvailable;
 
             int flags = 0;
-            if (isReactionsViewAvailable || showMessageSeen || showSponsorInfo || options.contains(OPTION_REPLY) || options.contains(OPTION_COPY) || options.contains(OPTION_COPY_PHOTO) || options.contains(OPTION_FORWARD) || options.contains(nkbtn_translate) || options.contains(nkbtn_detail)) {
+            if (isReactionsViewAvailable || showMessageSeen || showSponsorInfo || options.contains(OPTION_REPLY) || options.contains(OPTION_COPY) || options.contains(OPTION_COPY_PHOTO) || options.contains(OPTION_FORWARD) || options.contains(nkbtn_translate) || options.contains(nkbtn_detail) || options.contains(MenuInjector.MESSAGE_PLUGINS_OPTION)) {
                 flags |= ActionBarPopupWindow.ActionBarPopupWindowLayout.FLAG_USE_SWIPEBACK;
             }
 
@@ -36111,6 +36124,17 @@ public class ChatActivity extends BaseFragment implements
                         int swipeBackIndex = popupLayout.addViewToSwipeBack(forwardPopupWrapper.windowLayout);
                         cell.setOnLongClickListener(view -> {
                             popupLayout.getSwipeBack().openForeground(swipeBackIndex);
+                            return true;
+                        });
+                    }
+                    if (option == MenuInjector.MESSAGE_PLUGINS_OPTION) {
+                        int index = popupLayout.addViewToSwipeBack(MenuInjector.createMessagePluginsMenu(
+                                popupLayout.getSwipeBack(), this::closeMenu, getResourceProvider()));
+                        cell.setRightIcon(R.drawable.msg_arrowright);
+                        cell.setOnClickListener(view -> popupLayout.getSwipeBack().openForeground(index));
+                        cell.setOnLongClickListener(view -> {
+                            closeMenu();
+                            presentFragment(new PluginsActivity());
                             return true;
                         });
                     }
@@ -38085,6 +38109,7 @@ public class ChatActivity extends BaseFragment implements
         if (selectedObject == null || getParentActivity() == null) {
             return;
         }
+        if (MenuInjector.handleMessageMenuOption(option)) return;
         if (option == oebtn_ask_ai) {
             MessageObject target = selectedObject;
             String content = getMessageContent(target);
@@ -45998,6 +46023,13 @@ public class ChatActivity extends BaseFragment implements
                     !(TLKeyboardHelper.isType(button, TL_keyboard.TL_inlineButtonTypeCopy.class))) {
                 return;
             }
+            if (buttonTypeUrl != null) {
+                ForwardSourceNavigator source = ForwardSourceNavigator.forRichButton(ChatActivity.this, cell.getMessageObject(), button);
+                if (source != null) {
+                    source.open(makeProgressForBotButton(cell, buttonTypeUrl.url));
+                    return;
+                }
+            }
             chatActivityEnterView.didPressedBotButton(button, cell.getMessageObject(), cell.getMessageObject(), makeProgressForBotButton(cell, buttonTypeUrl != null ? buttonTypeUrl.url : null));
         }
 
@@ -46272,6 +46304,7 @@ public class ChatActivity extends BaseFragment implements
                 ArrayList<CharSequence> items = new ArrayList<>();
                 final ArrayList<Integer> options = new ArrayList<>();
                 fillMessageMenu(messageObject, icons, items, options);
+                MenuInjector.expandMessagePluginsOption(icons, items, options);
                 menu.setupMessageOptions(ChatActivity.this, icons, items, options, ChatActivity.this::processSelectedOption);
                 menu.setOnDismissListener(() -> {
                     selectedObject = null;
@@ -46576,6 +46609,7 @@ public class ChatActivity extends BaseFragment implements
             ArrayList<CharSequence> items = new ArrayList<>();
             final ArrayList<Integer> options = new ArrayList<>();
             fillMessageMenu(messageObject, icons, items, options);
+            MenuInjector.expandMessagePluginsOption(icons, items, options);
             menu.setupMessageOptions(ChatActivity.this, icons, items, options, ChatActivity.this::processSelectedOption);
             menu.setOnDismissListener(() -> {
                 selectedObject = null;
@@ -47355,6 +47389,7 @@ public class ChatActivity extends BaseFragment implements
                     };
 
                     boolean handled = false;
+                    if (PluginInstallHelper.handleMessageTap(getParentActivity(), message)) return;
                     if (MessageObject.canPreviewDocument(media.document)) {
                         PhotoViewer.getInstance().setParentActivity(ChatActivity.this, themeDelegate);
                         PhotoViewer.getInstance().openPhoto(message, ChatActivity.this, message.type != 0 ? dialog_id : 0, message.type != 0 ? mergeDialogId : 0, message.type != 0 ? getTopicId() : 0, photoViewerProvider);
@@ -47711,6 +47746,7 @@ public class ChatActivity extends BaseFragment implements
                 } else if (message.getDocumentName().toLowerCase().endsWith(app.exteraless.backup.EtgBackup.EXTENSION)) {
                     app.exteraless.backup.EtgBackupUi.confirmImport(ChatActivity.this, locFile);
                 } else {
+                    if (PluginInstallHelper.handleMessageTap(getParentActivity(), message)) return;
                     boolean handled = false;
                     if (message.canPreviewDocument()) {
                         PhotoViewer.getInstance().setParentActivity(ChatActivity.this, themeDelegate);
@@ -52276,6 +52312,22 @@ public class ChatActivity extends BaseFragment implements
         return -1;
     }
 
+    private void attachPluginMenu() {
+        if (headerItem == null || chatMode != MODE_DEFAULT || !PluginsController.getInstance().isEngineEnabled()) return;
+        Map<String, Object> context = new HashMap<>();
+        context.put("account", currentAccount);
+        context.put("dialog_id", dialog_id);
+        context.put("fragment", this);
+        context.put("context", getParentActivity());
+        context.put("chat", currentChat);
+        context.put("user", currentUser);
+        context.put("encryptedChat", currentEncryptedChat);
+        if (currentChat != null) context.put("chatId", currentChat.id);
+        if (currentUser != null) context.put("userId", currentUser.id);
+        pluginsMenu = MenuInjector.attachSwipeBackMenu(headerItem, MenuItemRecord.MenuType.CHAT_ACTION_MENU,
+                context, themeDelegate, pluginsMenu);
+    }
+
     public void fillMessageMenu(
         MessageObject primaryMessage,
 
@@ -53381,6 +53433,7 @@ public class ChatActivity extends BaseFragment implements
             options.add(oebtn_ask_ai);
             icons.add(R.drawable.msg_discussion);
         }
+        MenuInjector.fillMessageMenu(this, message, currentChat, currentUser, currentEncryptedChat, dialog_id, currentAccount, icons, items, options);
         if (isFeedSearch()) {
             FeedMessageUtils.filterAllowedOptions(items, options, icons);
         }

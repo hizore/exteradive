@@ -4368,9 +4368,12 @@ public class AndroidUtilities {
             f = new File(message.messageOwner.attachPath);
         }
         if (f == null || f != null && !f.exists()) {
-            f = FileLoader.getInstance(UserConfig.selectedAccount).getPathToMessage(message.messageOwner);
+            f = FileLoader.getInstance(message.currentAccount).getPathToMessage(message.messageOwner);
         }
         if (f != null && f.exists()) {
+            if (app.exteraless.plugins.PluginInstallHelper.handleFileTap(activity, message.getDocumentName(), f)
+                    || app.exteraless.plugins.files.FilesControllerJava.dispatchOpenFile(f, message.getDocumentName(), document.mime_type,
+                    message, activity, parentFragment, message.currentAccount)) return;
             if (parentFragment != null && f.getName().toLowerCase().endsWith("attheme")) {
                 Theme.ThemeInfo themeInfo = Theme.applyThemeFile(f, message.getDocumentName(), null, true);
                 if (themeInfo != null) {
@@ -4446,6 +4449,7 @@ public class AndroidUtilities {
 
     public static boolean openForView(File f, String fileName, String mimeType, final Activity activity, Theme.ResourcesProvider resourcesProvider, boolean restrict) {
         if (f != null && f.exists()) {
+            if (!restrict && app.exteraless.plugins.PluginInstallHelper.handleFileTap(activity, fileName, f)) return true;
             String realMimeType = null;
             Intent intent = new Intent(Intent.ACTION_VIEW);
             intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -4504,6 +4508,11 @@ public class AndroidUtilities {
             f = FileLoader.getInstance(message.currentAccount).getPathToMessage(message.messageOwner);
         }
         String mimeType = message.type == MessageObject.TYPE_FILE || message.type == MessageObject.TYPE_TEXT ? message.getMimeType() : null;
+        if (!restrict && f != null && f.isFile()) {
+            if (app.exteraless.plugins.PluginInstallHelper.handleFileTap(activity, message.getDocumentName(), f)
+                    || app.exteraless.plugins.files.FilesControllerJava.dispatchOpenFile(f, message.getFileName(), mimeType,
+                    message, activity, null, message.currentAccount)) return true;
+        }
         return openForView(f, message.getFileName(), mimeType, activity, resourcesProvider, restrict);
     }
 

@@ -661,6 +661,8 @@ public abstract class BaseFragment {
     @CallSuper
     public void onFragmentDestroy() {
         org.telegram.ui.Wallet.WalletPluginFreeze.leave(this);
+        app.exteraless.plugins.PluginViewProxies.release(fragmentView);
+        app.exteraless.plugins.PluginViewProxies.release(actionBar);
         getConnectionsManager().cancelRequestsForGuid(classGuid);
         getMessagesStorage().cancelTasksForGuid(classGuid);
         isFinished = true;

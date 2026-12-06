@@ -14333,7 +14333,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
         }
 
-        // exteraless plugins: пункты плагинов (MAIN_MENU) в конце меню «⋮».
+        app.exteraless.plugins.menus.MenuInjector.appendMainMenuItems(io, currentAccount, this);
         trimTrailingMenuGap(io);
 
         io.show();

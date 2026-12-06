@@ -463,7 +463,15 @@ public class ConnectionsManager extends BaseController {
         // --- Ghost Mode ---
 
         // --- exteraless plugins: pre_request_hook (CANCEL = запрос не уходит) ---
+        app.exteraless.plugins.PluginsController plugins = app.exteraless.plugins.PluginsController.getInstance();
         TLObject pluginRequest = object;
+        if (plugins.hasAnyRequestHooks()) {
+            app.exteraless.plugins.HookResult hook = plugins.executePreRequestHook(currentAccount,
+                    app.exteraless.plugins.PluginsController.hookName(object), object);
+            if (hook.isCancel()) return;
+            TLObject replacement = hook.replacement(TLObject.class);
+            if (replacement != null) pluginRequest = replacement;
+        }
         // --- exteraless plugins ---
 
         try {
@@ -533,11 +541,27 @@ public class ConnectionsManager extends BaseController {
                     final TLRPC.TL_error finalError = error;
                     Utilities.stageQueue.postRunnable(() -> {
                         TLObject pluginResponse = finalResponse;
+                        TLRPC.TL_error pluginError = finalError;
                         // exteraless plugins: post_request_hook
+                        if (plugins.hasAnyRequestHooks()) {
+                            app.exteraless.plugins.HookResult hook = plugins.executePostRequestHook(currentAccount,
+                                    app.exteraless.plugins.PluginsController.hookName(normalizedObject), finalResponse, finalError);
+                            if (hook.isCancel()) {
+                                if (onComplete == null && onCompleteTimestamp == null && finalResponse instanceof TLRPC.Updates) {
+                                    KeepAliveJob.finishJob();
+                                }
+                                if (finalResponse != null) finalResponse.freeResources();
+                                return;
+                            }
+                            TLObject replacement = hook.replacement(TLObject.class);
+                            if (replacement != null) pluginResponse = replacement;
+                            TLRPC.TL_error errorReplacement = hook.errorReplacement(TLRPC.TL_error.class);
+                            if (errorReplacement != null) pluginError = errorReplacement;
+                        }
                         if (onComplete != null) {
-                            onComplete.run(pluginResponse, finalError);
+                            onComplete.run(pluginResponse, pluginError);
                         } else if (onCompleteTimestamp != null) {
-                            onCompleteTimestamp.run(pluginResponse, finalError, timestamp);
+                            onCompleteTimestamp.run(pluginResponse, pluginError, timestamp);
                         } else if (pluginResponse instanceof TLRPC.Updates) {
                             KeepAliveJob.finishJob();
                             AccountInstance.getInstance(currentAccount).getMessagesController().processUpdates((TLRPC.Updates) pluginResponse, false);

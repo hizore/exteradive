@@ -1,10 +1,12 @@
-import com.android.build.api.variant.FilterConfiguration
-
+import java.nio.file.Files
 import java.nio.file.Paths
+import java.nio.file.StandardCopyOption
+import org.gradle.api.artifacts.FileCollectionDependency
 import org.gradle.internal.os.OperatingSystem
 
 plugins {
     id 'com.android.application'
+    id 'com.chaquo.python'
     id 'com.google.gms.google-services'
     id 'org.telegram.build-plugin'
     id 'org.telegram.build-app-plugin'
@@ -27,7 +29,7 @@ def buildTimestamp = System.getenv('BUILD_TIMESTAMP') ?: '0'
 def commitId = System.getenv('COMMIT_ID')
 def shortCommit = commitId?.take(7) ?: ''
 def verName = "${APP_VERSION_NAME}${shortCommit ? "-${shortCommit}" : ''}"
-def verCode = 1296
+def verCode = 1297
 
 def officialVer = APP_VERSION_NAME
 def officialCode = APP_VERSION_CODE
@@ -57,7 +59,14 @@ alias = alias ?: System.getenv('ALIAS_NAME')
 pwd = pwd ?: System.getenv('ALIAS_PASS')
 
 def nativeTarget = System.getenv('NATIVE_TARGET') ?: ''
-def splitApks = nativeTarget == 'split'
+def supportedAbis = ['arm64-v8a', 'armeabi-v7a']
+if (!(nativeTarget in ['', 'universal'] + supportedAbis)) {
+    throw new GradleException("Unsupported NATIVE_TARGET '$nativeTarget'. Use Tools/build-release-apks.ps1 for the two ABI-specific APKs.")
+}
+def targetAbis = nativeTarget.isBlank() || nativeTarget == 'universal' ? supportedAbis : [nativeTarget]
+def chaquopyPythonVersion = '3.11' // last version that supports both ARM ABIs
+def chaquopyBuildPython = properties?.getProperty('CHAQUOPY_BUILD_PYTHON') ?: System.getenv('CHAQUOPY_BUILD_PYTHON')
+def pythonCommand = chaquopyBuildPython ? [chaquopyBuildPython] : OperatingSystem.current().windows ? ['py', '-3.11'] : ['python3.11']
 
 // Этот форк не собирает libtwidget и клиентскую часть JNI для HTML-виджетов.
 def widgetEngineEnabled = false
@@ -75,20 +84,8 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
-        }
-    }
-
-    // Let Gradle share compilation, shrinking and resource linking between ABI APKs.
-    def targetAbis = nativeTarget.isBlank() || nativeTarget == 'universal' || splitApks
-            ? ['arm64-v8a', 'armeabi-v7a'] : [nativeTarget]
-    splits {
-        abi {
-            enable = splitApks
-            if (splitApks) {
-                reset()
-                include(*targetAbis)
-                universalApk = false
-            }
+            // Keep the JNI bridge byte-for-byte verifiable in the release APK.
+            keepDebugSymbols.add('**/libchaquopy_java.so')
         }
     }
 
@@ -101,10 +98,10 @@ android {
         versionName verName
         versionCode verCode
 
-        if (!splitApks) {
-            ndk {
-                abiFilters(*targetAbis)
-            }
+        // Chaquopy packages Python assets by ABI based on these filters. AGP APK splits
+        // cannot be combined with them; the release script builds each ABI separately.
+        ndk {
+            abiFilters(*targetAbis)
         }
 
         // obtain your own keys at https://core.telegram.org/api/obtaining_api_id
@@ -248,16 +245,116 @@ android {
     namespace = 'org.telegram.messenger'
 }
 
+chaquopy {
+    defaultConfig {
+        version = chaquopyPythonVersion
+        buildPython(*pythonCommand)
+        pip {
+            install 'beautifulsoup4'
+            install 'debugpy'
+            install 'lxml'
+            install 'packaging'
+            install 'pillow'
+            install 'requests'
+            install 'PyYAML'
+        }
+    }
+}
+
 androidComponents {
     onVariants(selector().all()) { variant ->
         variant.outputs.forEach { output ->
             if (variant.buildType == 'release') {
-                def abi = output.filters.find { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
-                output.outputFileName.set("exteradive-${abi ?: (nativeTarget.isBlank() ? 'universal' : nativeTarget)}.apk")
+                output.outputFileName.set("exteradive-${nativeTarget.isBlank() ? 'universal' : nativeTarget}.apk")
             } else {
                 output.outputFileName.set(output.outputFileName.get()
                     .replace('TMessagesProj', "exteradive-v${verName}(${verCode})")
                     .replace('-staging', ''))
+            }
+        }
+    }
+}
+
+// Use the pinned exteraless runtime (Java bridge guards and proxy lifecycle), never
+// silently substitute the stock binaries from the Gradle dependency.
+def runtimeSource = file('chaquopy/product/runtime')
+def runtimeBuilder = rootProject.file('Tools/build-chaquopy-runtime.py')
+def runtimeOut = layout.buildDirectory.dir('chaquopy/runtime')
+
+// This revision also patches PyInvocationHandler. In Chaquopy 17 the plugin
+// adds its runtime JAR as the only file dependency on api at this point.
+def proxyHandler = new File(runtimeSource, 'src/main/java/com/chaquo/python/PyInvocationHandler.java')
+if (!proxyHandler.isFile()) {
+    throw new GradleException('Missing patched Chaquopy sources; run git submodule update --init TMessagesProj/chaquopy')
+}
+def runtimeJars = configurations.api.dependencies.withType(FileCollectionDependency).toList()
+if (runtimeJars.size() != 1) throw new GradleException('Expected one Chaquopy Java runtime file dependency')
+def stockRuntimeJar = runtimeJars.first()
+configurations.api.dependencies.remove(stockRuntimeJar)
+def compileRuntimeProxy = tasks.register('compileChaquopyRuntimeProxy', JavaCompile) {
+    source = files(proxyHandler)
+    classpath = stockRuntimeJar.files
+    options.release.set(8)
+    destinationDirectory.set(layout.buildDirectory.dir('chaquopy/java-classes'))
+}
+def patchedRuntimeJar = tasks.register('packageChaquopyRuntimeJava', Jar) {
+    archiveFileName.set('chaquopy_java-patched.jar')
+    destinationDirectory.set(runtimeOut.map { it.dir('java') })
+    from(compileRuntimeProxy.flatMap { it.destinationDirectory })
+    from(providers.provider {
+        def jar = stockRuntimeJar.files.singleFile
+        if (jar.name != 'chaquopy_java-17.0.0.jar') throw new GradleException("Unexpected Chaquopy Java runtime: $jar")
+        zipTree(jar)
+    }) {
+        exclude 'com/chaquo/python/PyInvocationHandler.class', 'META-INF/MANIFEST.MF'
+    }
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+def pythonTarget = com.chaquo.python.internal.Common.PYTHON_VERSIONS.find { it.key.startsWith("${chaquopyPythonVersion}.") }
+def cmakeName = OperatingSystem.current().windows ? 'cmake.exe' : 'cmake'
+def sdk = androidComponents.sdkComponents
+def runtimeTasks = targetAbis.collect { String abi ->
+    def target = configurations.detachedConfiguration(dependencies.create(
+            "com.chaquo.python:target:${pythonTarget.key}-${pythonTarget.value}:${abi}@zip"))
+    def out = runtimeOut.map { it.dir(abi) }
+    tasks.register("buildChaquopyRuntime${abi.split(/[-_]/)*.capitalize().join()}", Exec) {
+        inputs.file(runtimeBuilder).withPathSensitivity(PathSensitivity.RELATIVE)
+        inputs.files(fileTree(runtimeSource) {
+            include 'CMakeLists.txt', 'src/main/c/**', 'src/main/python/**'
+        }).withPathSensitivity(PathSensitivity.RELATIVE)
+        inputs.files(target).withPathSensitivity(PathSensitivity.NAME_ONLY)
+        inputs.property('abi', abi)
+        inputs.property('pythonCommand', pythonCommand)
+        inputs.property('ndkVersion', providers.provider { android.ndkVersion })
+        outputs.dir(out)
+        commandLine(pythonCommand + [runtimeBuilder.path])
+        doFirst {
+            if (!new File(runtimeSource, 'CMakeLists.txt').isFile()) {
+                throw new GradleException('Missing patched Chaquopy sources; run git submodule update --init TMessagesProj/chaquopy')
+            }
+            args '--source', runtimeSource.absolutePath, '--abi', abi, '--target', target.singleFile.path,
+                    '--ndk', sdk.ndkDirectory.get().asFile.path, '--cmake', sdk.sdkDirectory.get().file("cmake/3.22.1/bin/$cmakeName").asFile.path,
+                    '--out', out.get().asFile.path
+        }
+    }
+}
+
+afterEvaluate {
+    // Register after Chaquopy's afterEvaluate callback, so this runs after its
+    // copy actions and before the downstream asset-hash/merge tasks.
+    tasks.configureEach { task ->
+        def misc = task.name ==~ /generate\w+PythonMiscAssets/
+        if (!misc && !(task.name ==~ /generate\w+PythonJniLibs/)) return
+        task.inputs.files(runtimeTasks).withPathSensitivity(PathSensitivity.RELATIVE)
+        task.doLast {
+            def name = misc ? 'chaquopy.so' : 'libchaquopy_java.so'
+            targetAbis.each { String abi ->
+                def relative = misc ? "chaquopy/bootstrap-native/$abi/java/$name" : "$abi/$name"
+                def packaged = task.outputDir.get().file(relative).asFile
+                if (!packaged.isFile()) throw new GradleException("Missing Chaquopy packaging slot: $packaged")
+                Files.copy(runtimeOut.get().file("$abi/$name").asFile.toPath(), packaged.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
         }
     }
@@ -270,6 +367,8 @@ configurations.configureEach {
 }
 
 dependencies {
+    api files(patchedRuntimeJar.flatMap { it.archiveFile }).builtBy(patchedRuntimeJar)
+
     // official
     implementation 'androidx.core:core-ktx:1.19.0'
     implementation 'androidx.collection:collection:1.4.2'

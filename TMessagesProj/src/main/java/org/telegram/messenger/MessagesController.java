@@ -16898,7 +16898,13 @@ public class MessagesController extends BaseController implements NotificationCe
 
     // must be run from Utilities.stageQueue
     public void processUpdates(final TLRPC.Updates originalUpdates, boolean fromQueue) {
-        processUpdatesInternal(originalUpdates, fromQueue);
+        app.exteraless.plugins.PluginsController plugins = app.exteraless.plugins.PluginsController.getInstance();
+        app.exteraless.plugins.HookResult hook = plugins.hasAnyUpdatesContainerHooks()
+                ? plugins.executeOnUpdatesHook(currentAccount, app.exteraless.plugins.PluginsController.hookName(originalUpdates), originalUpdates)
+                : app.exteraless.plugins.HookResult.DEFAULT;
+        if (hook.isCancel()) return;
+        TLRPC.Updates replacement = hook.replacement(TLRPC.Updates.class);
+        processUpdatesInternal(replacement != null ? replacement : originalUpdates, fromQueue);
     }
 
     private void processUpdatesInternal(final TLRPC.Updates updates, boolean fromQueue) {
@@ -17473,6 +17479,25 @@ public class MessagesController extends BaseController implements NotificationCe
         // Список принадлежит вызывающему (res.other_updates, updates.updates) и в
         // некоторых ветках обрабатывается повторно, поэтому фильтруем в копию,
         // а не мутируем чужое.
+        app.exteraless.plugins.PluginsController plugins = app.exteraless.plugins.PluginsController.getInstance();
+        if (plugins.hasAnyUpdateHooks()) {
+            ArrayList<TLRPC.Update> allowed = null;
+            for (int i = 0; i < updates.size(); i++) {
+                TLRPC.Update update = updates.get(i);
+                app.exteraless.plugins.HookResult hook = plugins.executeOnUpdateHook(currentAccount,
+                        app.exteraless.plugins.PluginsController.hookName(update), update);
+                TLRPC.Update replacement = hook.replacement(TLRPC.Update.class);
+                if (allowed == null && (hook.isCancel() || replacement != null && replacement != update)) {
+                    allowed = new ArrayList<>(updates.size());
+                    allowed.addAll(updates.subList(0, i));
+                }
+                if (allowed != null && !hook.isCancel()) allowed.add(replacement != null ? replacement : update);
+            }
+            if (allowed != null) {
+                if (allowed.isEmpty()) return true;
+                updates = allowed;
+            }
+        }
         long currentTime = System.currentTimeMillis();
         boolean printChanged = false;
 

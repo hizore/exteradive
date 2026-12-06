@@ -367,6 +367,19 @@ public class Browser {
     // пройдут через диспетч LaunchActivity.handleIntent (там from_intent=true).
     public static void openUrl(final Context context, Uri uri, boolean _allowCustom, boolean tryTelegraph, boolean forceNotInternalForApps, Progress inCaseLoading, String browser, boolean allowIntent, boolean allowInAppBrowser, boolean forceRequest, boolean keepWebAuthTokens) {
         uri = app.exteraless.links.LinkCleaner.clean(uri);
+        if (uri != null && app.exteraless.plugins.intents.IntentsDispatcher.hasHandlers()
+                && !org.telegram.messenger.SharedConfig.appLocked && !org.telegram.messenger.SharedConfig.isWaitingForPasscodeEnter) {
+            var pluginContext = app.exteraless.plugins.intents.IntentsDispatcher.buildUriContext(uri, UserConfig.selectedAccount, false);
+            if (app.exteraless.plugins.intents.IntentsDispatcher.dispatchBefore(pluginContext)) return;
+            app.exteraless.plugins.intents.IntentsDispatcher.beginUriDispatch();
+            try {
+                openUrlInternal(context, uri, _allowCustom, tryTelegraph, forceNotInternalForApps, inCaseLoading, browser, allowIntent, allowInAppBrowser, forceRequest, keepWebAuthTokens);
+            } finally {
+                app.exteraless.plugins.intents.IntentsDispatcher.endUriDispatch();
+                app.exteraless.plugins.intents.IntentsDispatcher.dispatchAfter(pluginContext);
+            }
+            return;
+        }
         openUrlInternal(context, uri, _allowCustom, tryTelegraph, forceNotInternalForApps, inCaseLoading, browser, allowIntent, allowInAppBrowser, forceRequest, keepWebAuthTokens);
     }
 
@@ -554,6 +567,7 @@ public class Browser {
         intent.putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, context.getPackageName());
         intent.putExtra(LaunchActivity.EXTRA_FORCE_NOT_INTERNAL_APPS, forceNotInternalForApps);
         intent.putExtra(LaunchActivity.EXTRA_FORCE_REQUEST, forceRequest);
+        app.exteraless.plugins.intents.IntentsDispatcher.markIfUriDispatching(intent);
         activity.onNewIntent(intent, progress);
         return true;
     }

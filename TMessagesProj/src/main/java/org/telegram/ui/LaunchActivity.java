@@ -275,6 +275,10 @@ import tw.nekomimi.nekogram.helpers.SettingsHelper;
 import tw.nekomimi.nekogram.helpers.remote.EmojiHelper;
 import tw.nekomimi.nekogram.helpers.remote.PagePreviewRulesHelper;
 import app.exteraless.chats.UserLookup;
+import app.exteraless.plugins.PluginInstallHelper;
+import app.exteraless.plugins.PluginsConstants;
+import app.exteraless.plugins.PluginsController;
+import app.exteraless.plugins.intents.IntentsDispatcher;
 import app.exteraless.settings.OpenExteraSettingsActivity;
 import app.exteraless.update.GithubUpdateController;
 import tw.nekomimi.nekogram.utils.AlertUtil;
@@ -1667,6 +1671,18 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     // before, вернувший true, глотает интент (оригинальная обработка не выполняется);
     // after зовётся всегда (finally) после оригинальной обработки.
     private boolean handleIntent(Intent intent, boolean isNew, boolean restore, boolean fromPassword, Browser.Progress progress, boolean rebuildFragments, boolean openedTelegram) {
+        if (intent != null && IntentsDispatcher.hasHandlers() && PluginsController.getInstance().isEngineEnabled()
+                && !SharedConfig.appLocked && !SharedConfig.isWaitingForPasscodeEnter
+                && (fromPassword || !AndroidUtilities.needShowPasscode())) {
+            Map<String, Object> context = IntentsDispatcher.buildIntentContext(intent,
+                    intent.getIntExtra("currentAccount", UserConfig.selectedAccount), true);
+            if (IntentsDispatcher.dispatchBefore(context)) return true;
+            try {
+                return handleIntentInternal(intent, isNew, restore, fromPassword, progress, rebuildFragments, openedTelegram);
+            } finally {
+                IntentsDispatcher.dispatchAfter(context);
+            }
+        }
         return handleIntentInternal(intent, isNew, restore, fromPassword, progress, rebuildFragments, openedTelegram);
     }
 
@@ -2075,8 +2091,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 } else if (Intent.ACTION_VIEW.equals(intent.getAction())) {
                     Uri data = intent.getData();
 
-                    // exteraless plugins: файл плагина, открытый снаружи (тап в чате,
-                    // файловый менеджер). Проверка по расширению, до разбора ссылок.
+                    if (PluginInstallHelper.handleViewIntent(this, data)) {
+                        return true;
+                    }
 
                     final LinkManager linkManager = new LinkManager(this, intentAccount[0], progress, openedTelegram);
                     if (linkManager.handle(data)) {
@@ -2288,6 +2305,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                                 conferenceSlug = path.replace("call/", "");
                                             } else if (path.startsWith("addemoji/")) {
                                                 emoji = path.replace("addemoji/", "");
+                                            } else if (PluginsController.isSettingsLink(path, data)) {
+                                                PluginsController.openSettingsLink(data);
+                                                return true;
                                             } else if (SettingsHelper.isDeepLink(path)) {
                                                 SettingsHelper.processDeepLink(this, data, fragment -> {
                                                     AndroidUtilities.runOnUIThread(() -> presentFragment(fragment, false, false));
@@ -7116,6 +7136,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         MediaController.getInstance().pauseInBackgroundIfNeeded();
         super.onPause();
         isResumed = false;
+        PluginsController.getInstance().executeOnAppEvent(PluginsConstants.EVENT_APP_PAUSE);
         WidgetMedia.onAppPaused(true);
         PipCoordinator.getInstance().onActivityPause(this);
         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.stopAllHeavyOperations, 4096);
@@ -7188,6 +7209,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onStop() {
         super.onStop();
+        if (!diagCrashScreenActive) {
+            PluginsController.getInstance().executeOnAppEvent(PluginsConstants.EVENT_APP_STOP);
+        }
         GramWalletStorageAuth.onActivityStopped(this);
         isStarted = false;
         PipCoordinator.getInstance().onActivityStop(this);
@@ -7564,6 +7588,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         WidgetMedia.onAppPaused(false);
         isResumed = true;
+        PluginsController.getInstance().executeOnAppEvent(PluginsConstants.EVENT_APP_RESUME);
         app.exteraless.crash.DiagLog.mark("LaunchActivity.onResume");
         app.exteraless.crash.CrashReportDialog.showIfPending(this);
         PipCoordinator.getInstance().onActivityResume(this);

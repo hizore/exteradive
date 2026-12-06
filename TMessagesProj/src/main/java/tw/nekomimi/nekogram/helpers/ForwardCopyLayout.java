@@ -29,12 +29,18 @@ final class ForwardCopyLayout {
         final List<MessageObject> items;
         final TL_textWithEntities content;
         final boolean captionAbove;
+        final ForwardRichSource richSource;
 
         Part(Kind kind, List<MessageObject> items, TL_textWithEntities content, boolean captionAbove) {
+            this(kind, items, content, captionAbove, null);
+        }
+
+        Part(Kind kind, List<MessageObject> items, TL_textWithEntities content, boolean captionAbove, ForwardRichSource richSource) {
             this.kind = kind;
             this.items = items;
             this.content = content;
             this.captionAbove = captionAbove;
+            this.richSource = richSource;
         }
 
         int messageCount() {
@@ -45,6 +51,8 @@ final class ForwardCopyLayout {
     static ArrayList<Part> plan(AccountInstance account, List<MessageObject> selected, long target) {
         MessagesController controller = account.getMessagesController();
         boolean encrypted = DialogObject.isEncryptedDialog(target);
+        boolean premium = account.getUserConfig().isPremium();
+        String label = LocaleController.getString(R.string.ForwardCopyFrom);
         ArrayList<Part> parts = new ArrayList<>();
         for (int start = 0, end; start < selected.size(); start = end) {
             MessageObject first = selected.get(start);
@@ -82,8 +90,10 @@ final class ForwardCopyLayout {
                     break;
                 }
             }
-            TL_textWithEntities source = source(account, first, encrypted);
-            layoutPost(parts, kind, items, source, body, controller.getMaxMessageLength(), controller.getCaptionMaxLengthLimit(), !encrypted);
+            TL_textWithEntities source = source(account, first, encrypted, label);
+            ForwardRichSource richSource = ForwardRichSource.create(source, label, premium,
+                    encrypted || DialogObject.isEncryptedDialog(first.getDialogId()), account.getUserConfig().getClientUserId());
+            layoutPost(parts, kind, items, source, body, controller.getMaxMessageLength(), controller.getCaptionMaxLengthLimit(), !encrypted, richSource);
         }
         return parts;
     }
@@ -102,19 +112,33 @@ final class ForwardCopyLayout {
 
     static void layoutPost(List<Part> out, Kind kind, List<MessageObject> items, TL_textWithEntities source,
                            TL_textWithEntities body, int textLimit, int captionLimit, boolean canInvert) {
+        layoutPost(out, kind, items, source, body, textLimit, captionLimit, canInvert, null);
+    }
+
+    static void layoutPost(List<Part> out, Kind kind, List<MessageObject> items, TL_textWithEntities source,
+                           TL_textWithEntities body, int textLimit, int captionLimit, boolean canInvert, ForwardRichSource richSource) {
         final int length = body.text.codePointCount(0, body.text.length());
         textLimit = Math.max(1, textLimit);
         final int sourceLength = source.text.codePointCount(0, source.text.length());
         if (kind == Kind.TEXT && length > 0 && sourceLength + 1 + length <= textLimit) {
-            addText(out, quoted(body, 0, body.text.length(), source));
-            return;
+            if (richSource == null) {
+                addText(out, quoted(body, 0, body.text.length(), source));
+                return;
+            }
+            if (body.entities.isEmpty()) {
+                richSource.addPlainQuote(body.text);
+                out.add(new Part(Kind.TEXT, Collections.emptyList(), source, false, richSource));
+                return;
+            }
+            // Keep wire entities on a regular quote instead of approximating them as rich text.
         }
         // With no body, a photo (or an entire album) can carry its own linked heading.
-        if (kind == Kind.VISUAL && canInvert && length == 0 && sourceLength <= captionLimit) {
+        if (richSource == null && kind == Kind.VISUAL && canInvert && length == 0 && sourceLength <= captionLimit) {
             out.add(new Part(kind, items, source, true));
             return;
         }
-        addText(out, source);
+        // Media captions don't support rich buttons. Put the heading before the unmodified media.
+        out.add(new Part(Kind.TEXT, Collections.emptyList(), source, false, richSource));
         if (kind == Kind.WEB_PREVIEW && length > 0) {
             int end = splitEnd(body, 0, textLimit);
             out.add(new Part(kind, items, quoted(body, 0, end, null), true));
@@ -212,13 +236,12 @@ final class ForwardCopyLayout {
         return MessageObject.getPeerId(message.peer_id);
     }
 
-    private static TL_textWithEntities source(AccountInstance account, MessageObject item, boolean encrypted) {
+    private static TL_textWithEntities source(AccountInstance account, MessageObject item, boolean encrypted, String label) {
         TLRPC.Message message = item.messageOwner;
         MessagesController controller = account.getMessagesController();
         long self = account.getUserConfig().getClientUserId();
         long id = sourceId(message, self);
         TLRPC.MessageFwdHeader fwd = message.fwd_from;
-        String label = LocaleController.getString(R.string.ForwardCopyFrom);
         String forwardedName = fwd == null ? null : fwd.from_name;
         boolean addressable = !item.scheduled && !item.isQuickReply() && !DialogObject.isEncryptedDialog(item.getDialogId()) && !item.isAyuDeleted();
         ForwardSourceLink.Post post = addressable ? ForwardSourceLink.postOf(message) : null;
@@ -308,12 +331,13 @@ final class ForwardCopyLayout {
             source = e;
         }
         if (source == null || newline >= 0 && !quotedBody) return null;
-        int labelLength = source.offset - 1;
-        if (localLabel != null && localLabel.length() == labelLength && text.startsWith(localLabel)) return source;
-        for (String label : SOURCE_LABELS) {
-            if (label.length() == labelLength && text.startsWith(label)) return source;
-        }
-        return null;
+        return isSourceLabel(text.substring(0, source.offset - 1), localLabel) ? source : null;
+    }
+
+    static boolean isSourceLabel(String label, String localLabel) {
+        if (label.equals(localLabel)) return true;
+        for (String known : SOURCE_LABELS) if (label.equals(known)) return true;
+        return false;
     }
 
     static TLRPC.MessageEntity profileLink(long id, TLRPC.InputUser user) {

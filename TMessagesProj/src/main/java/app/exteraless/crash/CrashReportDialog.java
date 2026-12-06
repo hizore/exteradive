@@ -6,8 +6,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.text.TextUtils;
 import android.util.TypedValue;
-import android.view.Gravity;
-import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -19,6 +18,8 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.LaunchActivity;
+
+import app.exteraless.plugins.PluginsWatchdog;
 
 public final class CrashReportDialog {
 
@@ -32,41 +33,48 @@ public final class CrashReportDialog {
             return;
         }
         final String report = CrashLog.take();
-        if (TextUtils.isEmpty(report)) {
+        final String pluginNotice = PluginsWatchdog.consumeStartupNotice();
+        if (TextUtils.isEmpty(report) && TextUtils.isEmpty(pluginNotice)) {
             return;
         }
         shown = true;
-        AndroidUtilities.runOnUIThread(() -> show(activity, report), 400);
+        AndroidUtilities.runOnUIThread(() -> show(activity, report, pluginNotice), 400);
     }
 
-    private static void show(Activity activity, String report) {
+    private static void show(Activity activity, String report, String pluginNotice) {
         if (activity.isFinishing()) {
             return;
         }
         final Context context = activity;
 
-        final TextView textView = new TextView(context);
-        textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-        textView.setTypeface(org.telegram.messenger.AndroidUtilities.mono());
-        textView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
-        textView.setText(report);
-        textView.setTextIsSelectable(true);
-        textView.setPadding(AndroidUtilities.dp(22), AndroidUtilities.dp(4), AndroidUtilities.dp(22), AndroidUtilities.dp(4));
-
-        final ScrollView scrollView = new ScrollView(context);
-        scrollView.addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-
-        final FrameLayout container = new FrameLayout(context);
-        container.addView(scrollView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT,
-                (int) (AndroidUtilities.displaySize.y * 0.4f / AndroidUtilities.density), Gravity.TOP));
+        final LinearLayout container = new LinearLayout(context);
+        container.setOrientation(LinearLayout.VERTICAL);
+        if (!TextUtils.isEmpty(pluginNotice)) {
+            TextView notice = new TextView(context);
+            notice.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+            notice.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+            notice.setText(pluginNotice);
+            notice.setPadding(AndroidUtilities.dp(22), AndroidUtilities.dp(4), AndroidUtilities.dp(22), AndroidUtilities.dp(12));
+            container.addView(notice, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        }
 
         final AlertDialog.Builder builder = new AlertDialog.Builder(context);
         builder.setTitle(LocaleController.getString(R.string.OECrashTitle));
         builder.setView(container);
-        builder.setPositiveButton(LocaleController.getString(R.string.Copy), (dialog, which) -> {
-            copy(context, report);
-            dialog.dismiss();
-        });
+        if (!TextUtils.isEmpty(report)) {
+            TextView textView = new TextView(context);
+            textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            textView.setTypeface(AndroidUtilities.mono());
+            textView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+            textView.setText(report);
+            textView.setTextIsSelectable(true);
+            textView.setPadding(AndroidUtilities.dp(22), AndroidUtilities.dp(4), AndroidUtilities.dp(22), AndroidUtilities.dp(4));
+            ScrollView scrollView = new ScrollView(context);
+            scrollView.addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            container.addView(scrollView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT,
+                    (int) (AndroidUtilities.displaySize.y * 0.4f / AndroidUtilities.density)));
+            builder.setPositiveButton(LocaleController.getString(R.string.Copy), (dialog, which) -> copy(context, report));
+        }
         builder.setNegativeButton(LocaleController.getString(R.string.Close), (dialog, which) -> dialog.dismiss());
         builder.show();
     }

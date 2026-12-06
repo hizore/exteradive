@@ -78,8 +78,7 @@ import xyz.nextalone.nagram.NaConfig;
  * — превью аккаунта по долгому нажатию ({@code showAccountPreview}): у нашего
  *   {@code MainTabsActivity} нет конструктора с {@code Bundle} и режима {@code drawer_account_preview},
  *   а {@code DrawerLayoutContainer} не рисует превью поверх шторки. Долгое нажатие на чужой
- *   аккаунт переключает на него, как тап;
- * — наблюдатель {@code pluginMenuItemsUpdated}: такого уведомления в форке нет.
+ *   аккаунт переключает на него, как тап.
  */
 public class DrawerContainer extends FrameLayout implements NotificationCenter.NotificationCenterDelegate {
 
@@ -1379,6 +1378,7 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
         global.addObserver(this, NotificationCenter.reloadInterface);
         global.addObserver(this, NotificationCenter.proxySettingsChanged);
         global.addObserver(this, NotificationCenter.proxyPingUpdated);
+        global.addObserver(this, NotificationCenter.pluginMenuItemsUpdated);
         notificationsRegistered = true;
     }
 
@@ -1403,6 +1403,7 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
         global.removeObserver(this, NotificationCenter.reloadInterface);
         global.removeObserver(this, NotificationCenter.proxySettingsChanged);
         global.removeObserver(this, NotificationCenter.proxyPingUpdated);
+        global.removeObserver(this, NotificationCenter.pluginMenuItemsUpdated);
         notificationsRegistered = false;
     }
 
@@ -1454,8 +1455,8 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
             accountPickerView.updateUnreadCounters();
             menuView.updateUnreadCounters(UserConfig.selectedAccount);
             updateColors();
-        } else if (id == NotificationCenter.attachMenuBotsDidLoad) {
-            if (account == UserConfig.selectedAccount && isOpen) {
+        } else if (id == NotificationCenter.attachMenuBotsDidLoad || id == NotificationCenter.pluginMenuItemsUpdated) {
+            if (isOpen && (id == NotificationCenter.pluginMenuItemsUpdated || account == UserConfig.selectedAccount)) {
                 refreshContents();
             }
         } else if (id == NotificationCenter.proxySettingsChanged || id == NotificationCenter.proxyPingUpdated || id == NotificationCenter.didUpdateConnectionState) {

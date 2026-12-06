@@ -7,6 +7,7 @@ param(
     [switch] $Offline,
     [switch] $Profile,
     [switch] $NoDaemon,
+    [switch] $AssetNames,
     [string] $OutputDirectory = 'APK'
 )
 
@@ -22,6 +23,20 @@ function Get-VerifiedDexHashes([string] $path, [string] $abi) {
         if (!($libs -match "^lib/$abi/libtmessages\.\d+\.so$") -or
             ($libs -notlike "lib/$abi/*") -or ($libs -like '*/libtwidget.so')) {
             throw "Unexpected native libraries in $path for $abi"
+        }
+        $python = 'assets/chaquopy'
+        $bridge = $zip.GetEntry("$python/bootstrap-native/$abi/java/chaquopy.so")
+        $jniBridge = $zip.GetEntry("lib/$abi/libchaquopy_java.so")
+        if (!$bridge -or !$jniBridge -or $bridge.Length -eq 0 -or $jniBridge.Length -eq 0 -or
+            $libs -cnotcontains "lib/$abi/libpython3.11.so" -or
+            ($zip.Entries.FullName -like "$python/bootstrap-native/*/*" | Where-Object { $_ -notlike "$python/bootstrap-native/$abi/*" })) {
+            throw "Missing or unexpected Python runtime for $abi in $path"
+        }
+        foreach ($library in @($bridge, $jniBridge)) {
+            $stream = $library.Open()
+            try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') } finally { $stream.Dispose() }
+            $expected = Get-FileHash -LiteralPath "TMessagesProj/build/chaquopy/runtime/$abi/$($library.Name)"
+            if ($hash -ne $expected.Hash) { throw "Patched Chaquopy $($library.Name) is not packaged for $abi" }
         }
         $lottie = $zip.GetEntry('assets/lottie_meta.bin')
         if (!$lottie -or $lottie.Length -eq 0 -or $lottie.Length % 8 -ne 0) {
@@ -65,6 +80,7 @@ function Assert-ApkStringResources([string] $path, [string] $aapt2, [string] $sy
 }
 
 $oldTarget = $env:NATIVE_TARGET
+$temporaryApks = [Collections.Generic.List[string]]::new()
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
     if (!$AndroidSdk) {
@@ -77,31 +93,34 @@ try {
     $aapt = (Get-Item (Join-Path $tools 'aapt.exe')).FullName
     $aapt2 = (Get-Item (Join-Path $tools 'aapt2.exe')).FullName
     $cert = '91cd07d11a2db66dfa5e44ec5f985152ab01a171ea029da77e86ebec1893acc9'
-    $stage = New-Item -ItemType Directory -Force 'TMessagesProj/build/release-candidates'
+    $dest = Get-Item -LiteralPath $OutputDirectory
+    if (!$dest.PSIsContainer) { throw 'OutputDirectory must be an existing directory.' }
     $release = 'TMessagesProj/build/outputs/apk/release'
-    $env:NATIVE_TARGET = 'split'
-    $log = Join-Path $stage.FullName 'split-release.log'
-    Write-Host "Building both ARM APKs in one Gradle invocation (log: $log)"
+    $runId = [guid]::NewGuid().ToString('N')
     # Keep the compiler JVM warm by default, or release its memory after this build.
     $daemonMode = if ($NoDaemon) { '--no-daemon' } else { '--daemon' }
-    $gradleOptions = @($daemonMode, '--console=plain', "--max-workers=$GradleWorkers", '--configuration-cache', '--configuration-cache-problems=fail')
+    # Chaquopy 17 accesses Project during its generated task actions.
+    $gradleOptions = @($daemonMode, '--console=plain', "--max-workers=$GradleWorkers", '--no-configuration-cache')
     $launcherOptions = @()
     if ($NoDaemon) { $launcherOptions = @('-Xms32m', '-Xmx256m', '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=2') }
     if ($Offline) { $gradleOptions += '--offline' }
     if ($Profile) { $gradleOptions += '--profile' }
     $gradleTimer = [Diagnostics.Stopwatch]::StartNew()
-    java @launcherOptions -cp 'gradle/wrapper/gradle-wrapper.jar' org.gradle.wrapper.GradleWrapperMain `
-        "-Dorg.gradle.jvmargs=$GradleJvmArgs" '-Pkotlin.daemon.jvmargs=-Xmx3g' `
-        @gradleOptions :TMessagesProj:assembleRelease *> $log
-    if ($LASTEXITCODE -ne 0) { Get-Content $log -Tail 45 | Out-Host; throw 'Gradle failed to build the release APKs' }
-    $gradleTimer.Stop()
-    Write-Host ('Gradle wall time: {0:m\:ss\.fff}' -f $gradleTimer.Elapsed)
-
-    $metadata = Get-Content -Raw -LiteralPath (Join-Path $release 'output-metadata.json') | ConvertFrom-Json
-    if (@($metadata.elements).Count -ne 2) { throw 'Expected exactly two Gradle APK outputs' }
     $candidates = foreach ($abi in 'arm64-v8a', 'armeabi-v7a') {
+        $env:NATIVE_TARGET = $abi
+        $log = Join-Path ([IO.Path]::GetTempPath()) "exteradive-$runId-$abi.log"
+        Write-Host "Building $abi (log: $log)"
+        java @launcherOptions -cp 'gradle/wrapper/gradle-wrapper.jar' org.gradle.wrapper.GradleWrapperMain `
+            "-Dorg.gradle.jvmargs=$GradleJvmArgs" '-Pkotlin.daemon.jvmargs=-Xmx3g' `
+            @gradleOptions :TMessagesProj:assembleRelease *> $log
+        if ($LASTEXITCODE -ne 0) {
+            Get-Content -LiteralPath $log -Tail 45 | Out-Host
+            throw "Gradle failed to build $abi"
+        }
+        $metadata = Get-Content -Raw -LiteralPath (Join-Path $release 'output-metadata.json') | ConvertFrom-Json
+        if (@($metadata.elements).Count -ne 1) { throw "Expected one standalone Gradle APK output for $abi" }
         $name = "exteradive-$abi.apk"
-        $source = Join-Path $release $name
+        $source = (Get-Item -LiteralPath (Join-Path $release $name)).FullName
         $signature = & $signer verify --verbose --print-certs $source
         if ($LASTEXITCODE -ne 0 -or $signature -notcontains 'Verified using v2 scheme (APK Signature Scheme v2): true' -or
             $signature -notcontains "Signer #1 certificate SHA-256 digest: $cert") { throw "Invalid release signature: $name" }
@@ -118,24 +137,39 @@ try {
             throw "Unexpected version: $($pkg.Matches[0].Value)"
         }
         $artifact = @($metadata.elements | Where-Object { $_.outputFile -ceq $name })
-        if ($artifact.Count -ne 1 -or $artifact[0].versionCode -ne [int]$pkg.Matches[0].Groups[1].Value -or
-            $artifact[0].versionName -cne $pkg.Matches[0].Groups[2].Value -or
-            @($artifact[0].filters).Count -ne 1 -or $artifact[0].filters[0].filterType -cne 'ABI' -or
-            $artifact[0].filters[0].value -cne $abi) { throw "APK does not match the Gradle output: $name" }
+        $code = [int]$pkg.Matches[0].Groups[1].Value
+        $version = $pkg.Matches[0].Groups[2].Value
+        if ($artifact.Count -ne 1 -or $artifact[0].versionCode -ne $code -or
+            $artifact[0].versionName -cne $version -or
+            $artifact[0].filters.Count -ne 0) { throw "APK does not match the Gradle output: $name" }
         Assert-ApkStringResources $source $aapt2 'TMessagesProj/build/intermediates/runtime_symbol_list/release/processReleaseResources/R.txt'
 
-        [pscustomobject]@{ Name = $name; Source = $source; Version = $pkg.Matches[0].Value;
-            Hash = (Get-FileHash $source).Hash; Dex = (Get-VerifiedDexHashes $source $abi) -join ';' }
+        $dex = (Get-VerifiedDexHashes $source $abi) -join ';'
+        $hash = (Get-FileHash -LiteralPath $source).Hash
+        # The second assemble may replace the contents of the Gradle output directory.
+        $temp = Join-Path $dest.FullName ".exteradive-$runId-$abi.tmp"
+        $temporaryApks.Add($temp)
+        [IO.File]::Copy($source, $temp, $false)
+        if ((Get-FileHash -LiteralPath $temp).Hash -ne $hash) { throw "Copy failed: $temp" }
+        $filename = if ($AssetNames) { $name } else { "exteradive-$version-$code-$abi.apk" }
+        [pscustomobject]@{ Path = Join-Path $dest.FullName $filename; Source = $temp;
+            Version = $pkg.Matches[0].Value; Hash = $hash; Dex = $dex }
     }
+    $gradleTimer.Stop()
+    Write-Host ('Release check wall time: {0:m\:ss\.fff}' -f $gradleTimer.Elapsed)
     if (@($candidates.Version | Select-Object -Unique).Count -ne 1) { throw 'Release versions differ between ABIs.' }
     if ($candidates[0].Dex -ne $candidates[1].Dex) { throw 'Application code differs between ABIs. Rebuild both from the same sources.' }
-    $dest = New-Item -ItemType Directory -Force $OutputDirectory
     foreach ($candidate in $candidates) {
-        $published = Copy-Item -LiteralPath $candidate.Source -Destination (Join-Path $dest.FullName $candidate.Name) -PassThru
-        if ((Get-FileHash $published.FullName).Hash -ne $candidate.Hash) { throw "Copy failed: $published" }
-        Write-Host "$($published.FullName) | $($candidate.Version) | SHA-256 $($candidate.Hash)"
+        if (Test-Path -LiteralPath $candidate.Path) { throw "Refusing to replace $($candidate.Path)" }
+    }
+    foreach ($candidate in $candidates) {
+        [IO.File]::Move($candidate.Source, $candidate.Path)
+        Write-Host "$($candidate.Path) | $($candidate.Version) | SHA-256 $($candidate.Hash)"
     }
 } finally {
+    foreach ($temp in $temporaryApks) {
+        if ([IO.File]::Exists($temp)) { Remove-Item -LiteralPath $temp -ErrorAction SilentlyContinue }
+    }
     $env:NATIVE_TARGET = $oldTarget
     Pop-Location
 }

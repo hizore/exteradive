@@ -313,6 +313,7 @@ public class ApplicationLoader extends Application implements CameraXConfig.Prov
             // умолчанию — патчим assetName после инициализации конфигов.
             org.telegram.ui.ActionBar.Theme.reloadMonetThemes();
         }
+        app.exteraless.plugins.PluginsController.getInstance().init(applicationContext);
         if (BuildConfig.DEBUG_TOOLS) {
             app.exteraless.debug.EnergyProfiler.resumeIfEnabled(applicationContext);
         }
@@ -973,6 +974,10 @@ public class ApplicationLoader extends Application implements CameraXConfig.Prov
         crashReportFilterInstalled = true;
         Thread.UncaughtExceptionHandler crashlyticsHandler = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+            try {
+                app.exteraless.plugins.PluginsWatchdog.onUncaughtException(error);
+            } catch (Throwable ignore) {
+            }
             // Своя запись ломается вместе с приложением — падение в обработчике
             // не должно приводить к «приложение зависло и не закрывается».
             try {

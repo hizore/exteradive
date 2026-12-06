@@ -1147,6 +1147,7 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
                 SharedDocumentCell cell = (SharedDocumentCell) view;
                 TLRPC.Document document = message.getDocument();
                 if (cell.isLoaded()) {
+                    if (app.exteraless.plugins.PluginInstallHelper.handleMessageTap(parentActivity, message)) return;
                     if (message.canPreviewDocument()) {
                         PhotoViewer.getInstance().setParentActivity(parentFragment);
                         index = messages.indexOf(message);

@@ -25,6 +25,7 @@ import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.Vector;
 import org.telegram.tgnet.tl.TL_forum;
+import org.telegram.tgnet.tl.TL_keyboard;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.BulletinFactory;
@@ -48,6 +49,13 @@ public final class ForwardSourceNavigator {
         if (!(span instanceof URLSpan)) return null;
         ForwardSourceLink link = message == null ? null : ForwardSourcePill.target(message.messageText, span);
         if (link == null) link = ForwardSourcePill.target(caption, span);
+        return link == null ? null : new ForwardSourceNavigator(fragment, link, message);
+    }
+
+    public static ForwardSourceNavigator forRichButton(ChatActivity fragment, MessageObject message, TL_keyboard.KeyboardButtonProto button) {
+        if (message == null || message.messageOwner == null || message.messageOwner.rich_message == null) return null;
+        ForwardSourceLink link = ForwardRichSource.tapTarget(message.messageOwner.rich_message, button,
+                LocaleController.getString(R.string.ForwardCopyFrom));
         return link == null ? null : new ForwardSourceNavigator(fragment, link, message);
     }
 

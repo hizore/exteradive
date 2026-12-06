@@ -24,10 +24,9 @@ BUILD_GRADLE = os.path.join(corpus.REPO, "TMessagesProj", "build.gradle")
 def configured_python_version():
     with open(BUILD_GRADLE, encoding="utf-8") as fh:
         text = fh.read()
-    block = re.search(r"\bpython\s*\{(.*?)\n\s{8}\}", text, re.S)
-    assert block, f"no python block in {BUILD_GRADLE}"
-    m = re.search(r"version\s+'([\d.]+)'", block.group(1))
-    assert m, f"no version line in python block of {BUILD_GRADLE}"
+    assert re.search(r"chaquopy\s*\{\s*defaultConfig\s*\{\s*version\s*=\s*chaquopyPythonVersion\b", text)
+    m = re.search(r"\bdef\s+chaquopyPythonVersion\s*=\s*'([\d.]+)'", text)
+    assert m, f"no Chaquopy Python version in {BUILD_GRADLE}"
     return m.group(1)
 
 
@@ -59,6 +58,11 @@ def test_configured_python_version_is_known():
     assert version in MAGIC_BY_VERSION, (
         f"build.gradle asks for Python {version}, "
         f"which this test does not know a bytecode magic for")
+
+
+def test_both_release_abis_are_supported_by_configured_python():
+    # Chaquopy drops 32-bit ARM beginning with Python 3.12.
+    assert configured_python_version() == "3.11"
 
 
 def test_compiled_plugins_match_app_python_version():

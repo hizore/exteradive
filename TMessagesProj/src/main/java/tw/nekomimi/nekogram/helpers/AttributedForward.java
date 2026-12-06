@@ -18,7 +18,7 @@ import java.util.List;
 
 import tw.nekomimi.nekogram.helpers.ForwardCopyLayout.Part;
 
-/** Sends an attributed copy using standard Telegram messages, captions and entities. */
+/** Sends an attributed copy using Telegram messages, captions, and rich source buttons. */
 public final class AttributedForward {
     private final AccountInstance account;
     private final long dialogId, payStars, monoForumPeer;
@@ -102,10 +102,16 @@ public final class AttributedForward {
         ArrayList<TLRPC.MessageEntity> entities = part.content.entities;
         switch (part.kind) {
             case TEXT: case WEB_PREVIEW:
-                SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(text, dialogId, thread, thread, null, false, entities, null, null, notify, scheduleDate, 0, null, false);
-                if (part.kind == ForwardCopyLayout.Kind.WEB_PREVIEW) {
-                    params.mediaWebPage = (TLRPC.TL_messageMediaWebPage) MessageObject.getMedia(first.messageOwner);
-                    params.invert_media = part.captionAbove;
+                SendMessagesHelper.SendMessageParams params;
+                if (part.richSource != null) {
+                    params = SendMessagesHelper.SendMessageParams.ofRichMessage(part.richSource.message, dialogId, thread, thread, null, null, notify, scheduleDate, 0);
+                    params.richMessageInputUsers = part.richSource.users;
+                } else {
+                    params = SendMessagesHelper.SendMessageParams.of(text, dialogId, thread, thread, null, false, entities, null, null, notify, scheduleDate, 0, null, false);
+                    if (part.kind == ForwardCopyLayout.Kind.WEB_PREVIEW) {
+                        params.mediaWebPage = (TLRPC.TL_messageMediaWebPage) MessageObject.getMedia(first.messageOwner);
+                        params.invert_media = part.captionAbove;
+                    }
                 }
                 params.sendMessageChatArguments = args;
                 params.payStars = payStars;

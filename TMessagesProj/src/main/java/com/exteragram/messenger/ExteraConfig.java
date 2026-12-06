@@ -28,6 +28,7 @@ import app.exteraless.drawer.MainMenuLayout;
 import app.exteraless.general.GeneralConfig;
 import app.exteraless.icons.BaseIconPacks;
 import app.exteraless.icons.IconPacksConfig;
+import app.exteraless.plugins.PluginsController;
 import app.exteraless.utils.UtilsConfig;
 
 import tw.nekomimi.nekogram.NekoConfig;
@@ -1291,6 +1292,30 @@ public final class ExteraConfig {
         ChatsConfig.flashIntensity.setConfigInt(Math.round(value * 100));
     }
 
+    public static boolean getPluginsDevMode() {
+        return PluginsController.getInstance().isDeveloperMode();
+    }
+
+    public static void setPluginsDevMode(boolean value) {
+        PluginsController.getInstance().setDeveloperMode(value);
+    }
+
+    public static boolean getPluginsSafeMode() {
+        return PluginsController.getInstance().isSafeMode();
+    }
+
+    public static void setPluginsSafeMode(boolean value) {
+        PluginsController.getInstance().setSafeMode(value);
+    }
+
+    public static boolean getPluginsCompactView() {
+        return PluginsController.getInstance().isCompactView();
+    }
+
+    public static void setPluginsCompactView(boolean value) {
+        PluginsController.getInstance().setCompactView(value);
+    }
+
     public static boolean getPluginsPySdkAutoUpdate() {
         return getPreferences().getBoolean("pluginsPySdkAutoUpdate", true);
     }
@@ -1305,6 +1330,38 @@ public final class ExteraConfig {
 
     public static void setPluginsPySdkBetaVersions(boolean value) {
         getPreferences().edit().putBoolean("pluginsPySdkBetaVersions", value).apply();
+    }
+
+    public static boolean getPluginsDisableArtOpts() {
+        return PluginsController.getInstance().isCompatibilityMode();
+    }
+
+    public static void setPluginsDisableArtOpts(boolean value) {
+        PluginsController.getInstance().setCompatibilityMode(value);
+    }
+
+    public static boolean getPluginsEngine() {
+        return PluginsController.getInstance().isEngineEnabled();
+    }
+
+    public static void setPluginsEngine(boolean enabled) {
+        PluginsController.getInstance().setEngineEnabled(enabled);
+    }
+
+    public static Set<String> getPinnedPlugins() {
+        PluginsController controller = PluginsController.getInstance();
+        Set<String> pinned = new LinkedHashSet<>();
+        for (String id : controller.getPlugins().keySet()) {
+            if (controller.isPluginPinned(id)) pinned.add(id);
+        }
+        return pinned;
+    }
+
+    public static void setPinnedPlugins(Set<String> value) {
+        PluginsController controller = PluginsController.getInstance();
+        for (String id : controller.getPlugins().keySet()) {
+            controller.setPluginPinned(id, value != null && value.contains(id));
+        }
     }
 
     public static boolean getUseSystemIconShape() {
