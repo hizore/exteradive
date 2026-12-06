@@ -260,6 +260,26 @@ public final class LinkedCustomEmoji {
         return copy;
     }
 
+    /** Keep the emoji crossing the preview limit whole so it can still be rendered as a span. */
+    public static CharSequence limitPreview(CharSequence text, List<TLRPC.MessageEntity> entities, int limit) {
+        int length = text.length();
+        if (length <= limit) return text;
+
+        int end = limit;
+        if (entities != null) {
+            for (TLRPC.MessageEntity entity : entities) {
+                if (entity instanceof TLRPC.TL_messageEntityCustomEmoji && entity.offset >= 0 && entity.offset < limit
+                        && entity.length > limit - entity.offset && entity.length <= length - entity.offset) {
+                    end = Math.max(end, entity.offset + entity.length);
+                }
+            }
+        }
+        if (end > 0 && end < length && Character.isSurrogatePair(text.charAt(end - 1), text.charAt(end))) {
+            end++;
+        }
+        return end == length ? text : text.subSequence(0, end);
+    }
+
     /**
      * Переписывает премиум-эмодзи в теле сообщения на ссылку {@code dive://emoji/<id>}
      * и попутно правит смещения остальных сущностей. Возвращает новый текст;

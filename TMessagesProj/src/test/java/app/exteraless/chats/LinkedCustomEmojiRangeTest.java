@@ -3,11 +3,48 @@ package app.exteraless.chats;
 import org.junit.Test;
 import org.telegram.tgnet.TLRPC;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 
 public class LinkedCustomEmojiRangeTest {
+    @Test public void replyPreviewIncludesTheWholeFifthEmojiInsteadOfAnIdFragment() {
+        long documentId = 5408858711234567890L;
+        String emoji = LinkedCustomEmoji.PREFIX + documentId;
+        String message = emoji.repeat(5);
+        ArrayList<TLRPC.MessageEntity> entities = new ArrayList<>();
+        assertTrue(LinkedCustomEmoji.parse(message, entities));
+        assertEquals(emoji.repeat(4) + "dive://emoji/540885871", message.substring(0, 150));
+
+        CharSequence preview = LinkedCustomEmoji.limitPreview(message, entities, 150);
+        assertSame(message, preview);
+        assertEquals(5, entities.size());
+        TLRPC.TL_messageEntityCustomEmoji last = (TLRPC.TL_messageEntityCustomEmoji) entities.get(4);
+        assertEquals(documentId, last.document_id);
+        assertEquals(emoji, preview.subSequence(last.offset, last.offset + last.length).toString());
+    }
+
+    @Test public void captionPreviewStopsImmediatelyAfterTheEmojiAtTheLimit() {
+        String prefix = "a".repeat(148) + "\n";
+        String emoji = LinkedCustomEmoji.PREFIX + "5408858711234567890";
+        String caption = prefix + emoji + " after the preview";
+        ArrayList<TLRPC.MessageEntity> entities = new ArrayList<>();
+        assertTrue(LinkedCustomEmoji.parse(caption, entities));
+
+        assertEquals(prefix + emoji, LinkedCustomEmoji.limitPreview(caption, entities, 150));
+        assertEquals(prefix, LinkedCustomEmoji.limitPreview(caption, entities, prefix.length()));
+        assertEquals(prefix + "d", caption.substring(0, 150));
+    }
+
+    @Test public void previewKeepsOrdinaryTextLimitButNeverSplitsASurrogatePair() {
+        String prefix = "a".repeat(149);
+        assertEquals(prefix + "b", LinkedCustomEmoji.limitPreview(prefix + "bc", null, 150));
+        assertEquals(prefix + "🌊", LinkedCustomEmoji.limitPreview(prefix + "🌊b", null, 150));
+    }
+
     @Test public void expandingEmojiKeepsHeadingOutsideAndTheWholeBodyInsideTheQuote() {
         String header = "Источник";
         String body = "до 🌊 после";

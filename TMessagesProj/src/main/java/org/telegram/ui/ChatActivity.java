@@ -17423,9 +17423,7 @@ public class ChatActivity extends BaseFragment implements
                     CharSequence mess = new SpannableStringBuilder(messageObjectToReply.caption != null ? messageObjectToReply.caption : messageObjectToReply.messageText);
                     mess = FormattedDateSpan.restoreFormatedDateEntities(mess);
                     sourceText = mess;
-                    if (mess.length() > 150) {
-                        mess = mess.subSequence(0, 150);
-                    }
+                    mess = LinkedCustomEmoji.limitPreview(mess, entities, 150);
                     mess = AndroidUtilities.replaceNewLines(mess);
                     if (mess instanceof Spannable) {
                         // big emoji-only messages carry large emoji spans and lottie-frame spans, re-create them at reply size
@@ -17440,8 +17438,8 @@ public class ChatActivity extends BaseFragment implements
                         }
                     }
                     mess = Emoji.replaceEmoji(mess, replyObjectTextView.getPaint().getFontMetricsInt(), false);
-                    if (messageObjectToReply.messageOwner != null && messageObjectToReply.messageOwner.entities != null) {
-                        mess = MessageObject.replaceAnimatedEmoji(mess, messageObjectToReply.messageOwner.entities, replyObjectTextView.getPaint().getFontMetricsInt());
+                    if (entities != null) {
+                        mess = MessageObject.replaceAnimatedEmoji(mess, entities, replyObjectTextView.getPaint().getFontMetricsInt());
                     }
                     replyObjectText = mess;
                 }
