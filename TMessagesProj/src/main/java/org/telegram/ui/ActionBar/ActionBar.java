@@ -1806,11 +1806,18 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
             );
         }
 
+        final int menuWidth = menu == null || menu.getVisibility() != VISIBLE ? 0
+                : (menu.searchFieldVisible() ? menu.getVisibleItemsMeasuredWidth() : menu.getMeasuredWidth());
+        // Glass pulls the trailing menu left of its measured rectangle.
+        final int headerMenuWidth = menuWidth == 0 ? 0 : menuWidth + Math.max(0, (int) Math.ceil(-menu.getTranslationX()));
         int childCount = getChildCount();
         for (int i = 0; i < childCount; i++) {
             View child = getChildAt(i);
             if (child.getVisibility() == GONE || child == titleTextView[0] || child == titleTextView[1] || child == additionalSubTitleOverlayContainer || child == subtitleTextView || child == menu || child == backButtonImageView || child == additionalSubtitleTextView || child == avatarSearchImageView) {
                 continue;
+            }
+            if (child instanceof ChatAvatarContainer chatHeader) {
+                chatHeader.setMeasuredHeaderMenuWidth(headerMenuWidth);
             }
             measureChildWithMargins(child, widthMeasureSpec, 0, MeasureSpec.makeMeasureSpec(getMeasuredHeight(), MeasureSpec.EXACTLY), 0);
         }

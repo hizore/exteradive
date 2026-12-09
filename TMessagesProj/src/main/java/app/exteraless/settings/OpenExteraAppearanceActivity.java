@@ -710,7 +710,7 @@ public class OpenExteraAppearanceActivity extends BaseNekoSettingsActivity {
             return;
         } else if (position == md3GroupRow) {
             md3Expanded = !md3Expanded;
-            rebuildRowsAndNotify();
+            updateCollapsibleGroup(position, md3Expanded);
             return;
         } else if (position == md3LoadingRow) {
             AppearanceConfig.newLoadingStyle.setConfigBool(!AppearanceConfig.newLoadingStyle.Bool());
@@ -773,7 +773,7 @@ public class OpenExteraAppearanceActivity extends BaseNekoSettingsActivity {
             return;
         } else if (position == iosGroupRow) {
             iosExpanded = !iosExpanded;
-            rebuildRowsAndNotify();
+            updateCollapsibleGroup(position, iosExpanded);
             return;
         } else if (position == iosNavBarRow) {
             boolean enable = !AppearanceConfig.iosNavigationBarStyle.Bool();

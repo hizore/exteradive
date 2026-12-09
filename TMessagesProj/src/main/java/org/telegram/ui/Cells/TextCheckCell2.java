@@ -13,7 +13,6 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.PorterDuff;
-import android.graphics.PorterDuffColorFilter;
 import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -21,20 +20,26 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.ContextMenuMotion;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AnimatedTextView;
-import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.Switch;
 
 public class TextCheckCell2 extends FrameLayout {
+
+    private static final int SWITCH_AREA_WIDTH = 76;
+    private static final int COLLAPSE_ARROW_SIZE = 16;
+    private static final int COLLAPSE_GAP = 8;
+    private static final int COLLAPSE_TITLE_MIN_WIDTH = 48;
+    private static final int TEXT_START_MARGIN = 21;
+    private static final int TEXT_END_MARGIN = 64;
 
     public int id;
     private TextView textView;
@@ -43,10 +48,12 @@ public class TextCheckCell2 extends FrameLayout {
     private boolean needDivider;
     private boolean isMultiline;
 
-    private LinearLayout collapseViewContainer;
+    private FrameLayout collapseViewContainer;
     private AnimatedTextView animatedTextView;
     private View collapsedArrow;
     private View checkBoxClickArea;
+    private boolean collapseArrowInitialized;
+    private boolean collapseArrowTarget;
 
     public void setCollapseArrow(String text, boolean collapsed, Runnable onCheckClick) {
         setCollapseArrow(text, collapsed, true, onCheckClick);
@@ -54,53 +61,83 @@ public class TextCheckCell2 extends FrameLayout {
 
     public void setCollapseArrow(String text, boolean collapsed, boolean animated, Runnable onCheckClick) {
         if (collapseViewContainer == null) {
-            collapseViewContainer = new LinearLayout(getContext());
-            collapseViewContainer.setOrientation(LinearLayout.HORIZONTAL);
-            animatedTextView = new AnimatedTextView(getContext(), false, true, true);
+            final boolean rtl = LocaleController.isRTL;
+            final int start = rtl ? Gravity.RIGHT : Gravity.LEFT;
+            final int end = rtl ? Gravity.LEFT : Gravity.RIGHT;
+            collapseViewContainer = new FrameLayout(getContext()) {
+                @Override
+                protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                    // The counter yields to the arrow and the title in a very narrow pane.
+                    final int width = getCollapseBadgeWidthLimit(MeasureSpec.getSize(widthMeasureSpec));
+                    super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), heightMeasureSpec);
+                }
+            };
+            animatedTextView = new CollapseCounterView(getContext());
             animatedTextView.setTextSize(dp(14));
             animatedTextView.getDrawable().setAllowCancel(true);
             ThemeBind.textColor(animatedTextView, Theme.key_windowBackgroundWhiteBlackText);
             animatedTextView.setTypeface(AndroidUtilities.bold());
-            animatedTextView.setAnimationProperties(.4f, 0, 320, CubicBezierInterpolator.EASE_OUT_QUINT);
-            collapseViewContainer.addView(animatedTextView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT,20));
+            animatedTextView.setGravity(start);
+            animatedTextView.setAnimationProperties(.3f, 0, 240, ContextMenuMotion.OPACITY_IN);
+            collapseViewContainer.addView(animatedTextView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 20,
+                    start | Gravity.CENTER_VERTICAL, rtl ? COLLAPSE_ARROW_SIZE : 0, 0, rtl ? 0 : COLLAPSE_ARROW_SIZE, 0));
 
             collapsedArrow = new View(getContext());
             Drawable drawable = getContext().getResources().getDrawable(R.drawable.arrow_more).mutate();
             ThemeBind.drawableColorFilter(this, drawable, Theme.key_windowBackgroundWhiteBlackText, PorterDuff.Mode.MULTIPLY);
             collapsedArrow.setBackground(drawable);
-            collapseViewContainer.addView(collapsedArrow, LayoutHelper.createLinear(16, 16, Gravity.CENTER_VERTICAL));
-            collapseViewContainer.setClipChildren(false);
-            setClipChildren(false);
-            addView(collapseViewContainer, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL));
+            collapseViewContainer.addView(collapsedArrow, LayoutHelper.createFrame(COLLAPSE_ARROW_SIZE, COLLAPSE_ARROW_SIZE, end | Gravity.CENTER_VERTICAL));
+            addView(collapseViewContainer, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT,
+                    end | Gravity.CENTER_VERTICAL, rtl ? SWITCH_AREA_WIDTH + COLLAPSE_GAP : TEXT_START_MARGIN,
+                    0, rtl ? TEXT_START_MARGIN : SWITCH_AREA_WIDTH + COLLAPSE_GAP, 0));
 
             checkBoxClickArea = new View(getContext()) {
                 @Override
                 protected void onDraw(Canvas canvas) {
                     super.onDraw(canvas);
-                    canvas.drawLine(0, dp(14), 2, getMeasuredHeight()- dp(14), Theme.dividerPaint);
+                    int x = LocaleController.isRTL ? getWidth() - 1 : 1;
+                    canvas.drawLine(x, dp(14), x, getHeight() - dp(14), Theme.dividerPaint);
                 }
             };
             checkBoxClickArea.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 2));
-            addView(checkBoxClickArea, LayoutHelper.createFrame(76, LayoutHelper.MATCH_PARENT, LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT));
+            addView(checkBoxClickArea, LayoutHelper.createFrame(SWITCH_AREA_WIDTH, LayoutHelper.MATCH_PARENT,
+                    LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT));
         }
         collapseViewContainer.setVisibility(View.VISIBLE);
         checkBoxClickArea.setVisibility(View.VISIBLE);
-        animatedTextView.setText(text, animated);
-        collapsedArrow.animate().cancel();
-        if (animated) {
-            collapsedArrow.animate().rotation(collapsed ? 0 : 180).setDuration(340).setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT).start();
-        } else {
-            collapsedArrow.setRotation(collapsed ? 0 : 180);
+        final boolean animate = canAnimateCollapse(animated);
+        if (!animate) {
+            animatedTextView.cancelAnimation();
         }
+        animatedTextView.setText(text, animate);
+        updateCollapseRotation(collapsed, animate);
         checkBoxClickArea.setOnClickListener(v -> onCheckClick.run());
     }
 
     public void setCollapsed(boolean collapsed) {
-        if (collapsedArrow == null) {
+        if (collapsedArrow == null || collapseViewContainer.getVisibility() != VISIBLE) {
             return;
         }
+        updateCollapseRotation(collapsed, canAnimateCollapse(true));
+    }
+
+    private boolean canAnimateCollapse(boolean animated) {
+        return animated && collapseArrowInitialized && isAttachedToWindow() && isLaidOut() && ContextMenuMotion.enabled();
+    }
+
+    private void updateCollapseRotation(boolean collapsed, boolean animated) {
+        if (animated && collapseArrowTarget == collapsed) {
+            return;
+        }
+        collapseArrowInitialized = true;
+        collapseArrowTarget = collapsed;
         collapsedArrow.animate().cancel();
-        collapsedArrow.animate().rotation(collapsed ? 0 : 180).setDuration(340).setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT).start();
+        final float rotation = collapsed ? 0f : 180f;
+        if (animated) {
+            collapsedArrow.animate().rotation(rotation).setDuration(280).setInterpolator(ContextMenuMotion.OPEN).start();
+        } else {
+            collapsedArrow.setRotation(rotation);
+        }
     }
 
     public View getCollapseContainer() {
@@ -109,11 +146,29 @@ public class TextCheckCell2 extends FrameLayout {
 
     public void hideCollapseArrow() {
         if (collapseViewContainer != null) {
+            resetCollapseAnimations();
             collapseViewContainer.setVisibility(View.GONE);
         }
         if (checkBoxClickArea != null) {
+            checkBoxClickArea.setOnClickListener(null);
+            checkBoxClickArea.setClickable(false);
             checkBoxClickArea.setVisibility(View.GONE);
         }
+    }
+
+    private void resetCollapseAnimations() {
+        if (collapsedArrow != null) {
+            collapseArrowInitialized = false;
+            collapsedArrow.animate().cancel();
+            collapsedArrow.setRotation(collapseArrowTarget ? 0f : 180f);
+            animatedTextView.cancelAnimation();
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        resetCollapseAnimations();
+        super.onDetachedFromWindow();
     }
 
     public TextCheckCell2(Context context) {
@@ -132,7 +187,7 @@ public class TextCheckCell2 extends FrameLayout {
         textView.setSingleLine(true);
         textView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
         textView.setEllipsize(TextUtils.TruncateAt.END);
-        addView(textView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, LocaleController.isRTL ? 64 : 21, 0, LocaleController.isRTL ? 21 : 64, 0));
+        addView(textView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, LocaleController.isRTL ? TEXT_END_MARGIN : TEXT_START_MARGIN, 0, LocaleController.isRTL ? TEXT_START_MARGIN : TEXT_END_MARGIN, 0));
 
         valueTextView = new TextView(context);
         valueTextView.setTypeface(AndroidUtilities.regular());
@@ -144,7 +199,7 @@ public class TextCheckCell2 extends FrameLayout {
         valueTextView.setSingleLine(true);
         valueTextView.setPadding(0, 0, 0, 0);
         valueTextView.setEllipsize(TextUtils.TruncateAt.END);
-        addView(valueTextView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, LocaleController.isRTL ? 64 : 21, 35, LocaleController.isRTL ? 21 : 64, 0));
+        addView(valueTextView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, LocaleController.isRTL ? TEXT_END_MARGIN : TEXT_START_MARGIN, 35, LocaleController.isRTL ? TEXT_START_MARGIN : TEXT_END_MARGIN, 0));
 
         checkBox = new Switch(context);
         checkBox.setDrawIconType(1);
@@ -166,24 +221,51 @@ public class TextCheckCell2 extends FrameLayout {
                 Theme.key_windowBackgroundWhite, Theme.key_windowBackgroundWhite);
     }
 
-    @Override
-    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        if (isMultiline) {
-            super.onMeasure(MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
-        } else {
-            super.onMeasure(MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(valueTextView.getVisibility() == VISIBLE ? 64 : 50) + (needDivider ? 1 : 0), MeasureSpec.EXACTLY));
+    private static int getCollapseBadgeWidthLimit(int availableWidth) {
+        return Math.min(availableWidth, Math.max(dp(COLLAPSE_ARROW_SIZE), availableWidth - dp(COLLAPSE_TITLE_MIN_WIDTH) - dp(COLLAPSE_GAP)));
+    }
+
+    private static final class CollapseCounterView extends AnimatedTextView {
+        CollapseCounterView(Context context) {
+            super(context, false, true, true);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            // AnimatedTextView's internal layout can be wider than a tight (or zero) AT_MOST spec.
+            setMeasuredDimension(Math.min(getMeasuredWidth(), MeasureSpec.getSize(widthMeasureSpec)), getMeasuredHeight());
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (getWidth() > 0) {
+                super.onDraw(canvas);
+            }
         }
     }
 
     @Override
-    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-        super.onLayout(changed, left, top, right, bottom);
-        if (collapseViewContainer != null) {
-            if (LocaleController.isRTL) {
-                collapseViewContainer.setTranslationX(textView.getLeft() - collapseViewContainer.getMeasuredWidth() - dp(8));
-            } else {
-                collapseViewContainer.setTranslationX(textView.getRight() + dp(8));
-            }
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        final int widthSpec = MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY);
+        final int heightSpec = isMultiline ? MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                : MeasureSpec.makeMeasureSpec(dp(valueTextView.getVisibility() == VISIBLE ? 64 : 50) + (needDivider ? 1 : 0), MeasureSpec.EXACTLY);
+        int endMargin = dp(TEXT_END_MARGIN);
+        if (collapseViewContainer != null && collapseViewContainer.getVisibility() == VISIBLE) {
+            measureChildWithMargins(collapseViewContainer, widthSpec, 0, heightSpec, 0);
+            endMargin = dp(SWITCH_AREA_WIDTH + COLLAPSE_GAP) + collapseViewContainer.getMeasuredWidth() + dp(COLLAPSE_GAP);
+        }
+        setTextEndMargin(textView, endMargin);
+        setTextEndMargin(valueTextView, endMargin);
+        super.onMeasure(widthSpec, heightSpec);
+    }
+
+    private void setTextEndMargin(TextView view, int margin) {
+        LayoutParams params = (LayoutParams) view.getLayoutParams();
+        if (LocaleController.isRTL) {
+            params.leftMargin = margin;
+        } else {
+            params.rightMargin = margin;
         }
     }
 
@@ -192,6 +274,9 @@ public class TextCheckCell2 extends FrameLayout {
     }
 
     public void setTextAndCheck(String text, boolean checked, boolean divider, boolean animated) {
+        if (!TextUtils.equals(textView.getText(), text)) {
+            resetCollapseAnimations();
+        }
         textView.setText(text);
         isMultiline = false;
         checkBox.setChecked(checked, animated);
@@ -205,6 +290,9 @@ public class TextCheckCell2 extends FrameLayout {
     }
 
     public void setTextAndValueAndCheck(CharSequence text, CharSequence value, boolean checked, boolean multiline, boolean divider) {
+        if (!TextUtils.equals(textView.getText(), text)) {
+            resetCollapseAnimations();
+        }
         textView.setText(text);
         valueTextView.setText(value);
         checkBox.setChecked(checked, false);

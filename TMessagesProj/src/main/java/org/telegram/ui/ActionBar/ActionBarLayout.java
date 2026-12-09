@@ -598,6 +598,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
 
     private Runnable delayedOpenAnimationRunnable;
     private boolean chatTransition;
+    private LayoutContainer slidingChatContainer;
 
     private boolean inBubbleMode;
 
@@ -1291,6 +1292,14 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             final boolean m3Result = super.drawChild(canvas, child, drawingTime);
             canvas.restoreToCount(restoreCount2);
             return m3Result;
+        }
+        if (slidingChatContainer != null && (child == containerView || child == containerViewBack)) {
+            // Treat the two conversations as separate panes. Even a transparent header must
+            // never reveal the other conversation's text under the moving pane.
+            final boolean result = clipChatSlidePane(canvas, child == slidingChatContainer)
+                    && super.drawChild(canvas, child, drawingTime);
+            canvas.restoreToCount(restoreCount2);
+            return result;
         }
         // exteraGram 12.9.0, drawChild: на «пружинном маршруте» (открытие/закрытие фрагмента
         // без жеста предиктивного назад) уезжающий экран дополнительно притемняется.
@@ -2328,7 +2337,35 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
 
     private static final int CHAT_TRANSITION_DURATION = 235;
 
+    private void prepareChatSlide(BaseFragment from, BaseFragment to, boolean open) {
+        if (from instanceof ChatActivity first && to instanceof ChatActivity second
+                && (first.getCurrentAccount() != second.getCurrentAccount() || first.getDialogId() != second.getDialogId())) {
+            resetChatContainer(containerView);
+            resetChatContainer(containerViewBack);
+            slidingChatContainer = open ? containerView : containerViewBack;
+            if (USE_ACTIONBAR_CROSSFADE) {
+                invalidateActionBars();
+            }
+        }
+    }
+
+    private boolean clipChatSlidePane(Canvas canvas, boolean moving) {
+        final int left = getPaddingLeft();
+        final int right = Math.max(left, getWidth() - getPaddingRight());
+        final boolean rtl = LocaleController.isRTL;
+        final float boundary = MathUtils.clamp(slidingChatContainer.getX() + (rtl ? slidingChatContainer.getWidth() : 0), left, right);
+        final boolean onRight = moving != rtl;
+        return canvas.clipRect(onRight ? boundary : left, 0, onRight ? right : boundary, getHeight());
+    }
+
     private void applyChatTransitionFrame(boolean open, float fraction) {
+        if (slidingChatContainer != null) {
+            final float spatial = ContextMenuMotion.CLOSE.getInterpolation(fraction);
+            final int width = Math.max(0, getWidth() - getPaddingLeft() - getPaddingRight());
+            slidingChatContainer.setTranslationX(width * (LocaleController.isRTL ? -1f : 1f) * (open ? 1f - spatial : spatial));
+            invalidate();
+            return;
+        }
         // Closing swaps the container references, but the chat still draws on top.
         LayoutContainer chat = open ? containerView : containerViewBack;
         LayoutContainer previous = open ? containerViewBack : containerView;
@@ -2389,6 +2426,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             return;
         }
         chatTransition = false;
+        slidingChatContainer = null;
         resetChatContainer(containerView);
         resetChatContainer(containerViewBack);
         swipeProgress = 0f;
@@ -2938,6 +2976,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                 if (animation == null) {
                     chatTransition = !preview && fragment instanceof ChatActivity;
                     if (chatTransition) {
+                        prepareChatSlide(currentFragment, fragment, true);
                         applyChatTransitionFrame(true, 0f);
                     } else if (USE_SPRING_ANIMATION) {
                         if (preview) {
@@ -3339,8 +3378,10 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             AndroidUtilities.hideKeyboard(parentActivity.getCurrentFocus());
         }
         setInnerTranslationX(0);
-        boolean needAnimation = !forceNoAnimation && (inPreviewMode || transitionAnimationPreviewMode || animated && MessagesController.getGlobalMainSettings().getBoolean("view_animations", true));
         final BaseFragment currentFragment = fragmentsStack.get(fragmentsStack.size() - 1);
+        final boolean needAnimation = !forceNoAnimation && (inPreviewMode || transitionAnimationPreviewMode || animated
+                && (currentFragment instanceof ChatActivity ? ContextMenuMotion.enabled()
+                    : MessagesController.getGlobalMainSettings().getBoolean("view_animations", true)));
         BaseFragment previousFragment = null;
         if (fragmentsStack.size() > 1) {
             previousFragment = fragmentsStack.get(fragmentsStack.size() - 2);
@@ -3448,6 +3489,9 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     final boolean preview = inPreviewMode || transitionAnimationPreviewMode;
                     chatTransition = !preview && !predictiveBackInProgress && currentFragment instanceof ChatActivity
                             && ContextMenuMotion.enabled();
+                    if (chatTransition) {
+                        prepareChatSlide(currentFragment, previousFragment, false);
+                    }
                     startLayoutAnimation(false, true, preview);
                 } else {
                     currentAnimation = animation;
@@ -4443,7 +4487,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
     }
 
     public boolean isActionBarInCrossfade() {
-        if (!USE_ACTIONBAR_CROSSFADE) {
+        if (!USE_ACTIONBAR_CROSSFADE || slidingChatContainer != null) {
             return false;
         }
         // Во время M3-жеста заголовок обязан ехать вместе с карточкой.

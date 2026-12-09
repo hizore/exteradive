@@ -37,6 +37,7 @@ import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarLayout;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.ContextMenuMotion;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.CheckBoxCell;
 import org.telegram.ui.Cells.CreationTextCell;
@@ -52,7 +53,6 @@ import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.TextRadioCell;
 import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.BlurredRecyclerView;
-import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.FlickerLoadingView;
 import org.telegram.ui.Components.IViewWithInvalidateCallback;
@@ -66,6 +66,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -137,18 +138,19 @@ public abstract class BaseNekoSettingsActivity extends BaseFragment {
         listView.setLayoutManager(layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         listView.setVerticalScrollBarEnabled(false);
 
-        DefaultItemAnimator itemAnimator = new DefaultItemAnimator();
-        itemAnimator.setChangeDuration(350);
-        itemAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
-        itemAnimator.setDelayAnimations(false);
-        itemAnimator.setSupportsChangeAnimations(false);
-        listView.setItemAnimator(itemAnimator);
+        listView.setItemAnimator(null);
+        updateListAnimator(frameLayout);
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         listAdapter = createAdapter(context);
 
         listView.setAdapter(listAdapter);
-        listView.setOnItemClickListener(this::onItemClick);
+        listView.setOnItemClickListener((view, position, x, y) -> {
+            // The press callback is delayed; a rapid expand/collapse may have moved or removed this row.
+            if (view.getParent() == listView && view.getAlpha() > 0f && listView.getChildAdapterPosition(view) == position) {
+                onItemClick(view, position, x, y);
+            }
+        });
         listView.setClipToPadding(false);
         listView.setOnItemLongClickListener((view, position, x, y) -> {
             if (onItemLongClick(view, position, x, y)) {
@@ -169,6 +171,28 @@ public abstract class BaseNekoSettingsActivity extends BaseFragment {
         listView.setSections(dp(12), dp(app.exteraless.appearance.AppearanceConfig.sectionRadius()), true);
         setupAdaptiveBackground();
         return fragmentView;
+    }
+
+    private void updateListAnimator(SizeNotifierFrameLayout frameLayout) {
+        final boolean animated = ContextMenuMotion.enabled();
+        if (animated == (listView.getItemAnimator() != null)) {
+            return;
+        }
+        if (!animated) {
+            listView.setItemAnimator(null);
+            return;
+        }
+        DefaultItemAnimator itemAnimator = new DefaultItemAnimator();
+        itemAnimator.setMoveDuration(280);
+        itemAnimator.setAddDuration(180);
+        itemAnimator.setRemoveDuration(145);
+        itemAnimator.setChangeDuration(350);
+        itemAnimator.setInterpolator(ContextMenuMotion.OPACITY_IN);
+        itemAnimator.setMoveInterpolator(ContextMenuMotion.CLOSE);
+        itemAnimator.setDelayAnimations(false);
+        itemAnimator.setSupportsChangeAnimations(false);
+        itemAnimator.listenToAnimationUpdates(frameLayout::invalidateBlur);
+        listView.setItemAnimator(itemAnimator);
     }
 
     // @Override
@@ -240,6 +264,9 @@ public abstract class BaseNekoSettingsActivity extends BaseFragment {
     @Override
     public void onResume() {
         super.onResume();
+        if (listView != null && fragmentView instanceof SizeNotifierFrameLayout frameLayout) {
+            updateListAnimator(frameLayout);
+        }
         if (listAdapter != null) {
             listAdapter.notifyDataSetChanged();
         }
@@ -303,6 +330,44 @@ public abstract class BaseNekoSettingsActivity extends BaseFragment {
         rowCount = 0;
         rowMap.clear();
         rowMapReverse.clear();
+    }
+
+    /** Use when only the contiguous children immediately below this header have changed. */
+    protected final void updateCollapsibleGroup(int header, boolean expanded) {
+        final int previousCount = rowCount;
+        final boolean animate = listAdapter != null && ContextMenuMotion.enabled();
+        final HashMap<Integer, String> previousKeys = animate ? new HashMap<>(rowMapReverse) : null;
+        updateRows();
+        if (listAdapter == null) {
+            return;
+        }
+        final int delta = rowCount - previousCount;
+        if (!animate || (expanded ? delta <= 0 : delta >= 0) || !isOnlyGroupUpdate(previousKeys, previousCount, header, delta)) {
+            listAdapter.notifyDataSetChanged();
+            return;
+        }
+        if (expanded) {
+            listAdapter.notifyItemRangeInserted(header + 1, delta);
+        } else {
+            listAdapter.notifyItemRangeRemoved(header + 1, -delta);
+        }
+        listAdapter.notifyItemChanged(header);
+    }
+
+    private boolean isOnlyGroupUpdate(HashMap<Integer, String> previousKeys, int previousCount, int header, int delta) {
+        if (header < 0 || header >= Math.min(previousCount, rowCount) || previousKeys.get(header) == null) {
+            return false;
+        }
+        final int tail = header + 1 + Math.max(0, -delta);
+        for (int i = 0; i < previousCount; i++) {
+            if (i <= header || i >= tail) {
+                final int now = i <= header ? i : i + delta;
+                if (!Objects.equals(previousKeys.get(i), rowMapReverse.get(now))) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     protected static final class CollapsibleGroup {
@@ -408,12 +473,15 @@ public abstract class BaseNekoSettingsActivity extends BaseFragment {
         protected void drawList(Canvas blurCanvas, boolean top, ArrayList<IViewWithInvalidateCallback> views) {
             for (int j = 0; j < listView.getChildCount(); j++) {
                 View child = listView.getChildAt(j);
-                if (child.getY() < listView.blurTopPadding + dp(100)) {
-                    int restore = blurCanvas.save();
-                    blurCanvas.translate(getX() + child.getX(), getY() + listView.getY() + child.getY());
-                    child.draw(blurCanvas);
-                    blurCanvas.restoreToCount(restore);
+                final float alpha = child.getAlpha();
+                if (child.getVisibility() != View.VISIBLE || alpha <= 0f || child.getY() >= listView.blurTopPadding + dp(100)) continue;
+                final int restore = blurCanvas.save();
+                blurCanvas.translate(getX() + child.getX(), getY() + listView.getY() + child.getY());
+                if (alpha < 1f) {
+                    blurCanvas.saveLayerAlpha(0, 0, child.getWidth(), child.getHeight(), Math.round(alpha * 255));
                 }
+                child.draw(blurCanvas);
+                blurCanvas.restoreToCount(restore);
             }
         }
 

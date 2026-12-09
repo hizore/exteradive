@@ -267,7 +267,7 @@ public class OpenExteraAyuMomentsActivity extends BaseNekoSettingsActivity {
             toggleAyuConfig(view, NaConfig.INSTANCE.getSaveInArchivedChats(), false);
         } else if (position == saveMediaRow) {
             saveMediaExpanded = !saveMediaExpanded;
-            rebuildRowsAndNotify();
+            updateCollapsibleGroup(position, saveMediaExpanded);
         } else if (position == saveMediaPrivateChatsRow) {
             toggleSaveMediaKind(view, NaConfig.INSTANCE.getSaveMediaInPrivateChats());
         } else if (position == saveMediaPublicChannelsRow) {

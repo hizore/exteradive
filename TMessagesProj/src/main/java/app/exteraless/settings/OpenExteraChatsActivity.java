@@ -1765,67 +1765,67 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
         // в правой зоне TextCheckCell2 за разделителем.
         if (position == repliesGroupRow) {
             repliesExpanded = !repliesExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, repliesExpanded);
             return;
         } else if (position == hideReactionsGroupRow) {
             hideReactionsExpanded = !hideReactionsExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, hideReactionsExpanded);
             return;
         } else if (position == unlimitedGroupRow) {
             unlimitedExpanded = !unlimitedExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, unlimitedExpanded);
             return;
         } else if (position == quickTransitionGroupRow) {
             quickTransitionExpanded = !quickTransitionExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, quickTransitionExpanded);
             return;
         } else if (position == chatMenuGroupRow) {
             chatMenuExpanded = !chatMenuExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, chatMenuExpanded);
             return;
         } else if (position == messageMenuGroupRow) {
             messageMenuExpanded = !messageMenuExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, messageMenuExpanded);
             return;
         } else if (position == mediaViewerMenuGroupRow) {
             mediaViewerMenuExpanded = !mediaViewerMenuExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, mediaViewerMenuExpanded);
             return;
         } else if (position == actionBarButtonsGroupRow) {
             actionBarButtonsExpanded = !actionBarButtonsExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, actionBarButtonsExpanded);
             return;
         } else if (position == extendedSettingsGroupRow) {
             extendedSettingsExpanded = !extendedSettingsExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, extendedSettingsExpanded);
             return;
         } else if (position == pauseGroupRow) {
             pauseExpanded = !pauseExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, pauseExpanded);
             return;
         } else if (position == premiumElementsGroupRow) {
             premiumElementsExpanded = !premiumElementsExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, premiumElementsExpanded);
             return;
         } else if (position == deleteMenuGroupRow) {
             deleteMenuExpanded = !deleteMenuExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, deleteMenuExpanded);
             return;
         } else if (position == askWhenGroupRow) {
             askWhenExpanded = !askWhenExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, askWhenExpanded);
             return;
         } else if (position == stripTrackingGroupRow) {
             stripTrackingExpanded = !stripTrackingExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, stripTrackingExpanded);
             return;
         } else if (position == hideAiGroupRow) {
             hideAiExpanded = !hideAiExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, hideAiExpanded);
             return;
         } else if (position == hideSettingsGroupRow) {
             hideSettingsExpanded = !hideSettingsExpanded;
-            reloadList();
+            updateCollapsibleGroup(position, hideSettingsExpanded);
             return;
         } else if (position == trackingFilterRow) {
             showTrackingFilterOptions(view);

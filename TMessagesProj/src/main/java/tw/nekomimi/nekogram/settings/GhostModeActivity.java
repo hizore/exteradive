@@ -94,14 +94,15 @@ public class GhostModeActivity extends BaseNekoSettingsActivity {
     }
 
     private void updateGhostViews() {
-        var isActive = NekoConfig.isGhostModeActive();
-
         listAdapter.notifyItemChanged(ghostModeToggleRow, PARTIAL);
-        listAdapter.notifyItemChanged(sendReadMessagePacketsRow, !isActive);
-        listAdapter.notifyItemChanged(sendOnlinePacketsRow, !isActive);
-        listAdapter.notifyItemChanged(sendUploadProgressRow, !isActive);
-        listAdapter.notifyItemChanged(sendReadStoriesPacketsRow, !isActive);
-        listAdapter.notifyItemChanged(sendOfflinePacketAfterOnlineRow, isActive);
+        if (ghostModeMenuExpanded) {
+            var isActive = NekoConfig.isGhostModeActive();
+            listAdapter.notifyItemChanged(sendReadMessagePacketsRow, !isActive);
+            listAdapter.notifyItemChanged(sendOnlinePacketsRow, !isActive);
+            listAdapter.notifyItemChanged(sendUploadProgressRow, !isActive);
+            listAdapter.notifyItemChanged(sendReadStoriesPacketsRow, !isActive);
+            listAdapter.notifyItemChanged(sendOfflinePacketAfterOnlineRow, isActive);
+        }
 
         NotificationCenter.getInstance(UserConfig.selectedAccount).postNotificationName(NotificationCenter.mainUserInfoChanged);
     }

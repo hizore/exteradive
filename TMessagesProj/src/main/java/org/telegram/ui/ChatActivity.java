@@ -21076,10 +21076,8 @@ public class ChatActivity extends BaseFragment implements
                 globalIgnoreLayout = false;
             }
             if (avatarContainer != null && avatarContainer.getLayoutParams() instanceof ViewGroup.MarginLayoutParams params) {
-                final boolean twoIcons = (showSearchAsIcon || audioCallIconItem != null && audioCallIconItem.getVisibility() == View.VISIBLE
-                        || UserObject.isBotForumWithEditableTopics(currentUser))
-                        && (chatMode != MODE_SAVED || topicsPanelItem != null && topicsPanelItem.getVisibility() == View.VISIBLE);
-                params.rightMargin = isTitleCentered() ? 0 : dp(twoIcons ? 92 : 52);
+                // The header reserves any additional space from the measured menu in the same pass.
+                params.rightMargin = isTitleCentered() ? 0 : dp(52);
             }
 
             setMeasuredDimension(allWidth, heightSize);
@@ -21668,12 +21666,26 @@ public class ChatActivity extends BaseFragment implements
         headerItem.setForceHidden(centered);
         headerItem.setSubItemShown(call, full != null && !inline);
         headerItem.setSubItemShown(video_call, full != null && full.video_calls_available);
-        if (inline && animated && openAnimationStartTime != 0 && audioCallIconItem.getVisibility() != View.VISIBLE) {
-            View item = audioCallIconItem.createView();
-            item.setAlpha(0f);
-            item.animate().alpha(1f).setDuration(160).setInterpolator(CubicBezierInterpolator.EASE_IN).setStartDelay(50).start();
+        final int visibility = inline ? View.VISIBLE : View.GONE;
+        final boolean changed = audioCallIconItem.getVisibility() != visibility;
+        audioCallIconItem.setVisibility(visibility);
+        final View item = audioCallIconItem.getView();
+        if (item == null) return;
+        final boolean reveal = inline && animated && item.isAttachedToWindow() && ContextMenuMotion.enabled();
+        if (reveal && !changed) return;
+        item.animate().cancel();
+        if (reveal) {
+            // Keep a positive alpha so the glass pill measures the new item on its first frame.
+            item.setAlpha(.01f);
+            item.setScaleX(ContextMenuMotion.OPEN_SCALE);
+            item.setScaleY(ContextMenuMotion.OPEN_SCALE);
+            item.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(0)
+                    .setDuration(220).setInterpolator(ContextMenuMotion.CLOSE).start();
+        } else {
+            item.setAlpha(1f);
+            item.setScaleX(1f);
+            item.setScaleY(1f);
         }
-        audioCallIconItem.setVisibility(inline ? View.VISIBLE : View.GONE);
     }
 
     private void checkActionBarMenu(boolean animated) {

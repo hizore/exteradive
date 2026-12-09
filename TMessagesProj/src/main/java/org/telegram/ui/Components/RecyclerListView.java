@@ -1281,13 +1281,14 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
                     }
                 }
                 if (currentChildView instanceof ViewGroup) {
-                    float x = event.getX() - currentChildView.getLeft();
-                    float y = event.getY() - currentChildView.getTop();
+                    // A moving row's click targets follow its visual position, not its final layout bounds.
+                    float x = event.getX() - currentChildView.getX();
+                    float y = event.getY() - currentChildView.getY();
                     ViewGroup viewGroup = (ViewGroup) currentChildView;
                     final int count = viewGroup.getChildCount();
                     for (int i = count - 1; i >= 0; i--) {
                         final View child = viewGroup.getChildAt(i);
-                        if (x >= child.getLeft() && x <= child.getRight() && y >= child.getTop() && y <= child.getBottom()) {
+                        if (child.getVisibility() == VISIBLE && x >= child.getLeft() && x < child.getRight() && y >= child.getTop() && y < child.getBottom()) {
                             if (child.isClickable()) {
                                 // todo: recursion search ???
 
@@ -1300,7 +1301,7 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
                 currentChildPosition = -1;
                 if (currentChildView != null) {
                     currentChildPosition = getClickChildPosition(currentChildView);
-                    MotionEvent childEvent = MotionEvent.obtain(0, 0, event.getActionMasked(), event.getX() - currentChildView.getLeft(), event.getY() - currentChildView.getTop(), 0);
+                    MotionEvent childEvent = MotionEvent.obtain(0, 0, event.getActionMasked(), event.getX() - currentChildView.getX(), event.getY() - currentChildView.getY(), 0);
                     if (currentChildView.onTouchEvent(childEvent)) {
                         interceptedByChild = true;
                     }

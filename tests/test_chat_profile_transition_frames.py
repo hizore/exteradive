@@ -23,10 +23,19 @@ def test_chat_close_transforms_the_outgoing_container_and_cleans_up(tmp_path):
     source = (UI / "ActionBar/ActionBarLayout.java").read_text(encoding="utf-8")
     assert "CHAT_TRANSITION_DURATION = 235" in source
     assert "chatTransition = !preview && !predictiveBackInProgress && currentFragment instanceof ChatActivity" in source
-    frames = source[source.index("    private void applyChatTransitionFrame("):source.index("    private void startChatTransition(")]
+    assert "if (!USE_ACTIONBAR_CROSSFADE || slidingChatContainer != null)" in source
+    frames = source[source.index("    private void prepareChatSlide("):source.index("    private void startChatTransition(")]
     reset = source[source.index("    private void resetChatTransition("):source.index("    private void startLayoutAnimation(")]
     run_java(tmp_path, "ChatTransitionTest", """
 class ChatTransitionTest {
+    static class BaseFragment {}
+    static class ChatActivity extends BaseFragment {
+        final int account;
+        final long dialog;
+        ChatActivity(int account, long dialog) { this.account = account; this.dialog = dialog; }
+        int getCurrentAccount() { return account; }
+        long getDialogId() { return dialog; }
+    }
     static class View {
         float alpha = 1, sx = 1, sy = 1, x, y;
         void setAlpha(float v) { alpha = v; }
@@ -36,29 +45,87 @@ class ChatTransitionTest {
         void setTranslationY(float v) { y = v; }
         void checkClean() { require(alpha == 1 && sx == 1 && sy == 1 && x == 0 && y == 0); }
     }
-    static class LayoutContainer extends View {}
+    class LayoutContainer extends View {
+        float getX() { return getPaddingLeft() + x; }
+        int getWidth() { return ChatTransitionTest.this.getWidth() - getPaddingLeft() - getPaddingRight(); }
+    }
+    static class Canvas {
+        float left, right;
+        boolean clipRect(float left, float top, float right, float bottom) {
+            this.left = left;
+            this.right = right;
+            require(top == 0 && bottom == 800);
+            return left < right;
+        }
+    }
     static class MathUtils {
         static float clamp(float x, float min, float max) { return Math.min(max, Math.max(min, x)); }
     }
     static class ContextMenuMotion {
         interface Curve { float getInterpolation(float f); }
         static Curve OPACITY_IN = f -> 1 - (float)Math.pow(1 - f, 3);
+        static Curve CLOSE = f -> spring(f, 1, 7);
         SPRING
     }
     static class LocaleController { static boolean isRTL; }
     boolean chatTransition;
     static final boolean USE_ACTIONBAR_CROSSFADE = true;
     float swipeProgress;
+    int width = 399;
+    int getWidth() { return width; }
+    int getHeight() { return 800; }
+    int getPaddingLeft() { return 11; }
+    int getPaddingRight() { return 23; }
     void invalidateActionBars() {}
+    void invalidate() {}
     final LayoutContainer containerView = new LayoutContainer(), containerViewBack = new LayoutContainer();
+    LayoutContainer slidingChatContainer;
     static float dp(int value) { return value; }
     static float lerp(float a, float b, float f) { return a + (b - a) * f; }
     static void require(boolean result) { if (!result) throw new AssertionError(); }
     FRAMES
     RESET
+    void checkSlide(boolean open, boolean rtl) {
+        LocaleController.isRTL = rtl;
+        chatTransition = true;
+        prepareChatSlide(new ChatActivity(0, -1), new ChatActivity(0, 2), open);
+        LayoutContainer moving = open ? containerView : containerViewBack;
+        LayoutContainer still = open ? containerViewBack : containerView;
+        require(slidingChatContainer == moving);
+        Canvas movingClip = new Canvas(), stillClip = new Canvas();
+        int paneWidth = moving.getWidth();
+        float prevSize = open ? 0 : paneWidth;
+        for (int i = 0; i <= 100; i++) {
+            applyChatTransitionFrame(open, i / 100f);
+            still.checkClean();
+            require(moving.alpha == 1 && moving.sx == 1 && moving.sy == 1 && moving.y == 0);
+            boolean movingVisible = clipChatSlidePane(movingClip, true);
+            boolean stillVisible = clipChatSlidePane(stillClip, false);
+            Canvas left = rtl ? movingClip : stillClip;
+            Canvas right = rtl ? stillClip : movingClip;
+            require(left.left == getPaddingLeft() && right.right == getWidth() - getPaddingRight());
+            require(left.right == right.left);
+            float size = movingClip.right - movingClip.left;
+            require(size >= 0 && size <= paneWidth);
+            require(open ? size >= prevSize : size <= prevSize);
+            require(movingVisible == (size > 0) && stillVisible == (size < paneWidth));
+            prevSize = size;
+        }
+        require(prevSize == (open ? paneWidth : 0));
+        applyChatTransitionFrame(open, .2f);
+        resetChatTransition();
+        containerView.checkClean();
+        containerViewBack.checkClean();
+        require(!chatTransition && slidingChatContainer == null);
+    }
+
     public static void main(String[] args) {
         ChatTransitionTest test = new ChatTransitionTest();
         test.chatTransition = true;
+        test.prepareChatSlide(new BaseFragment(), new ChatActivity(0, 1), true);
+        require(test.slidingChatContainer == null);
+        test.prepareChatSlide(new ChatActivity(0, 1), new ChatActivity(0, 1), true);
+        require(test.slidingChatContainer == null);
         test.applyChatTransitionFrame(true, 0);
         require(test.containerView.alpha == 0 && test.containerView.x == 32);
         test.applyChatTransitionFrame(true, 1);
@@ -86,9 +153,183 @@ class ChatTransitionTest {
         test.containerView.checkClean();
         test.containerViewBack.checkClean();
         require(!test.chatTransition && test.swipeProgress == 0);
+        for (boolean rtl : new boolean[]{false, true}) {
+            test.checkSlide(true, rtl);
+            test.checkSlide(false, rtl);
+        }
+        test.chatTransition = true;
+        test.prepareChatSlide(new ChatActivity(0, 1), new ChatActivity(1, 1), true);
+        require(test.slidingChatContainer == test.containerView);
+        test.resetChatTransition();
     }
 }
 """.replace("FRAMES", frames).replace("RESET", reset).replace("SPRING", spring_source()))
+
+
+def test_chat_header_remeasures_text_and_centered_avatar_against_menu(tmp_path):
+    source = (UI / "Components/ChatAvatarContainer.java").read_text(encoding="utf-8")
+    geometry = source[source.index("    private void measureHeaderPositions("):source.index("    private boolean glassMode;")]
+    assert "fadeOutToLessWidth" not in source
+    assert "canvas.clipRect(headerTextLeft, 0, getHeaderTextClipRight(), getHeight())" in source
+    action_bar = (UI / "ActionBar/ActionBar.java").read_text(encoding="utf-8")
+    measure = action_bar[action_bar.index("    protected void onMeasure("):action_bar.index("    public void setMenuOffsetSuppressed(")]
+    handoff = measure.index("chatHeader.setMeasuredHeaderMenuWidth(headerMenuWidth)")
+    assert measure.rindex("menu.measure(") < handoff < measure.index("measureChildWithMargins(child,")
+    run_java(tmp_path, "ChatHeaderWidthTest", """
+class ChatHeaderWidthTest {
+    static final int VISIBLE = 0;
+    static class Avatar {
+        int visibility;
+        int getVisibility() { return visibility; }
+    }
+    static class MarginLayoutParams { int rightMargin; }
+    static class AndroidUtilities { static boolean isTablet() { return false; } }
+    static class ChatHeaderUiHelper {
+        static boolean material3;
+        static boolean isMaterial3ChatHeaderStyle() { return material3; }
+        static int getAvatarInsetPx() { return material3 ? 0 : 1; }
+    }
+    final Avatar avatarImageView = new Avatar();
+    final MarginLayoutParams params = new MarginLayoutParams();
+    boolean centered, preview, glassMode;
+    int headerMenuWidth, headerTextLeft, headerTextWidth, headerTextRightLimit, headerAvatarLeft;
+    float translationX;
+    int avatarSizeInDp = 42, leftPadding = 4, rightAvatarPadding = 0;
+    static int dp(float f) { return (int) Math.ceil(f); }
+    boolean isCentered() { return centered; }
+    boolean isPreviewMode() { return preview; }
+    float getTranslationX() { return translationX; }
+    Object getLayoutParams() { return params; }
+    void measure(int width) { measureHeaderPositions(width, avatarSizeInDp - 2 * ChatHeaderUiHelper.getAvatarInsetPx()); }
+    GEOMETRY
+    static void check(boolean value) { if (!value) throw new AssertionError(); }
+    public static void main(String[] args) {
+        for (boolean material3 : new boolean[]{false, true}) {
+            ChatHeaderUiHelper.material3 = material3;
+            ChatHeaderWidthTest test = new ChatHeaderWidthTest();
+            test.avatarSizeInDp = material3 ? 46 : 42;
+            test.glassMode = material3;
+            test.params.rightMargin = 52;
+            int width = 268;
+            test.headerMenuWidth = 46;
+            test.measure(width);
+            int avatar = test.headerAvatarLeft;
+            int titleLeft = test.headerTextLeft;
+            int titleWidth = test.headerTextWidth;
+            check(titleWidth > 0);
+            for (int menu : new int[]{88, 130, 170}) {
+                test.headerMenuWidth = menu;
+                test.measure(width);
+                check(test.headerAvatarLeft == avatar && test.headerTextLeft == titleLeft);
+                check(test.headerTextWidth < titleWidth && test.headerTextWidth >= 0);
+                check(titleLeft + test.headerTextWidth <= width + 52 - menu - 6);
+                test.translationX = 18f;
+                check(test.getHeaderTextClipRight() + test.translationX <= width + 52 - menu - 6);
+                test.translationX = 0;
+            }
+            test.headerMenuWidth = 46;
+            test.measure(width);
+            check(test.headerTextWidth == titleWidth);
+            test.avatarImageView.visibility = 8;
+            test.measure(width);
+            check(test.headerTextLeft < titleLeft && test.headerTextWidth > titleWidth);
+
+            test.avatarImageView.visibility = VISIBLE;
+            test.params.rightMargin = 0;
+            test.centered = true;
+            test.headerMenuWidth = 130;
+            test.measure(width);
+            check(test.headerAvatarLeft + test.avatarSizeInDp <= width - test.headerMenuWidth - 5);
+            check(test.headerTextLeft + test.headerTextWidth <= test.headerAvatarLeft - 6);
+            int ordinary = test.headerTextWidth;
+            test.preview = true;
+            test.measure(width);
+            check(test.headerTextWidth < ordinary);
+            test.measure(80);
+            check(test.headerAvatarLeft == 0 && test.headerTextWidth == 0);
+        }
+    }
+}
+""".replace("GEOMETRY", geometry))
+
+
+def test_late_call_button_reserves_space_once_and_cleans_up_when_hidden(tmp_path):
+    source = (UI / "ChatActivity.java").read_text(encoding="utf-8")
+    update = source[source.index("    private void updateHeaderCallActions("):source.index("    private void checkActionBarMenu(")]
+    run_java(tmp_path, "CallButtonRevealTest", """
+class CallButtonRevealTest {
+    static class View {
+        static final int VISIBLE = 0, GONE = 8;
+        float alpha = 1, x = 1, y = 1;
+        int starts, cancels;
+        boolean isAttachedToWindow() { return true; }
+        void setAlpha(float value) { alpha = value; }
+        void setScaleX(float value) { x = value; }
+        void setScaleY(float value) { y = value; }
+        View animate() { return this; }
+        View alpha(float v) { return this; }
+        View scaleX(float v) { return this; }
+        View scaleY(float v) { return this; }
+        View setStartDelay(int delay) { return this; }
+        View setDuration(int duration) { return this; }
+        View setInterpolator(Object curve) { return this; }
+        void start() { starts++; }
+        void cancel() { cancels++; }
+    }
+    static class Item {
+        int visibility = View.GONE;
+        View view;
+        void setVisibility(int value) { visibility = value; if (value == View.VISIBLE && view == null) view = new View(); }
+        int getVisibility() { return visibility; }
+        View getView() { return view; }
+        boolean audio, video, hidden;
+        void setForceHidden(boolean value) { hidden = value; }
+        void setSubItemShown(int item, boolean value) { if (item == call) audio = value; else video = value; }
+    }
+    static class TLRPC { static class UserFull { boolean video_calls_available = true; } }
+    static class ContextMenuMotion {
+        static boolean enabled = true;
+        static boolean enabled() { return enabled; }
+        static final float OPEN_SCALE = .86f;
+        static final Object CLOSE = new Object();
+    }
+    static class ChatsConfig {
+        static final ChatsConfig hideCallButton = new ChatsConfig();
+        boolean Bool() { return false; }
+    }
+    static final int call = 1, video_call = 2;
+    final Item audioCallIconItem = new Item(), headerItem = new Item();
+    boolean inPreviewMode, searching, searchItemVisible, centered;
+    TLRPC.UserFull full;
+    TLRPC.UserFull getPrivateCallInfo() { return full; }
+    boolean isTitleCentered() { return centered; }
+    UPDATE
+    static void check(boolean condition) { if (!condition) throw new AssertionError(); }
+    public static void main(String[] args) {
+        CallButtonRevealTest test = new CallButtonRevealTest();
+        test.updateHeaderCallActions(true);
+        check(test.audioCallIconItem.view == null && !test.headerItem.audio);
+        test.full = new TLRPC.UserFull();
+        test.updateHeaderCallActions(true);
+        View view = test.audioCallIconItem.view;
+        check(test.audioCallIconItem.visibility == View.VISIBLE && view.alpha > 0f && view.alpha < 1f && view.x < 1f && view.y < 1f);
+        check(!test.headerItem.audio && test.headerItem.video && view.starts == 1);
+        test.updateHeaderCallActions(true);
+        check(view.starts == 1 && view.cancels == 1);
+        test.searching = true;
+        test.updateHeaderCallActions(true);
+        check(test.audioCallIconItem.visibility == View.GONE && test.headerItem.audio);
+        check(view.cancels == 2 && view.alpha == 1f && view.x == 1f && view.y == 1f);
+        test.searching = false;
+        ContextMenuMotion.enabled = false;
+        test.updateHeaderCallActions(true);
+        check(test.audioCallIconItem.visibility == View.VISIBLE && view.starts == 1 && view.alpha == 1f);
+        test.centered = true;
+        test.updateHeaderCallActions(true);
+        check(test.headerItem.hidden && test.headerItem.audio && test.audioCallIconItem.visibility == View.GONE);
+    }
+}
+""".replace("UPDATE", update))
 
 
 def test_raised_message_exit_starts_at_current_lift_and_releases_the_backdrop(tmp_path):
