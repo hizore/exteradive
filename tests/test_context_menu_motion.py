@@ -1,20 +1,13 @@
 """Run the actual spring math on the JVM, without initializing Android animations."""
-import re
-import subprocess
-from pathlib import Path
+from test_chat_profile_transition_frames import run_java, spring_source
 
 
 def test_menu_springs_settle_without_an_endpoint_jump(tmp_path):
-    root = Path(__file__).resolve().parents[1]
-    source = (root / "TMessagesProj/src/main/java/org/telegram/ui/ActionBar/ContextMenuMotion.java").read_text(encoding="utf-8")
-    curves = source[source.index("    static float spring("):source.index("    @FunctionalInterface")]
-    opening = re.search(r"OPEN = t -> spring\(t, ([^)]+)\)", source)[1]
-    closing = re.search(r"CLOSE = t -> spring\(t, ([^)]+)\)", source)[1]
-    java = """
+    run_java(tmp_path, "MenuSpringTest", """
 class MenuSpringTest {
     CURVES
-    static float opening(float t) { return spring(t, OPEN_ARGS); }
-    static float closing(float t) { return spring(t, CLOSE_ARGS); }
+    static float opening(float t) { return OPEN.getInterpolation(t); }
+    static float closing(float t) { return CLOSE.getInterpolation(t); }
     public static void main(String[] args) {
         if (opening(-.01f) != 0 || opening(1.01f) != 1 || closing(0) != 0 || closing(1) != 1) {
             throw new AssertionError("wrong endpoint");
@@ -33,8 +26,4 @@ class MenuSpringTest {
         }
     }
 }
-""".replace("CURVES", curves).replace("OPEN_ARGS", opening).replace("CLOSE_ARGS", closing)
-    path = tmp_path / "MenuSpringTest.java"
-    path.write_text(java, encoding="utf-8")
-    subprocess.run(["javac", str(path)], check=True, capture_output=True, text=True)
-    subprocess.run(["java", "-cp", str(tmp_path), "MenuSpringTest"], check=True, capture_output=True, text=True)
+""".replace("CURVES", spring_source()))

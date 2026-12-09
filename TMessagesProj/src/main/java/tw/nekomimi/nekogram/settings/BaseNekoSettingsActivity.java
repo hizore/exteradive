@@ -33,6 +33,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarLayout;
 import org.telegram.ui.ActionBar.AlertDialog;
@@ -462,6 +463,7 @@ public abstract class BaseNekoSettingsActivity extends BaseFragment {
 
         public Paint blurScrimPaint = new Paint();
         Rect rectTmp = new Rect();
+        private boolean listBlurPending;
 
         public BlurContentView(Context context) {
             super(context);
@@ -470,7 +472,18 @@ public abstract class BaseNekoSettingsActivity extends BaseFragment {
         }
 
         @Override
+        public void invalidateBlur() {
+            // All animating rows feed one capture. Request it immediately on the first update.
+            if (!listBlurPending && SharedConfig.chatBlurEnabled()) {
+                listBlurPending = blurIsRunning;
+                super.invalidateBlur();
+            }
+        }
+
+        @Override
         protected void drawList(Canvas blurCanvas, boolean top, ArrayList<IViewWithInvalidateCallback> views) {
+            // The bitmap worker can request a new capture between view traversals.
+            listBlurPending = false;
             for (int j = 0; j < listView.getChildCount(); j++) {
                 View child = listView.getChildAt(j);
                 final float alpha = child.getAlpha();
@@ -487,6 +500,7 @@ public abstract class BaseNekoSettingsActivity extends BaseFragment {
 
         @Override
         protected void dispatchDraw(Canvas canvas) {
+            listBlurPending = false;
             super.dispatchDraw(canvas);
             if (hasWhiteActionBar() && listView.canScrollVertically(-1)) {
                 rectTmp.set(0, 0, getMeasuredWidth(), 1);

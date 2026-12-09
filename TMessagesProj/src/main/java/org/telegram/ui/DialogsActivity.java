@@ -4735,19 +4735,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 @Override
                 public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
                     viewPage.dialogsItemAnimator.onListScroll(-dy);
-                    int firstVisiblePosition = -1;
-                    int lastVisiblePosition = -1;
-                    for (int i = 0; i < recyclerView.getChildCount(); i++) {
-                        int position = recyclerView.getChildAdapterPosition(recyclerView.getChildAt(i));
-                        if (position >= 0) {
-                            if (lastVisiblePosition == -1 || position > lastVisiblePosition) {
-                                lastVisiblePosition = position;
-                            }
-                            if (firstVisiblePosition == -1 || position < firstVisiblePosition) {
-                                firstVisiblePosition = position;
-                            }
-                        }
-                    }
+                    final int firstVisiblePosition = firstAttachedDialogPosition(viewPage);
                     checkListLoad(viewPage);
                     invalidateScrollY = true;
                     if (fragmentView != null) {
@@ -4794,28 +4782,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                                         }
                                     }
                                 }
-                            }
-                        }
-                        float currentTranslation = scrollYOffset;
-                        float newTranslation = currentTranslation - dy;
-                        boolean applyScrollY = true;
-                        applyScrollY = false;
-                        invalidateScrollY = true;
-                        if (fragmentView != null) {
-                            fragmentView.invalidate();
-                        }
-                        if (applyScrollY) {
-                            int maxScrollYOffset = getMaxScrollYOffset();
-                            if (!(filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE && animatorFilterTabsVisible.getValue())) {
-                                maxScrollYOffset = getIdleSearchFieldHeight();
-                            }
-                            if (newTranslation < -maxScrollYOffset) {
-                                newTranslation = -maxScrollYOffset;
-                            } else if (newTranslation > 0) {
-                                newTranslation = 0;
-                            }
-                            if (newTranslation != currentTranslation) {
-                                setScrollY(newTranslation);
                             }
                         }
                     }
@@ -8155,6 +8121,25 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
             }
         }
+    }
+
+    private static int firstAttachedDialogPosition(ViewPage page) {
+        DialogsRecyclerView list = page.listView;
+        final int count = list.getChildCount();
+        if (count == 0) return RecyclerView.NO_POSITION;
+
+        int first = list.getChildAdapterPosition(list.getChildAt(0));
+        // A settled LinearLayoutManager keeps attached children in adapter order, including prefetch.
+        // Fast-scroll overlays, hidden animation children and pending moves can break that order.
+        if (first >= 0 && !list.isFastScrollAnimationRunning() && !list.hasPendingAdapterUpdates()
+                && !list.isAnimating() && page.layoutManager.getChildCount() == count) {
+            return first;
+        }
+        for (int i = 1; i < count && first != 0; i++) {
+            int position = list.getChildAdapterPosition(list.getChildAt(i));
+            if (position >= 0 && (first < 0 || position < first)) first = position;
+        }
+        return first;
     }
 
     private void checkListLoad(ViewPage viewPage) {

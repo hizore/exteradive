@@ -8,7 +8,9 @@ UI = Path(__file__).resolve().parents[1] / "TMessagesProj/src/main/java/org/tele
 
 def spring_source():
     menu = (UI / "ActionBar/ContextMenuMotion.java").read_text(encoding="utf-8")
-    return menu[menu.index("    static float spring("):menu.index("    @FunctionalInterface")]
+    curves = menu[menu.index("    public static final TimeInterpolator OPEN ="):menu.index("    public static final TimeInterpolator OPACITY_IN")]
+    factory = menu[menu.index("    private static TimeInterpolator spring("):menu.index("    @FunctionalInterface")]
+    return "interface TimeInterpolator { float getInterpolation(float t); }\n" + curves + factory
 
 
 def run_java(tmp_path, name, source):
@@ -64,7 +66,6 @@ class ChatTransitionTest {
     static class ContextMenuMotion {
         interface Curve { float getInterpolation(float f); }
         static Curve OPACITY_IN = f -> 1 - (float)Math.pow(1 - f, 3);
-        static Curve CLOSE = f -> spring(f, 1, 7);
         SPRING
     }
     static class LocaleController { static boolean isRTL; }
@@ -340,9 +341,7 @@ def test_raised_message_exit_starts_at_current_lift_and_releases_the_backdrop(tm
     easing = bezier[bezier.index("    protected PointF start;"):bezier.rindex("}")].replace("@Override", "")
     run_java(tmp_path, "RaisedMessageExitTest", """
 class RaisedMessageExitTest {
-    interface Curve { float getInterpolation(float t); }
     static class ContextMenuMotion {
-        static Curve CLOSE = t -> spring(t, 1, 7);
         SPRING
     }
     static class PointF {

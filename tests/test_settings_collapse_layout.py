@@ -242,3 +242,57 @@ class SettingsGroupUpdateTest {
     }
 }
 """.replace("UPDATE", update))
+
+
+def test_row_updates_share_a_blur_request_until_draw_or_bitmap_capture(tmp_path):
+    source = (UI.parents[2] / "tw/nekomimi/nekogram/settings/BaseNekoSettingsActivity.java").read_text(encoding="utf-8")
+    content = source[source.index("    private class BlurContentView"):source.index("    protected abstract class BaseListAdapter")]
+    run_java(tmp_path, "SettingsBlurTest", """
+import java.util.*;
+class SettingsBlurTest {
+    static class Context {}
+    static class IViewWithInvalidateCallback {}
+    static class Rect { void set(int a, int b, int c, int d) {} }
+    static class Paint { void setColor(int c) {} }
+    static class Canvas {
+        int save() { return 1; } void translate(float x, float y) {} void restoreToCount(int count) {}
+        void saveLayerAlpha(int x, int y, int w, int h, int alpha) {}
+    }
+    static class View {
+        static final int VISIBLE = 0; int getVisibility() { return VISIBLE; } float getAlpha() { return 1; }
+        int getX() { return 0; } int getY() { return 0; } int getWidth() { return 1; } int getHeight() { return 1; }
+        void draw(Canvas c) {}
+    }
+    static class ListView extends View {
+        int blurTopPadding; int getChildCount() { return 0; } View getChildAt(int i) { throw new AssertionError(); }
+        boolean canScrollVertically(int dir) { return false; }
+    }
+    static class SharedConfig { static boolean enabled = true; static boolean chatBlurEnabled() { return enabled; } }
+    static class SizeNotifierFrameLayout extends View {
+        int requests; boolean needBlur, blurIsRunning = true; ArrayList<View> blurBehindViews = new ArrayList<>();
+        SizeNotifierFrameLayout(Context c) {} public void invalidateBlur() { if (SharedConfig.enabled) requests++; }
+        int getMeasuredWidth() { return 100; } void drawBlurRect(Canvas c, float y, Rect r, Paint p, boolean top) {}
+        protected void drawList(Canvas c, boolean top, ArrayList<IViewWithInvalidateCallback> views) {}
+        protected void dispatchDraw(Canvas c) {}
+    }
+    static class Theme { static int key_divider; }
+    boolean hasWhiteActionBar() { return true; } int dp(int x) { return x; } int getThemedColor(int key) { return 0; }
+    final ListView listView = new ListView();
+    CONTENT
+    public static void main(String[] args) {
+        var view = new SettingsBlurTest().new BlurContentView(new Context());
+        Canvas canvas = new Canvas();
+        for (int i = 0; i < 12; i++) view.invalidateBlur();
+        if (view.requests != 1) throw new AssertionError("duplicate row requests");
+        view.drawList(canvas, true, null); // A bitmap capture can consume a request before the next traversal.
+        view.invalidateBlur();
+        if (view.requests != 2) throw new AssertionError("lost change after bitmap capture");
+        view.dispatchDraw(canvas);
+        SharedConfig.enabled = false;
+        view.invalidateBlur();
+        SharedConfig.enabled = true;
+        view.invalidateBlur();
+        if (view.requests != 3) throw new AssertionError("lost final frame after re-enabling blur");
+    }
+}
+""".replace("CONTENT", content))

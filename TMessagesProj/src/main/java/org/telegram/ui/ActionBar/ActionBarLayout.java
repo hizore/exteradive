@@ -2370,7 +2370,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         LayoutContainer chat = open ? containerView : containerViewBack;
         LayoutContainer previous = open ? containerViewBack : containerView;
         // Expressive spatial motion is lightly damped; the opacity never overshoots.
-        float spatial = ContextMenuMotion.spring(fraction, .86, 8);
+        float spatial = ContextMenuMotion.CHAT.getInterpolation(fraction);
         float offset = open ? 1f - spatial : spatial;
         float scale = lerp(1f, .96f, offset);
         chat.setScaleX(scale);

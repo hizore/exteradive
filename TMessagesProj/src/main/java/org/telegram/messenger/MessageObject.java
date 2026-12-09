@@ -1099,6 +1099,10 @@ public class MessageObject {
             return AndroidUtilities.lerp(height, collapsedHeight, collapsed(tp));
         }
 
+        public int paddedHeight(ChatMessageTransitionParams tp) {
+            return padTop + height(tp) + padBottom;
+        }
+
         public float collapsed(ChatMessageTransitionParams tp) {
             final boolean pastCollapsed = tp.animateExpandedQuotes ? (tp.animateExpandedQuotesFrom == null ? true : !tp.animateExpandedQuotesFrom.contains(index)) : collapsed();
             return AndroidUtilities.lerp(pastCollapsed ? 1f : 0f, collapsed() ? 1f : 0f, tp.animateChangeProgress);
@@ -1125,7 +1129,7 @@ public class MessageObject {
             for (int i = 0; i < blocks.size(); ++i) {
                 TextLayoutBlock block = blocks.get(i);
                 if (block == this) break;
-                h += block.padTop + block.height(tp) + block.padBottom;
+                h += block.paddedHeight(tp);
             }
             return h;
         }

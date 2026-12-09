@@ -15903,18 +15903,11 @@ public class ChatActivity extends BaseFragment implements
             }
             return;
         }
-        final int firstVisibleItemFinal = firstVisibleItem;
-        final int visibleItemCountFinal = visibleItemCount;
-        int totalItemCount = chatAdapter.getItemCount();
-        int checkLoadCount;
-        if (scroll) {
-            checkLoadCount = 25;
-        } else {
-            checkLoadCount = 5;
-        }
+        final boolean nearOlder = chatAdapter.getItemCount() - firstVisibleItem - visibleItemCount <= (scroll ? 25 : 5);
+        final boolean nearNewer = visibleItemCount > 0 && firstVisibleItem <= 10;
 
         if (chatMode == MODE_SEARCH) {
-            if (totalItemCount - firstVisibleItemFinal - visibleItemCountFinal <= checkLoadCount && !loading) {
+            if (nearOlder && !loading) {
                 if (!endReached[0]) {
                     loading = true;
                     waitingForLoad.add(lastLoadIndex);
@@ -15925,8 +15918,11 @@ public class ChatActivity extends BaseFragment implements
             return;
         }
 
+        if (!nearOlder && !nearNewer) {
+            return;
+        }
         AndroidUtilities.runOnUIThread(() -> {
-            if (totalItemCount - firstVisibleItemFinal - visibleItemCountFinal <= checkLoadCount && !loading) {
+            if (nearOlder && !loading) {
                 if (!endReached[0]) {
                     loading = true;
                     waitingForLoad.add(lastLoadIndex);
@@ -15941,7 +15937,7 @@ public class ChatActivity extends BaseFragment implements
                     getMessagesController().loadMessages(mergeDialogId, 0, false, 50, maxMessageId[1], 0, !cacheEndReached[1], minDate[1], classGuid, 0, 0, chatMode, threadMessageId, replyMaxReadId, lastLoadIndex++, isTopic);
                 }
             }
-            if (visibleItemCountFinal > 0 && !loadingForward && firstVisibleItemFinal <= 10) {
+            if (nearNewer && !loadingForward) {
                 if (mergeDialogId != 0 && !forwardEndReached[1]) {
                     waitingForLoad.add(lastLoadIndex);
                     getMessagesController().loadMessages(mergeDialogId, 0, false, 50, minMessageId[1], 0, true, maxDate[1], classGuid, 1, 0, chatMode, threadMessageId, replyMaxReadId, lastLoadIndex++, isTopic);
