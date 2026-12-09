@@ -25,10 +25,17 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 final class GithubRelease {
-    static final String LATEST_URL = "https://api.github.com/repos/hizore/exteradive/releases/latest";
-    private static final String DOWNLOAD_ROOT = "https://github.com/hizore/exteradive/releases/download/";
+    private static final String API_ROOT = "https://api.github.com/repos/hizore/exteradive/releases/";
+    private static final String WEB_ROOT = "https://github.com/hizore/exteradive/releases/";
+    static final String LATEST_URL = API_ROOT + "latest";
+    static final String WEB_LATEST_URL = WEB_ROOT + "latest";
     private static final Pattern TAG = Pattern.compile("v([0-9]+\\.[0-9]+\\.[0-9]+)-([1-9][0-9]{0,9})");
     private static final Pattern DIGEST = Pattern.compile("sha256:([a-fA-F0-9]{64})");
+    private static final Pattern ASSET_ID = Pattern.compile("[1-9][0-9]{0,18}");
+    private static final Pattern ASSET_ROW = Pattern.compile("<li\\b[^>]*>(.*?)</li>", Pattern.DOTALL);
+    private static final Pattern ASSET_LINK = Pattern.compile("<a\\b[^>]*?\\shref=\"([^\"]*)\"");
+    private static final Pattern CLIPBOARD_DIGEST = Pattern.compile("<clipboard-copy\\s+([^>]*)>");
+    private static final Pattern CLIPBOARD_VALUE = Pattern.compile("(?:^|\\s)value=\"([^\"]*)\"");
     private static final long MAX_APK_BYTES = 512L * 1024 * 1024;
 
     enum Abi {
@@ -102,15 +109,17 @@ final class GithubRelease {
     final String version;
     final long versionCode;
     final String url;
+    final String apiAssetUrl;
     final long size;
     final List<String> notes;
     private final byte[] sha256;
 
-    private GithubRelease(Abi abi, String version, long versionCode, String url, long size, byte[] sha256, List<String> notes) {
+    private GithubRelease(Abi abi, String version, long versionCode, String url, String apiAssetUrl, long size, byte[] sha256, List<String> notes) {
         this.abi = abi;
         this.version = version;
         this.versionCode = versionCode;
         this.url = url;
+        this.apiAssetUrl = apiAssetUrl;
         this.size = size;
         this.notes = notes;
         this.sha256 = sha256;
@@ -123,10 +132,7 @@ final class GithubRelease {
                 return null;
             }
             String tag = readString(release, "tag_name");
-            Matcher tagParts = TAG.matcher(tag);
-            if (!tagParts.matches()) {
-                throw new IOException("Invalid release tag");
-            }
+            Matcher tagParts = requireTag(tag);
             long versionCode = Long.parseLong(tagParts.group(2));
             if (versionCode <= installedVersionCode) {
                 return null;
@@ -148,23 +154,103 @@ final class GithubRelease {
                 throw new MissingAssetException(abi);
             }
 
-            String url = DOWNLOAD_ROOT + tag + "/" + assetName;
-            Matcher digest = DIGEST.matcher(readString(apk, "digest"));
+            String url = assetUrl(tag, abi);
             JsonElement sizeEntry = apk.get("size");
             long size = sizeEntry instanceof JsonPrimitive value && value.isNumber() ? Long.parseLong(value.getAsString()) : -1;
-            if (!url.equals(readString(apk, "browser_download_url")) || !digest.matches() || size <= 0 || size > MAX_APK_BYTES) {
+            if (!url.equals(readString(apk, "browser_download_url"))) {
                 throw new IOException("Invalid APK asset metadata");
             }
-            byte[] hash = new byte[32];
-            String hex = digest.group(1);
-            for (int i = 0; i < hash.length; ++i) {
-                hash[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
-            }
-            return new GithubRelease(abi, tagParts.group(1), versionCode, url, size, hash,
-                    GithubReleaseNotes.summarize(readString(release, "body")));
+            JsonElement idEntry = apk.get("id");
+            String id = idEntry instanceof JsonPrimitive value && value.isNumber() ? value.getAsString() : "";
+            String apiAssetUrl = ASSET_ID.matcher(id).matches() ? API_ROOT + "assets/" + id : null;
+            return new GithubRelease(abi, tagParts.group(1), versionCode, url, apiAssetUrl, requireSize(size),
+                    requireDigest(readString(apk, "digest")), GithubReleaseNotes.summarize(readString(release, "body")));
         } catch (JsonParseException | IllegalStateException | NumberFormatException exception) {
             throw new IOException("Invalid GitHub release response", exception);
         }
+    }
+
+    static String tagFromWebRedirect(String location) throws IOException {
+        String target;
+        try {
+            target = URI.create(WEB_LATEST_URL).resolve(location).toString();
+        } catch (IllegalArgumentException exception) {
+            throw new IOException("Malformed GitHub release redirect", exception);
+        }
+        String prefix = WEB_ROOT + "tag/";
+        if (!target.startsWith(prefix)) throw new IOException("Unexpected GitHub release redirect");
+        String tag = target.substring(prefix.length());
+        requireTag(tag);
+        return tag;
+    }
+
+    static long versionCode(String tag) throws IOException {
+        return Long.parseLong(requireTag(tag).group(2));
+    }
+
+    static String expandedAssetsUrl(String tag) {
+        return WEB_ROOT + "expanded_assets/" + tag;
+    }
+
+    static String assetUrl(String tag, Abi abi) {
+        return WEB_ROOT + "download/" + tag + "/" + abi.assetName();
+    }
+
+    static byte[] webDigest(String html, String tag, Abi abi) throws IOException {
+        // GitHub's expanded_assets fragment binds the full SHA-256 to the exact asset in its own row.
+        // Do not accept rounded sizes, source archives or an adjacent ABI's digest.
+        String expectedPath = URI.create(assetUrl(tag, abi)).getRawPath();
+        Pattern label = Pattern.compile("(?:^|\\s)aria-label=\"Copy to clipboard digest for " + Pattern.quote(abi.assetName()) + "\"");
+        byte[] digest = null;
+        Matcher rows = ASSET_ROW.matcher(html);
+        while (rows.find()) {
+            String row = rows.group(1);
+            Matcher links = ASSET_LINK.matcher(row);
+            while (links.find()) {
+                if (!expectedPath.equals(links.group(1))) continue;
+                if (digest != null) throw new IOException("Duplicate APK asset");
+                Matcher copies = CLIPBOARD_DIGEST.matcher(row);
+                while (copies.find()) {
+                    String attrs = copies.group(1);
+                    if (!label.matcher(attrs).find()) continue;
+                    Matcher value = CLIPBOARD_VALUE.matcher(attrs);
+                    if (digest != null || !value.find()) throw new IOException("Invalid digest on GitHub release page");
+                    digest = requireDigest(value.group(1));
+                }
+                if (digest == null) throw new IOException("Missing digest on GitHub release page");
+            }
+        }
+        if (digest == null) throw new MissingAssetException(abi);
+        return digest;
+    }
+
+    static GithubRelease fromWeb(String tag, Abi abi, long size, byte[] digest) throws IOException {
+        Matcher tagParts = requireTag(tag);
+        if (digest.length != 32) throw new IOException("Invalid APK digest");
+        return new GithubRelease(abi, tagParts.group(1), Long.parseLong(tagParts.group(2)), assetUrl(tag, abi), null,
+                requireSize(size), digest, List.of());
+    }
+
+    private static Matcher requireTag(String tag) throws IOException {
+        Matcher match = TAG.matcher(tag);
+        if (!match.matches()) throw new IOException("Invalid release tag");
+        return match;
+    }
+
+    private static long requireSize(long size) throws IOException {
+        if (size <= 0 || size > MAX_APK_BYTES) throw new IOException("Invalid APK size");
+        return size;
+    }
+
+    private static byte[] requireDigest(String value) throws IOException {
+        Matcher digest = DIGEST.matcher(value);
+        if (!digest.matches()) throw new IOException("Invalid APK digest");
+        byte[] hash = new byte[32];
+        String hex = digest.group(1);
+        for (int i = 0; i < hash.length; ++i) {
+            hash[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+        }
+        return hash;
     }
 
     private static String readString(JsonObject object, String name) {

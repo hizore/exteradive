@@ -239,6 +239,8 @@ public class SharedConfig {
     public static byte[] pushAuthKey;
     public static byte[] pushAuthKeyId;
     public static boolean forceForumTabs;
+    /** The profile's redesign: its colours on the whole screen, the gifts as bubbles; read by each new profile screen. */
+    public static boolean profileNewDesign = false;
     public static boolean frameMetricsEnabled;
 
     // ---- exteradive: функции DiveLite ----
@@ -875,6 +877,7 @@ public class SharedConfig {
             useSystemEmoji = preferences.getBoolean("useSystemEmoji", false);
             useSystemBoldFont = preferences.getBoolean("useSystemBoldFont", false);
             forceForumTabs = preferences.getBoolean("forceForumTabs", false);
+            profileNewDesign = preferences.getBoolean("profileNewDesign", false);
             frameMetricsEnabled = preferences.getBoolean("frameMetricsEnabled", false);
             if (useSystemBoldFont) {
                 AndroidUtilities.mediumTypeface = null;
@@ -1412,6 +1415,11 @@ public class SharedConfig {
         SharedPreferences.Editor editor = preferences.edit();
         editor.putBoolean("forceForumTabs", forceForumTabs);
         editor.apply();
+    }
+
+    public static void toggleProfileNewDesign() {
+        profileNewDesign = !profileNewDesign;
+        MessagesController.getGlobalMainSettings().edit().putBoolean("profileNewDesign", profileNewDesign).apply();
     }
 
     public static void toggleFrameMetricsEnabled() {
@@ -1971,10 +1979,6 @@ public class SharedConfig {
         editor.apply();
     }
 
-    public static void toggleChatBlur() {
-        LiteMode.toggleFlag(LiteMode.FLAG_CHAT_BLUR);
-    }
-
     public static void toggleForceDisableTabletMode() {
         forceDisableTabletMode = !forceDisableTabletMode;
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
@@ -2419,6 +2423,12 @@ public class SharedConfig {
         return canBlurChat() && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BLUR);
     }
 
+    public static void toggleUseNewBlur() {
+        useNewBlur = !useNewBlur;
+        ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE)
+                .edit().putBoolean("useNewBlur", useNewBlur).apply();
+    }
+
     public static boolean photoViewerBlurEnabled() {
         return photoViewerBlur && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BLUR);
     }
@@ -2481,13 +2491,6 @@ public class SharedConfig {
         return getDevicePerformanceClass() <= PERFORMANCE_CLASS_AVERAGE;
     }
 
-    public static void toggleUseNewBlur() {
-        useNewBlur = !useNewBlur;
-        ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE)
-                .edit()
-                .putBoolean("useNewBlur", useNewBlur)
-                .apply();
-    }
 
 
 

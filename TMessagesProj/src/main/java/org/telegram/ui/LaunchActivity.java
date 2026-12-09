@@ -2803,6 +2803,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                             } catch (NumberFormatException ignore) {}
                                         }
                                         if (accountUserID != null) {
+                                            boolean accountFound = false;
                                             try {
                                                 long wantUserId = Long.parseLong(accountUserID);
                                                 for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
@@ -2810,10 +2811,15 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                                                     if (cfg.isClientActivated() && cfg.getClientUserId() == wantUserId) {
                                                         intentAccount[0] = a;
                                                         switchToAccount(a, true);
+                                                        accountFound = true;
                                                         break;
                                                     }
                                                 }
                                             } catch (NumberFormatException ignore) {}
+                                            if (!accountFound) {
+                                                // A private or basic-group message ID only belongs to its source account.
+                                                push_msg_id = 0;
+                                            }
                                         }
                                     } else if (url.startsWith("tg:passport") || url.startsWith("tg://passport") || url.startsWith("tg:secureid")) {
                                         url = url.replace("tg:passport", "tg://telegram.org").replace("tg://passport", "tg://telegram.org").replace("tg:secureid", "tg://telegram.org");

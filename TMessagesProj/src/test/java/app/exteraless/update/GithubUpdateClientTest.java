@@ -1,11 +1,17 @@
 package app.exteraless.update;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
+import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.Interceptor;
@@ -14,34 +20,75 @@ import okhttp3.Protocol;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class GithubUpdateClientTest {
+    private static final GithubRelease.Abi ABI = GithubRelease.Abi.ARM64;
+    private static final String TAG = "v13.4.4-1297";
     private static final String STABLE = "{\"draft\":false,\"prerelease\":false,\"tag_name\":\"v13.4.4-1297\",\"assets\":[]}";
+    private static final String TAG_PATH = "/hizore/exteradive/releases/tag/" + TAG;
+    private static final String APK_PATH = "/hizore/exteradive/releases/download/" + TAG + "/exteradive-arm64-v8a.apk";
+    private static final String APK_URL = "https://github.com" + APK_PATH;
+    private static final String API_ASSET_URL = "https://api.github.com/repos/hizore/exteradive/releases/assets/42";
+    private static final String CDN = "https://release-assets.githubusercontent.com/github-production-release-asset/42/test";
+    private static final String DIGEST = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    private static final byte[] APK_BYTES = "abc".getBytes(StandardCharsets.UTF_8);
+
+    @Rule public TemporaryFolder files = new TemporaryFolder();
 
     @Test
-    public void recoversOnceFromTemporaryNetworkFailure() throws IOException {
+    public void fallsBackToGitHubWebOnApiDnsOrTimeoutFailure() throws IOException {
         for (IOException failure : new IOException[] {new UnknownHostException(), new SocketTimeoutException()}) {
             AtomicInteger calls = new AtomicInteger();
-            GithubUpdateClient.Operation operation = operation(chain -> {
-                if (calls.incrementAndGet() == 1) throw failure;
-                return response(chain, 200, STABLE).build();
-            });
-            assertNull(check(operation, 1297));
-            assertEquals(2, calls.get());
+            GithubRelease release = check(operation(chain -> {
+                return switch (calls.getAndIncrement()) {
+                    case 0 -> {
+                        assertUrl(chain, GithubRelease.LATEST_URL);
+                        throw failure;
+                    }
+                    case 1 -> {
+                        assertUrl(chain, GithubRelease.WEB_LATEST_URL);
+                        yield redirect(chain, TAG_PATH);
+                    }
+                    case 2 -> {
+                        assertUrl(chain, GithubRelease.expandedAssetsUrl(TAG));
+                        yield response(chain, 200, assetRow(ABI.assetName())).build();
+                    }
+                    case 3 -> {
+                        assertUrl(chain, APK_URL);
+                        assertEquals("HEAD", chain.request().method());
+                        yield redirect(chain, CDN);
+                    }
+                    case 4 -> {
+                        assertUrl(chain, CDN);
+                        assertEquals("HEAD", chain.request().method());
+                        yield response(chain, 200, "").header("Content-Length", "3").build();
+                    }
+                    default -> throw new AssertionError("Unexpected request");
+                };
+            }), 1296);
+            assertEquals(5, calls.get());
+            assertEquals(1297, release.versionCode);
+            assertEquals(3, release.size);
+            assertEquals(APK_URL, release.url);
+            release.copyVerified(new ByteArrayInputStream(APK_BYTES), null, null);
         }
     }
 
     @Test
-    public void recoversFromHttpFailureWithoutRetryingInvalidReleaseMetadata() {
+    public void apiAssetErrorDoesNotFallBackToOtherMetadata() {
         AtomicInteger calls = new AtomicInteger();
-        GithubUpdateClient.Operation operation = operation(chain -> calls.incrementAndGet() == 1
-                ? response(chain, 502, "").build() : response(chain, 200, STABLE).build());
+        GithubUpdateClient.Operation operation = operation(chain -> {
+            assertUrl(chain, GithubRelease.LATEST_URL);
+            calls.incrementAndGet();
+            return response(chain, 200, STABLE).build();
+        });
         assertThrows(GithubRelease.MissingAssetException.class, () -> check(operation, 1296));
-        assertEquals(2, calls.get());
+        assertEquals(1, calls.get());
     }
 
     @Test
@@ -62,11 +109,91 @@ public class GithubUpdateClientTest {
             GithubUpdateClient.Operation operation = operation(chain -> {
                 calls.incrementAndGet();
                 Response.Builder reply = response(chain, status, "");
-                return (status == 503 ? reply.header("Retry-After", "60") : reply).build();
+                if (status == 403) reply.header("X-RateLimit-Remaining", "0");
+                if (status == 503) reply.header("Retry-After", "60");
+                return reply.build();
             });
             assertThrows(GithubUpdateClient.HttpStatusException.class, () -> check(operation, 1297));
             assertEquals(1, calls.get());
         }
+    }
+
+    @Test
+    public void alreadyInstalledWebReleaseDoesNotProbeAssets() throws IOException {
+        AtomicInteger calls = new AtomicInteger();
+        assertNull(check(operation(chain -> {
+            if (calls.incrementAndGet() == 1) return response(chain, 502, "").build();
+            assertUrl(chain, GithubRelease.WEB_LATEST_URL);
+            return redirect(chain, "https://github.com" + TAG_PATH);
+        }), 1297));
+        assertEquals(2, calls.get());
+    }
+
+    @Test
+    public void webFallbackCannotFollowOtherRepositoriesOrHosts() {
+        for (String location : new String[]{"https://example.net" + TAG_PATH, TAG_PATH.replace("hizore", "another"), TAG_PATH + "?prerelease=1"}) {
+            AtomicInteger calls = new AtomicInteger();
+            assertThrows(IOException.class, () -> check(operation(chain -> {
+                if (calls.incrementAndGet() == 1) return response(chain, 502, "").build();
+                assertUrl(chain, GithubRelease.WEB_LATEST_URL);
+                return redirect(chain, location);
+            }), 1296));
+            assertEquals(2, calls.get());
+        }
+    }
+
+    @Test
+    public void webDigestMustBelongToExactlyOneMatchingAsset() throws IOException {
+        String valid = assetRow(ABI.assetName());
+        String otherAbi = assetRow(GithubRelease.Abi.ARMV7.assetName());
+        assertEquals(32, GithubRelease.webDigest(otherAbi + valid, TAG, ABI).length);
+        assertThrows(GithubRelease.MissingAssetException.class, () -> GithubRelease.webDigest(otherAbi, TAG, ABI));
+        assertThrows(IOException.class, () -> GithubRelease.webDigest(valid + valid, TAG, ABI));
+        assertThrows(IOException.class, () -> GithubRelease.webDigest(valid.replace("sha256:", "md5:"), TAG, ABI));
+        assertThrows(IOException.class, () -> GithubRelease.webDigest(valid.replace("digest for exteradive-arm64", "digest for exteradive-armeabi"), TAG, ABI));
+    }
+
+    @Test
+    public void downloadUsesGithubAssetApiWhenWebRouteBreaks() throws IOException {
+        File partial = files.newFile("pending.apk");
+        Files.writeString(partial.toPath(), "stale data");
+        AtomicInteger calls = new AtomicInteger();
+        GithubUpdateClient.downloadAsset(apiRelease(), operation(chain -> {
+            return switch (calls.getAndIncrement()) {
+                case 0 -> {
+                    assertUrl(chain, APK_URL);
+                    throw new UnknownHostException();
+                }
+                case 1 -> {
+                    assertUrl(chain, API_ASSET_URL);
+                    assertEquals("application/octet-stream", chain.request().header("Accept"));
+                    yield redirect(chain, CDN);
+                }
+                case 2 -> {
+                    assertUrl(chain, CDN);
+                    assertNull(chain.request().header("Accept"));
+                    yield response(chain, 200, "abc").build();
+                }
+                default -> throw new AssertionError("Unexpected request");
+            };
+        }), partial, null);
+        assertArrayEquals(APK_BYTES, Files.readAllBytes(partial.toPath()));
+        assertEquals(3, calls.get());
+    }
+
+    @Test
+    public void downloadNeverRetriesAHashMismatchOrFollowsAnExternalRedirect() throws IOException {
+        File partial = files.newFile("pending.apk");
+        AtomicInteger calls = new AtomicInteger();
+        assertThrows(GithubRelease.InvalidApkException.class, () -> GithubUpdateClient.downloadAsset(apiRelease(), operation(chain -> {
+            calls.incrementAndGet();
+            return response(chain, 200, "bad").build();
+        }), partial, null));
+        assertThrows(IOException.class, () -> GithubUpdateClient.downloadAsset(apiRelease(), operation(chain -> {
+            calls.incrementAndGet();
+            return redirect(chain, "https://example.net/package.apk");
+        }), partial, null));
+        assertEquals(2, calls.get());
     }
 
     @Test
@@ -96,15 +223,32 @@ public class GithubUpdateClientTest {
     }
 
     private static GithubRelease check(GithubUpdateClient.Operation operation, long versionCode) throws IOException {
-        return GithubUpdateClient.checkLatest(GithubRelease.Abi.ARM64, versionCode, operation, 8_000);
+        return GithubUpdateClient.checkLatest(ABI, versionCode, operation, 8_000);
     }
 
     private static GithubUpdateClient.Operation operation(Interceptor response) {
-        OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
-            assertEquals(GithubRelease.LATEST_URL, chain.request().url().toString());
-            return response.intercept(chain);
-        }).build();
+        OkHttpClient client = new OkHttpClient.Builder().followRedirects(false).addInterceptor(response).build();
         return new GithubUpdateClient.Operation(client);
+    }
+
+    private static void assertUrl(Interceptor.Chain chain, String expected) {
+        assertEquals(expected, chain.request().url().toString());
+    }
+
+    private static Response redirect(Interceptor.Chain chain, String location) {
+        return response(chain, 302, "").header("Location", location).build();
+    }
+
+    private static String assetRow(String name) {
+        return "<li class=\"Box-row\">\n<a href=\"" + APK_PATH.replace(ABI.assetName(), name) + "\">" + name
+                + "</a>\n<clipboard-copy aria-label=\"Copy to clipboard digest for " + name + "\" value=\"" + DIGEST
+                + "\"></clipboard-copy>102 MB</li>";
+    }
+
+    private static GithubRelease apiRelease() throws IOException {
+        String asset = "{\"id\":42,\"state\":\"uploaded\",\"name\":\"" + ABI.assetName() + "\",\"size\":3,\"digest\":\"" + DIGEST
+                + "\",\"browser_download_url\":\"" + APK_URL + "\"}";
+        return GithubRelease.select(STABLE.replace("[]", "[" + asset + "]"), ABI, 1296);
     }
 
     private static Response.Builder response(Interceptor.Chain chain, int code, String body) {

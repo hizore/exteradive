@@ -55,7 +55,6 @@ import org.telegram.ui.bots.BotBiometry;
 import org.telegram.ui.bots.BotDownloads;
 import org.telegram.ui.bots.BotLocation;
 import org.telegram.ui.bots.SetupEmojiStatusSheet;
-import org.telegram.utils.settings.SharedSettings;
 
 import java.util.ArrayList;
 import java.util.Set;
@@ -90,7 +89,6 @@ public class DebugSettingsActivity extends UniversalFragment {
     private static final int ID_UPDATE_ATTACH_BOTS = 27;
     private static final int ID_CLEAR_MINIAPPS = 29;
     private static final int ID_CLEAR_LOGIN_TOKENS = 30;
-    private static final int ID_NEW_BLUR = 31;
     private static final int ID_BROWSER_COLORS = 32;
     private static final int ID_VIDEO_QUALITIES = 33;
     private static final int ID_SYSTEM_BOLD_FONT = 34;
@@ -98,7 +96,6 @@ public class DebugSettingsActivity extends UniversalFragment {
     private static final int ID_FORCE_FORUM_TABS = 36;
     private static final int ID_MEMORY_DUMP = 37;
     private static final int ID_FRAME_METRICS = 39;
-    private static final int ID_EXPERIMENTAL = 42;
     private static final int ID_CLEAR_WIDGET_HEIGHTS = 43;
     private static final int ID_WIDGET_STATIC_LAYERS = 44;
     private static final int ID_FORGET_HINTS = 45;
@@ -106,6 +103,10 @@ public class DebugSettingsActivity extends UniversalFragment {
     private static final int ID_CALL_AUDIO_DEVICE = 47;
     private static final int ID_GROUP_CALL_ENGINE = 48;
     private static final int ID_SHOW_MIGRATION_HINT = 49;
+    private static final int ID_PROFILE_NEW_DESIGN = 50;
+    private static final int ID_ROUND_VIDEO_SETTINGS = 51;
+    private static final int ID_AUDIO_RECORDER_SETTINGS = 52;
+    private static final int ID_HEADER_SETTINGS = 53;
 
     @Override
     public boolean onFragmentCreate() {
@@ -187,7 +188,12 @@ public class DebugSettingsActivity extends UniversalFragment {
         if (BuildVars.DEBUG_PRIVATE_VERSION) {
             items.add(UItem.asCheck(ID_FLOATING_DEBUG, getString(R.string.FloatingDebugEnable)).setChecked(SharedConfig.isFloatingDebugActive));
         }
-        items.add(UItem.asCheck(ID_EXPERIMENTAL, "Experimental settings").setChecked(SharedSettings.experimentalSettingsAllowed.get()));
+        items.add(UItem.asShadow(null));
+
+        items.add(UItem.asHeader(getString(R.string.SettingsExperimental)));
+        items.add(UItem.asButton(ID_ROUND_VIDEO_SETTINGS, getString(R.string.RoundVideoSettings)));
+        items.add(UItem.asButton(ID_AUDIO_RECORDER_SETTINGS, getString(R.string.AudioRecorderSettings)));
+        items.add(UItem.asButton(ID_HEADER_SETTINGS, getString(R.string.HeaderSettings)));
         items.add(UItem.asShadow(null));
 
         items.add(UItem.asHeader("Interface"));
@@ -197,13 +203,11 @@ public class DebugSettingsActivity extends UniversalFragment {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             items.add(UItem.asCheck(ID_SYSTEM_BOLD_FONT, getString(R.string.DebugMenuUseSystemBoldFont)).setChecked(SharedConfig.useSystemBoldFont));
         }
-        if (SharedConfig.canBlurChat() && Build.VERSION.SDK_INT >= 31) {
-            items.add(UItem.asCheck(ID_NEW_BLUR, "New GPU blur").setChecked(SharedConfig.useNewBlur));
-        }
         if (BuildVars.DEBUG_PRIVATE_VERSION) {
             items.add(UItem.asCheck(ID_PHOTOVIEWER_BLUR, "Blur in photoviewer").setChecked(SharedConfig.photoViewerBlur));
         }
         items.add(UItem.asCheck(ID_FORCE_FORUM_TABS, "Force Forum Tabs").setChecked(SharedConfig.forceForumTabs));
+        items.add(UItem.asCheck(ID_PROFILE_NEW_DESIGN, "New profile design").setChecked(SharedConfig.profileNewDesign));
         items.add(UItem.asCheck(ID_FRAME_METRICS, "Frame metrics").setChecked(SharedConfig.frameMetricsEnabled));
         if (BuildVars.DEBUG_PRIVATE_VERSION) {
             items.add(UItem.asCheck(ID_WIDGET_STATIC_LAYERS, "Widget static layers").setChecked(SharedConfig.widgetStaticLayers));
@@ -430,9 +434,6 @@ public class DebugSettingsActivity extends UniversalFragment {
             case ID_CLEAR_LOGIN_TOKENS:
                 AuthTokensHelper.clearLogInTokens();
                 break;
-            case ID_NEW_BLUR:
-                SharedConfig.toggleUseNewBlur();
-                break;
             case ID_BROWSER_COLORS:
                 SharedConfig.toggleBrowserAdaptableColors();
                 break;
@@ -453,6 +454,9 @@ public class DebugSettingsActivity extends UniversalFragment {
             case ID_FORCE_FORUM_TABS:
                 SharedConfig.toggleForceForumTabs();
                 break;
+            case ID_PROFILE_NEW_DESIGN:
+                SharedConfig.toggleProfileNewDesign();
+                break;
             case ID_MEMORY_DUMP:
                 FileLog.getInstance().dumpMemory(true);
                 break;
@@ -461,9 +465,6 @@ public class DebugSettingsActivity extends UniversalFragment {
                 if (LaunchActivity.instance != null) {
                     LaunchActivity.instance.checkFrameMetrics();
                 }
-                break;
-            case ID_EXPERIMENTAL:
-                SharedSettings.experimentalSettingsAllowed.toggle();
                 break;
             case ID_CLEAR_WIDGET_HEIGHTS:
                 // Chats opened after this lay their widgets out as on first sight.

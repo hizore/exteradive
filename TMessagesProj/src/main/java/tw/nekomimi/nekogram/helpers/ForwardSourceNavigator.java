@@ -30,7 +30,6 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.Forum.ForumUtilities;
-import org.telegram.ui.ProfileActivity;
 
 /** A single tap. Resolve access with the receiving account before putting a chat on the stack. */
 public final class ForwardSourceNavigator {
@@ -283,10 +282,10 @@ public final class ForwardSourceNavigator {
 
     private void openAuthor() {
         cachedPeer(link.authorId, peer -> {
-            if (peer instanceof TLRPC.User && !((TLRPC.User) peer).min) { profile((TLRPC.User) peer); return; }
+            if (peer instanceof TLRPC.User && !((TLRPC.User) peer).min) { openUserChat((TLRPC.User) peer); return; }
             if (link.authorUsername != null) {
                 resolveName(link.authorUsername, did -> {
-                    if (did > 0 && (link.authorId == 0 || link.authorId == did)) profile(controller.getUser(did));
+                    if (did > 0 && (link.authorId == 0 || link.authorId == did)) openUserChat(controller.getUser(did));
                     else getUserById(); // The username may have changed hands.
                 });
             } else getUserById();
@@ -306,7 +305,7 @@ public final class ForwardSourceNavigator {
                     if (item instanceof TLRPC.User && ((TLRPC.User) item).id == link.authorId) {
                         TLRPC.User user = (TLRPC.User) item;
                         controller.putUser(user, false);
-                        profile(user);
+                        openUserChat(user);
                         return;
                     }
                 }
@@ -315,11 +314,15 @@ public final class ForwardSourceNavigator {
         });
     }
 
-    private void profile(TLRPC.User user) {
+    private void openUserChat(TLRPC.User user) {
         if (user == null || UserObject.isDeleted(user)) { error(R.string.NoUsernameFound2); return; }
+        if (fragment.getDialogId() == user.id && fragment.getChatMode() == ChatActivity.MODE_DEFAULT && !fragment.isThreadChat()) {
+            finish();
+            return;
+        }
         Bundle args = new Bundle();
         args.putLong("user_id", user.id);
-        if (controller.checkCanOpenChat(args, fragment)) present(new ProfileActivity(args)); else finish();
+        if (controller.checkCanOpenChat(args, fragment)) present(new ChatActivity(args)); else finish();
     }
 
     private void present(BaseFragment target) {

@@ -302,7 +302,7 @@ public class BookmarkManagerActivity extends BaseFragment {
         contentLayout.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
         tabsViewPositionWatcher = new ViewPositionWatcher(contentLayout);
         tabsBackgroundDrawableFactory.setSourceRootView(tabsViewPositionWatcher, contentLayout);
-        actionBar.setDrawBlurBackground(contentLayout);
+        actionBar.setLegacyDrawBlurBackground(contentLayout);
         fragmentView = contentLayout;
 
         viewPages = new ViewPage[2];

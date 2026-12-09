@@ -55,6 +55,7 @@ import org.telegram.ui.Components.BlurredRecyclerView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.FlickerLoadingView;
+import org.telegram.ui.Components.IViewWithInvalidateCallback;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
@@ -122,7 +123,7 @@ public abstract class BaseNekoSettingsActivity extends BaseFragment {
         SizeNotifierFrameLayout frameLayout = (SizeNotifierFrameLayout) fragmentView;
 
         if (needActionBarBlur()) {
-            actionBar.setDrawBlurBackground(frameLayout);
+            actionBar.setLegacyDrawBlurBackground(frameLayout);
         }
 
         listView = new app.exteraless.appearance.SectionCardRecyclerView(context);
@@ -212,7 +213,6 @@ public abstract class BaseNekoSettingsActivity extends BaseFragment {
     /**
      * Рисовать ли блюр-подложку под actionBar. Экраны с прозрачной шапкой
      * (корневой экран exteraless) её отключают: подложка закрывает контент под шапкой.
-     * Снять её после вызова нельзя — {@code setDrawBlurBackground(null)} падает.
      */
     protected boolean needActionBarBlur() {
         return true;

@@ -23,7 +23,7 @@ final class ForwardSourceLink {
             + "(?:(?:\\?ed1=|#ed1:)" + POST_SOURCE + ")?");
     private static final Pattern LEGACY_TG_POST = Pattern.compile("tg://(?:privatepost\\?channel=(" + ID + ")|resolve\\?domain=(" + NAME + "))&post=(" + MID + ")"
             + "(?:&ed1=" + POST_SOURCE + ")?");
-    private static final Pattern LOCAL = Pattern.compile("(?:https://t\\.me/(" + NAME + ")\\?profile|tg://openmessage\\?user_id=(" + ID + "))"
+    private static final Pattern LOCAL = Pattern.compile("(?:https://t\\.me/(" + NAME + ")(?:\\?profile)?|tg://openmessage\\?user_id=(" + ID + "))"
             + "#ed1:(?:g(" + ID + ")|d(" + HASH + ")):(" + HASH + "):(" + MID + "):(" + MID + "):(" + HASH + "):(" + ID + ")");
 
     final long chatId, authorId;
@@ -93,10 +93,9 @@ final class ForwardSourceLink {
         if (origin instanceof TLRPC.TL_peerChat && dialog == -origin.chat_id) peer = "g" + origin.chat_id;
         else if (origin instanceof TLRPC.TL_peerUser && dialog > 0) peer = "d" + accountTag(dialog, date, id);
         else return null;
-        // PM/basic-group IDs are account-local. Other clients get a working user link, never
-        // somebody else's message_id. Neither an anonymous forwarder nor a private interlocutor
-        // needs to be named in the link; participants can recognize their own account and dialog.
-        String base = username == null || username.isEmpty() ? "tg://openmessage?user_id=" + author : "https://t.me/" + username + "?profile";
+        // PM/basic-group IDs are account-local. Other clients get a chat link instead of a
+        // profile or a different account's message ID, including if a saved copy is forwarded.
+        String base = username != null && username.matches(NAME) ? "https://t.me/" + username : "tg://openmessage?user_id=" + author;
         return base + "#ed1:" + peer + ":" + accountTag(owner, date, id) + ":" + id + ":" + date + ":" + fingerprint(m, sender, author) + ":" + author;
     }
 

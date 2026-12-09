@@ -301,6 +301,7 @@ import org.telegram.ui.Components.ScaleStateListAnimator;
 import org.telegram.ui.Components.ScamDrawable;
 import org.telegram.ui.Components.ShareAlert;
 import org.telegram.ui.Components.SharedMediaLayout;
+import org.telegram.ui.Components.IViewWithInvalidateCallback;
 import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.StarRatingView;
 import org.telegram.ui.Components.StickerEmptyView;
@@ -984,7 +985,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         return topicId;
     }
 
-    public static class AvatarImageView extends BackupImageView implements SizeNotifierFrameLayout.IViewWithInvalidateCallback {
+    public static class AvatarImageView extends BackupImageView implements IViewWithInvalidateCallback {
 
         private boolean isPulledDown;
         private float blurSizeFraction;
@@ -3262,6 +3263,20 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (sharedMediaLayout != null && sharedMediaLayout.checkPinchToZoom(ev)) {
                     return true;
                 }
+                if (giftsView != null) {
+                    // a horizontal swipe round the avatar turns the gifts: from then on the touch is theirs
+                    final boolean wasSpinning = giftsView.isSpinning();
+                    getGiftsViewOffset(giftsOffset);
+                    if (giftsView.onSpinTouchEvent(ev, ev.getX() - giftsOffset[0], ev.getY() - giftsOffset[1])) {
+                        if (!wasSpinning) {
+                            final MotionEvent cancel = MotionEvent.obtain(ev);
+                            cancel.setAction(MotionEvent.ACTION_CANCEL);
+                            super.dispatchTouchEvent(cancel);
+                            cancel.recycle();
+                        }
+                        return true;
+                    }
+                }
                 return super.dispatchTouchEvent(ev);
             }
 
@@ -3387,6 +3402,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     allowPullingDown = true;
                     isPulledDown = true;
                     NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needCheckSystemBarColors, true);
+                    updateHeaderItems(false);
                     if (otherItem != null) {
                         if (!isPeerNoForwards()) {
                             otherItem.showSubItem(gallery_menu_save);
@@ -5812,7 +5828,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 super.setTranslationY(translationY);
                 lastRatingViewTranslationYOffset = getRatingViewTranslationYOffset();
                 if (ratingView != null) {
-                    ratingView.setTranslationY(translationY - dp(5));
+                    // the badge's middle at the middle of the text's height, not of its lowercase letters
+                    ratingView.setTranslationY(translationY - dp(7));
                 }
             }
 
@@ -5895,7 +5912,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
         avatarContainer2.addView(storyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         giftsView = new ProfileGiftsView(context, currentAccount, getDialogId(), avatarContainer, avatarImage, resourcesProvider);
+        giftsView.setBubbles(SharedConfig.profileNewDesign);
         avatarContainer2.addView(giftsView, 0, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        final View giftsFrontLayer = giftsView.getFrontLayer();
+        if (giftsFrontLayer != null) {
+            // the bubbles in front of the avatar: right above it, under the name
+            avatarContainer2.addView(giftsFrontLayer, avatarContainer2.indexOfChild(avatarGooey) + 1, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        }
         updateProfileData(true);
 
         writeButton = new RLottieImageView(context);
@@ -6320,7 +6343,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             return ColorUtils.blendARGB(Theme.multAlpha(0x14FFFFFF, org.telegram.utils.glass.GlassEngine.getCurrentGlassSettings().isBlurEnabled ? 1f : 1f - buttonsPhotoProgress), headerMenuGlassColors.getStrokeColorBottom(), getHeaderSimpleFactor());
         }
     };
-
     /** 0 over the profile's own header (colored, the photo), 1 where the header is the glass of the simple screens. */
     private float getHeaderSimpleFactor() {
         return Math.max(headerBlurFactor, mediaHeaderAnimationProgress);
@@ -9124,6 +9146,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         }
                         isPulledDown = true;
                         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needCheckSystemBarColors, true);
+                        updateHeaderItems(true);
                         overlaysView.setOverlaysVisible(true, durationFactor);
                         avatarsViewPagerIndicatorView.refreshVisibility(durationFactor);
                         avatarsViewPager.setCreateThumbFromParent(true);
@@ -9196,6 +9219,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     if (isPulledDown) {
                         isPulledDown = false;
                         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needCheckSystemBarColors, true);
+                        updateHeaderItems(true);
                         if (otherItem != null) {
                             otherItem.hideSubItem(gallery_menu_save);
                             if (imageUpdater != null) {
@@ -10307,8 +10331,35 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         return isSwipeBackEnabled(ev);
     }
 
+    private final float[] giftsOffset = new float[2];
+
+    /** The gifts' view in the screen's coordinates (the fragment's view). */
+    private void getGiftsViewOffset(float[] out) {
+        float x = 0, y = 0;
+        View view = giftsView;
+        while (view != null && view != fragmentView) {
+            x += view.getX();
+            y += view.getY();
+            if (!(view.getParent() instanceof View)) {
+                break;
+            }
+            view = (View) view.getParent();
+            x -= view.getScrollX();
+            y -= view.getScrollY();
+        }
+        out[0] = x;
+        out[1] = y;
+    }
+
     @Override
     public boolean isSwipeBackEnabled(MotionEvent event) {
+        if (giftsView != null && event != null) {
+            // a horizontal swipe round the avatar turns the gifts
+            getGiftsViewOffset(giftsOffset);
+            if (giftsView.isInSpinArea(event.getX() - giftsOffset[0], event.getY() - giftsOffset[1])) {
+                return false;
+            }
+        }
         if (avatarsViewPager != null && avatarsViewPager.getVisibility() == View.VISIBLE && avatarsViewPager.getRealCount() > 1) {
             avatarsViewPager.getHitRect(rect);
             if (event != null && rect.contains((int) event.getX(), (int) event.getY() - actionBar.getMeasuredHeight())) {
@@ -15733,7 +15784,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         set.setExpanded(LiteMode.FLAGS_CHAT, true);
                         set.scrollToFlags(LiteMode.FLAG_CHAT_SPOILER);
                     }),
-                    SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_AVERAGE ? new SearchResult(326 /* for compatibility */, getString(R.string.LiteOptionsBlur2), null, getString(R.string.PowerUsage), getString(R.string.LiteOptionsChat), R.drawable.msg2_battery, () -> {
+                    SharedConfig.canBlurChat() ? new SearchResult(326 /* for compatibility */, getString(R.string.LiteOptionsBlur2), null, getString(R.string.PowerUsage), getString(R.string.LiteOptionsChat), R.drawable.msg2_battery, () -> {
                         LiteModeSettingsActivity set = new LiteModeSettingsActivity();
                         f.presentFragment(set);
                         set.setExpanded(LiteMode.FLAGS_CHAT, true);

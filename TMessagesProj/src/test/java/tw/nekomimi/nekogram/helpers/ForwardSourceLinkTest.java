@@ -160,6 +160,15 @@ public class ForwardSourceLinkTest {
         assertNull(ForwardSourceLink.parse(link.replace("user_id=" + B, "user_id=42")));
     }
 
+    @Test public void sharedCopyUsesChatLinkAndStillReadsAlreadySentProfileLinks() {
+        TLRPC.Message m = message(21, user(B), "Hi");
+        String url = ForwardSourceLink.local(m, A, B, "anna");
+        assertEquals("https://t.me/anna", url.substring(0, url.indexOf('#')));
+        assertTrue(ForwardSourceLink.parse(url).isOwnersMessage(m));
+        assertTrue(ForwardSourceLink.parse(url.replace("#ed1:", "?profile#ed1:")).isOwnersMessage(m));
+        assertFalse(url.contains("message_id="));
+    }
+
     private static TLRPC.Message groupMessage(int id, String text) {
         TLRPC.Peer chat = new TLRPC.TL_peerChat();
         chat.chat_id = GROUP;
