@@ -344,6 +344,8 @@ public interface INavigationLayout {
         public ActionBarPopupWindow.ActionBarPopupWindowLayout menuView;
         public boolean needDelayWithoutAnimation;
         public boolean forceRightLayout;
+        // Shares with a synchronous fallback must not have their chat opened later by the bot router.
+        public boolean allowDeferredBotRouting = true;
 
         public boolean isFromDelay;
         public boolean delayDone;

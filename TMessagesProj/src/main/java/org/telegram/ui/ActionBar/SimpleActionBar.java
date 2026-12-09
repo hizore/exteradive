@@ -350,7 +350,7 @@ public class SimpleActionBar extends FrameLayout implements FactorAnimator.Targe
     }
 
     private boolean isMenuPillInOverlay() {
-        return openMenuItem != null && openMenuItem.getParent() == menu;
+        return openMenuItem != null && openMenuItem.getParent() == menu && !keepsMenuAnchorVisible(openMenuItem);
     }
 
     /** The menu of the title (see {@link #openTitleMenu}) is shown: the overlay draws the title meanwhile. */

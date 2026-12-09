@@ -22688,66 +22688,70 @@ public class ChatActivity extends BaseFragment implements
 
     public boolean openPhotosEditor(ArrayList<SendMessagesHelper.SendingMediaInfo> photoPathes, CharSequence caption) {
         final ArrayList<MediaController.PhotoEntry> entries = createEntriesFromMedia(photoPathes, true, caption);
-        if (entries.isEmpty()) {
+        if (entries.size() == photoPathes.size() && openPhotoEntriesEditor(entries)) return true;
+        deleteMediaEditorCopies(entries);
+        return false;
+    }
+
+    static void deleteMediaEditorCopies(ArrayList<MediaController.PhotoEntry> entries) {
+        for (MediaController.PhotoEntry entry : entries) {
+            if (entry.canDeleteAfter && entry.path != null) new File(entry.path).delete();
+        }
+    }
+
+    /** If the editor can't open, the caller still owns the prepared copies. */
+    boolean openPhotoEntriesEditor(ArrayList<MediaController.PhotoEntry> entries) {
+        if (entries.isEmpty() || getParentActivity() == null || fragmentView == null || fragmentView.getParent() == null) {
             return false;
         }
-        if (getParentActivity() != null) {
-            final boolean[] checked = new boolean[entries.size()];
-            Arrays.fill(checked, true);
-            final ArrayList<File> unusedCopies = new ArrayList<>();
-            for (MediaController.PhotoEntry entry : entries) {
-                if (entry.canDeleteAfter) unusedCopies.add(new File(entry.path));
+        final boolean[] checked = new boolean[entries.size()];
+        Arrays.fill(checked, true);
+        final ArrayList<File> unusedCopies = new ArrayList<>();
+        for (MediaController.PhotoEntry entry : entries) {
+            if (entry.canDeleteAfter) unusedCopies.add(new File(entry.path));
+        }
+        final PhotoViewer viewer = PhotoViewer.getInstance();
+        if (viewer.isVisible()) return false;
+        viewer.setParentActivity(this, themeDelegate);
+        return viewer.openPhotoForSelect(new ArrayList<>(entries), entries.size() - 1, 0, false, new PhotoViewer.EmptyPhotoViewerProvider() {
+            @Override
+            public ImageReceiver.BitmapHolder getThumbForPhoto(MessageObject messageObject, TLRPC.FileLocation fileLocation, int index) {
+                return null;
             }
-            PhotoViewer.getInstance().setParentActivity(this, themeDelegate);
-            boolean opened = PhotoViewer.getInstance().openPhotoForSelect(new ArrayList<>(entries), entries.size() - 1, 0, false, new PhotoViewer.EmptyPhotoViewerProvider() {
-                @Override
-                public ImageReceiver.BitmapHolder getThumbForPhoto(MessageObject messageObject, TLRPC.FileLocation fileLocation, int index) {
-                    return null;
-                }
 
-                @Override
-                public void sendButtonPressed(int index, VideoEditedInfo videoEditedInfo, boolean notify, int scheduleDate, int scheduleRepeatPeriod, boolean forceDocument) {
-                    for (int i = entries.size() - 1; i >= 0; --i) {
-                        if (!checked[i]) {
-                            entries.remove(i);
-                        } else if (entries.get(i).canDeleteAfter) {
-                            // The asynchronous sender may still need the source after the viewer closes.
-                            unusedCopies.remove(new File(entries.get(i).path));
-                        }
+            @Override
+            public void sendButtonPressed(int index, VideoEditedInfo videoEditedInfo, boolean notify, int scheduleDate, int scheduleRepeatPeriod, boolean forceDocument) {
+                for (int i = entries.size() - 1; i >= 0; --i) {
+                    if (!checked[i]) {
+                        entries.remove(i);
+                    } else if (entries.get(i).canDeleteAfter) {
+                        // The asynchronous sender may still need the source after the viewer closes.
+                        unusedCopies.remove(new File(entries.get(i).path));
                     }
-                    sendPhotosGroup(entries, notify, scheduleDate, forceDocument);
                 }
+                sendPhotosGroup(entries, notify, scheduleDate, forceDocument);
+            }
 
-                @Override
-                public void willHidePhotoViewer() {
-                    for (File copy : unusedCopies) copy.delete();
-                }
-
-                @Override
-                public int setPhotoChecked(int index, VideoEditedInfo videoEditedInfo) {
-                    return index;
-                }
-
-                @Override
-                public boolean isPhotoChecked(int index) {
-                    return checked[index];
-                }
-
-                @Override
-                public boolean canScrollAway() {
-                    return false;
-                }
-            }, this);
-            if (!opened) {
+            @Override
+            public void willHidePhotoViewer() {
                 for (File copy : unusedCopies) copy.delete();
+            }
+
+            @Override
+            public int setPhotoChecked(int index, VideoEditedInfo videoEditedInfo) {
+                return index;
+            }
+
+            @Override
+            public boolean isPhotoChecked(int index) {
+                return checked[index];
+            }
+
+            @Override
+            public boolean canScrollAway() {
                 return false;
             }
-        } else {
-            fillEditingMediaWithCaption(caption, null);
-            sendPhotosGroup(entries, false, 0, false);
-            afterMessageSend();
-        }
-        return true;
+        }, this);
     }
     private void sendPhotosGroup(ArrayList<MediaController.PhotoEntry> entries, boolean notify, int scheduleDate, boolean forceDocument) {
         if (!entries.isEmpty()) {

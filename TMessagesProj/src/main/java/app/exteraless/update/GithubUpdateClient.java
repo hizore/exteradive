@@ -78,13 +78,16 @@ final class GithubUpdateClient {
 
     static final class HttpStatusException extends IOException {
         final boolean canUseAlternateRoute;
+        final boolean apiQuotaExhausted;
 
         HttpStatusException(Response response) {
             super("GitHub HTTP " + response.code());
             int code = response.code();
             String retryAfter = response.header("Retry-After");
-            canUseAlternateRoute = (retryAfter == null || retryAfter.equals("0"))
-                    && !"0".equals(response.header("X-RateLimit-Remaining"))
+            boolean retryAllowed = retryAfter == null || retryAfter.equals("0");
+            boolean quotaExhausted = "0".equals(response.header("X-RateLimit-Remaining"));
+            apiQuotaExhausted = retryAllowed && (code == 403 || code == 429) && quotaExhausted;
+            canUseAlternateRoute = retryAllowed && !quotaExhausted
                     && (code == 403 || code == 408 || code == 451 || code == 500 || code == 502 || code == 503 || code == 504);
         }
     }
@@ -112,7 +115,10 @@ final class GithubUpdateClient {
                     operation, startedAt + budget / 2);
         } catch (IOException primaryError) {
             operation.ensureActive();
-            if (!canUseAlternateRoute(primaryError) || System.nanoTime() - startedAt >= budget) {
+            // Going to the public release page does not make another REST request on an exhausted API quota.
+            boolean canUseWeb = canUseAlternateRoute(primaryError)
+                    || primaryError instanceof HttpStatusException status && status.apiQuotaExhausted;
+            if (!canUseWeb || System.nanoTime() - startedAt >= budget) {
                 throw primaryError;
             }
             try {
@@ -219,7 +225,9 @@ final class GithubUpdateClient {
             downloadAssetOnce(release, operation, partial, progress, false);
         } catch (IOException primaryError) {
             operation.ensureActive();
-            if (!canUseAlternateRoute(primaryError)) throw primaryError;
+            if (!canUseAlternateRoute(primaryError) && !(primaryError instanceof GithubRelease.IncompleteApkException)) {
+                throw primaryError;
+            }
             if (progress != null) progress.accept(0);
             try {
                 // Start fresh. The REST asset endpoint can issue a new CDN redirect when github.com is unreachable.
@@ -234,7 +242,11 @@ final class GithubUpdateClient {
     private static void downloadAssetOnce(GithubRelease release, Operation operation, File partial, IntConsumer progress, boolean useApi) throws IOException {
         try (Response response = openAsset(useApi ? release.apiAssetUrl : release.url, useApi, false, operation, 0)) {
             ResponseBody body = requireBody(response);
-            if (body.contentLength() != -1 && body.contentLength() != release.size) {
+            final long length = body.contentLength();
+            if (length >= 0 && length < release.size) {
+                throw new GithubRelease.IncompleteApkException();
+            }
+            if (length > release.size) {
                 throw new GithubRelease.InvalidApkException();
             }
             try (FileOutputStream output = new FileOutputStream(partial)) {

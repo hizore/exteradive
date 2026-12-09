@@ -102,7 +102,10 @@ final class GithubRelease {
         }
     }
 
-    static final class InvalidApkException extends IOException {
+    static class InvalidApkException extends IOException {
+    }
+
+    static final class IncompleteApkException extends InvalidApkException {
     }
 
     final Abi abi;
@@ -298,7 +301,10 @@ final class GithubRelease {
                 progress.accept(percent);
             }
         }
-        if (received != size || !MessageDigest.isEqual(sha256, digest.digest())) {
+        if (received < size) {
+            throw new IncompleteApkException();
+        }
+        if (!MessageDigest.isEqual(sha256, digest.digest())) {
             throw new InvalidApkException();
         }
     }

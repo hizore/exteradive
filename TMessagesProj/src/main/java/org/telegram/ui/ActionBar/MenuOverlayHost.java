@@ -127,6 +127,11 @@ public interface MenuOverlayHost {
         return false;
     }
 
+    /** Keep the header's buttons and their glass in place; the menu opens below them. */
+    default boolean keepsMenuAnchorVisible(@Nullable ActionBarMenuItem item) {
+        return false;
+    }
+
     /** The menu of {@code item} (null: of the host's own pill) is centered under it, not at its right. */
     default boolean isMenuCentered(@Nullable ActionBarMenuItem item) {
         return false;

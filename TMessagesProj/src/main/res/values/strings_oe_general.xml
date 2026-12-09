@@ -153,6 +153,8 @@
     <string name="OEAyuForwardLoadingMedia">Loading media</string>
     <string name="OEAyuForwardLoadingCount">Files: %1$d of %2$d</string>
     <string name="OEAyuForwardLoadFailed">Couldn\'t load media for forwarding</string>
+    <string name="OEShareMediaUnreadable">Couldn\'t read the shared media. Try sharing it again.</string>
+    <string name="OESharePickerUnavailable">Couldn\'t open the chat picker. Try sharing again.</string>
     <string name="OEUpdateAvailable">Update available: %1$s</string>
     <string name="OEUpdateInstall">Update</string>
     <string name="OEUpdateInstallSize">Update (%1$s)</string>

@@ -150,6 +150,7 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
     };
 
     private MenuOverlayHost bar;
+    private boolean keepAnchor;
     private ActionBarMenuItem item;
     private ActionBarPopupWindow.ActionBarPopupWindowLayout content;
     private BlurredBackgroundDrawable glass;
@@ -236,6 +237,7 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
         }
         this.bar = bar;
         this.item = item;
+        keepAnchor = bar.keepsMenuAnchorVisible(item);
         pillBelow = bar.isMenuFromPillBelow();
         centered = bar.isMenuCentered() || bar.isMenuCentered(item);
         menuPlaced = false;
@@ -278,7 +280,7 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
         startAnimation();
         bar.setMenuOverlay(this, item);
         computeStartRect();
-        if (!startFromPill && item != null) {
+        if (!keepAnchor && !startFromPill && item != null) {
             item.getIconView().setAlpha(0f); // the overlay draws it (a pill is left to the overlay as a whole)
         }
         // the keys (back, menu) come to the focused overlay; a text field keeps its focus and its keyboard,
@@ -564,8 +566,9 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
             menuH = f * (1f - ContextMenuMotion.CLOSE.getInterpolation(u));
             // the button settles after the menu pours back: a small squash, ~0.35 s
             final float tw = t - 0.2f;
-            wobble = tw > 0 && pillGlass ? 0.07f * f * (float) Math.exp(-tw / 0.11f) * (float) Math.sin(2 * Math.PI * tw / 0.17f) : 0f;
-            if (pillGlass ? tw > 0.45f : tw >= 0) { // an action mode button (a title) has no own glass to settle
+            final boolean settlesIntoPill = pillGlass && !keepAnchor;
+            wobble = tw > 0 && settlesIntoPill ? 0.07f * f * (float) Math.exp(-tw / 0.11f) * (float) Math.sin(2 * Math.PI * tw / 0.17f) : 0f;
+            if (settlesIntoPill ? tw > 0.45f : tw >= 0) {
                 wobble = 0;
                 post(() -> {
                     if (!opened && animating) { // not opened again meanwhile
@@ -620,11 +623,11 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
             computeStartRect();
             computeRoom(height);
             // the whole room of the screen: a menu that does not fit on its side of the button moves over it
-            final int maxHeight = pillBelow
+            final int maxHeight = keepAnchor ? roomBottom - getAnchoredContentTop() : pillBelow
                 ? Math.max(roomBottom, getRawContentBottom()) - roomTop
                 : roomBottom - Math.min(getRawContentTop(), roomTop);
             final int cap = bar.getMenuMaxHeight(); // [VOICE-LIVE] rows scroll past it
-            content.measure(MeasureSpec.makeMeasureSpec(width - dp(16), MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(Math.max(dp(48), cap > 0 ? Math.min(cap, maxHeight) : maxHeight), MeasureSpec.AT_MOST));
+            content.measure(MeasureSpec.makeMeasureSpec(width - dp(16), MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(Math.max(keepAnchor ? 0 : dp(48), cap > 0 ? Math.min(cap, maxHeight) : maxHeight), MeasureSpec.AT_MOST));
         }
     }
 
@@ -679,11 +682,16 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
 
     /** The top of a menu of {@code h} growing down: one that would go under the navigation bar or the keyboard rises above them. */
     private int getContentTop(int h) {
+        if (keepAnchor) return getAnchoredContentTop();
         final int top = getRawContentTop();
         if (top + h <= roomBottom) {
             return top;
         }
         return Math.max(Math.min(top, roomTop), roomBottom - h);
+    }
+
+    private int getAnchoredContentTop() {
+        return Math.max(roomTop, (int) Math.ceil(startRect.bottom) + dp(4));
     }
 
     /** The room for a menu growing down in this view, between the status bar and the navigation bar or the keyboard, with margins. */
@@ -766,12 +774,18 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
         dimPaint.setAlpha((int) ((bar != null && bar.getMenuDimAlpha() >= 0 ? bar.getMenuDimAlpha() : 0x1A) * m)); // [VOICE-LIVE-AI] a host may dim more
         canvas.drawRect(0, 0, getWidth(), getHeight(), dimPaint);
 
+        final int anchorClip = keepAnchor ? canvas.save() : -1;
+        if (keepAnchor) {
+            // The spring grows from the same pill, without painting over the glass that stays on the bar.
+            canvas.clipRect(0, startRect.bottom, getWidth(), getHeight());
+        }
+
         // the one glass shape: the button's pill stretched into the menu
         final int p = dp(6);
         // the menu's glass appears over the button's pill as it starts growing: a new glass draws flat for its first frames,
         // the host keeps the button's own glass under it until then (see getGlassAlpha); an action mode button (or a bare
         // icon) has no glass of its own at all
-        final boolean keepsUnder = pillGlass && bar.hasButtonGlass() && bar.keepsButtonGlassUnderMenu();
+        final boolean keepsUnder = pillGlass && bar.hasButtonGlass() && (keepAnchor || bar.keepsButtonGlassUnderMenu());
         float glassAlpha = pillGlass && bar.hasButtonGlass() && !keepsUnder ? 1f : Utilities.clamp01(m / 0.25f);
         final float wasGlassAlpha = this.glassAlpha;
         final boolean waitsForGlass = keepsUnder && menuFrost == null && glass != null && !glass.hasDisplayList();
@@ -841,7 +855,7 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
         final boolean textPill = startFromPill && bar.isMenuContentFadeByShape();
         final float fadeEnd = textPill ? 0.5f : 0.3f;
         final float ia = 1f - Utilities.clamp01(cm / (opened ? fadeEnd : textPill ? 0.45f : 0.7f)); // closing: back once the items are gone
-        final View icon = startFromPill ? bar.getMenuView() : item.getIconView();
+        final View icon = keepAnchor ? null : startFromPill ? bar.getMenuView() : item.getIconView();
         if (ia > 0.004f && icon != null) {
             computeViewRect(icon, tmpRect);
             final float s = 1f - 0.15f * Utilities.clamp01(cm / fadeEnd);
@@ -884,6 +898,7 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
             canvas.restore();
         }
         canvas.restore();
+        if (anchorClip >= 0) canvas.restoreToCount(anchorClip);
 
         // the glass is recorded by this frame: with no animation (system animations off) nothing else draws the next one
         if (animating || waitsForGlass && opened) {

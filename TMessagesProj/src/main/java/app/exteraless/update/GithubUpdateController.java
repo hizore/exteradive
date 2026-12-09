@@ -131,8 +131,7 @@ public final class GithubUpdateController {
         if (manual) {
             showSheet(GithubUpdateSheet::showChecking);
         }
-        long timeout = manual ? 30_000 : GithubLaunchCheck.WINDOW_MILLIS;
-        run(task, (context, request) -> GithubUpdateClient.check(context, request, timeout), (release, error) -> {
+        run(task, "metadata", (context, request) -> GithubUpdateClient.check(context, request, GithubLaunchCheck.WINDOW_MILLIS), (release, error) -> {
             checkingOnLaunch = false;
             if (manual) {
                 deliver(() -> displayManualCheckResult(release, error));
@@ -174,7 +173,7 @@ public final class GithubUpdateController {
         GithubUpdateClient.Operation task = operation = new GithubUpdateClient.Operation();
         GithubUpdateSheet view = sheet;
         view.showDownloading(release);
-        run(task, (context, request) -> GithubUpdateClient.download(context, release, request, percent ->
+        run(task, "download", (context, request) -> GithubUpdateClient.download(context, release, request, percent ->
                 AndroidUtilities.runOnUIThread(() -> {
                     if (operation == task && sheet == view) {
                         view.setDownloadProgress(percent);
@@ -182,7 +181,7 @@ public final class GithubUpdateController {
                 })), (apk, error) -> deliver(() -> {
             if (apk != null) {
                 showSheet(next -> next.showReady(release, () -> requestInstall(release, apk)));
-            } else if (error instanceof GithubRelease.InvalidApkException) {
+            } else if (isVerificationError(error)) {
                 showError(getString(R.string.OEUpdateInvalidApk));
             } else {
                 showSheet(next -> next.showStatus(R.drawable.baseline_sync_problem_24, R.string.OEUpdateIssue,
@@ -323,7 +322,16 @@ public final class GithubUpdateController {
         T run(Context context, GithubUpdateClient.Operation request) throws Exception;
     }
 
-    private <T> void run(GithubUpdateClient.Operation task, Work<T> work, BiConsumer<T, Exception> callback) {
+    private static boolean isVerificationError(Throwable error) {
+        return error instanceof GithubRelease.InvalidApkException && !(error instanceof GithubRelease.IncompleteApkException);
+    }
+
+    private static String errorCode(Throwable error) {
+        // Don't log request URLs: asset redirects can contain signed CDN parameters.
+        return error instanceof GithubUpdateClient.HttpStatusException ? error.getMessage() : error.getClass().getSimpleName();
+    }
+
+    private <T> void run(GithubUpdateClient.Operation task, String phase, Work<T> work, BiConsumer<T, Exception> callback) {
         Context context = activity.getApplicationContext();
         WORKER.execute(() -> {
             T value = null;
@@ -342,8 +350,10 @@ public final class GithubUpdateController {
                 }
                 operation = null;
                 if (error != null) {
-                    FileLog.d("GitHub OTA: " + (error instanceof GithubUpdateClient.HttpStatusException
-                            ? error.getMessage() : error.getClass().getSimpleName()));
+                    FileLog.d("GitHub OTA [" + (isVerificationError(error) ? "verify" : phase) + "]: " + errorCode(error));
+                    for (Throwable primaryError : error.getSuppressed()) {
+                        FileLog.d("GitHub OTA [" + phase + ", primary route]: " + errorCode(primaryError));
+                    }
                 }
                 if (canShow()) {
                     callback.accept(result, error);

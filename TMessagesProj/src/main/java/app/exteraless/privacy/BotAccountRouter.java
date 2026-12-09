@@ -308,6 +308,7 @@ public final class BotAccountRouter {
         }
         TLRPC.User cached = MessagesController.getInstance(requested).getUser(botId);
         if (cached != null && !cached.bot) return false;
+        if (!params.allowDeferredBotRouting) return true;
         BaseFragment anchor = layout.getLastFragment();
         int active = UserConfig.selectedAccount;
         long identity = UserConfig.getInstance(requested).getClientUserId();

@@ -19,6 +19,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Protocol;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
+import okio.Buffer;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -41,14 +42,16 @@ public class GithubUpdateClientTest {
     @Rule public TemporaryFolder files = new TemporaryFolder();
 
     @Test
-    public void fallsBackToGitHubWebOnApiDnsOrTimeoutFailure() throws IOException {
-        for (IOException failure : new IOException[] {new UnknownHostException(), new SocketTimeoutException()}) {
+    public void fallsBackToGitHubWebOnApiDnsTimeoutOrQuotaExhaustion() throws IOException {
+        for (int status : new int[] {0, 1, 403, 429}) {
             AtomicInteger calls = new AtomicInteger();
             GithubRelease release = check(operation(chain -> {
                 return switch (calls.getAndIncrement()) {
                     case 0 -> {
                         assertUrl(chain, GithubRelease.LATEST_URL);
-                        throw failure;
+                        if (status == 0) throw new UnknownHostException();
+                        if (status == 1) throw new SocketTimeoutException();
+                        yield response(chain, status, "").header("X-RateLimit-Remaining", "0").build();
                     }
                     case 1 -> {
                         assertUrl(chain, GithubRelease.WEB_LATEST_URL);
@@ -103,14 +106,14 @@ public class GithubUpdateClientTest {
     }
 
     @Test
-    public void respectsRateLimitsAndRetryAfter() {
+    public void respectsRetryAfterAndDoesNotRetryOtherClientErrors() {
         for (int status : new int[] {403, 404, 429, 503}) {
             AtomicInteger calls = new AtomicInteger();
             GithubUpdateClient.Operation operation = operation(chain -> {
                 calls.incrementAndGet();
                 Response.Builder reply = response(chain, status, "");
-                if (status == 403) reply.header("X-RateLimit-Remaining", "0");
-                if (status == 503) reply.header("Retry-After", "60");
+                if (status == 403 || status == 429) reply.header("X-RateLimit-Remaining", "0");
+                if (status != 404) reply.header("Retry-After", "60");
                 return reply.build();
             });
             assertThrows(GithubUpdateClient.HttpStatusException.class, () -> check(operation, 1297));
@@ -155,7 +158,7 @@ public class GithubUpdateClientTest {
 
     @Test
     public void downloadUsesGithubAssetApiWhenWebRouteBreaks() throws IOException {
-        File partial = files.newFile("pending.apk");
+        File partial = files.newFile("pending.part");
         Files.writeString(partial.toPath(), "stale data");
         AtomicInteger calls = new AtomicInteger();
         GithubUpdateClient.downloadAsset(apiRelease(), operation(chain -> {
@@ -182,8 +185,49 @@ public class GithubUpdateClientTest {
     }
 
     @Test
+    public void shortDownloadStartsFreshOnce() throws IOException {
+        for (boolean lengthKnown : new boolean[] {true, false}) {
+            File partial = files.newFile();
+            AtomicInteger calls = new AtomicInteger();
+            GithubUpdateClient.downloadAsset(apiRelease(), operation(chain -> switch (calls.getAndIncrement()) {
+                case 0 -> {
+                    assertUrl(chain, APK_URL);
+                    yield lengthKnown ? response(chain, 200, "a").build()
+                            : response(chain, 200, "").body(ResponseBody.create(null, -1, new Buffer().writeUtf8("a"))).build();
+                }
+                case 1 -> {
+                    assertUrl(chain, API_ASSET_URL);
+                    yield response(chain, 200, "abc").build();
+                }
+                default -> throw new AssertionError("Unexpected request");
+            }), partial, null);
+            assertArrayEquals(APK_BYTES, Files.readAllBytes(partial.toPath()));
+            assertEquals(2, calls.get());
+        }
+    }
+
+    @Test
+    public void downloadRetryStillRequiresCompleteBytesAndMatchingDigest() throws IOException {
+        for (String retryBody : new String[] {"ab", "bad"}) {
+            File partial = files.newFile();
+            AtomicInteger calls = new AtomicInteger();
+            assertThrows(GithubRelease.InvalidApkException.class, () -> GithubUpdateClient.downloadAsset(apiRelease(), operation(chain -> {
+                return switch (calls.getAndIncrement()) {
+                    case 0 -> response(chain, 200, "a").build();
+                    case 1 -> {
+                        assertUrl(chain, API_ASSET_URL);
+                        yield response(chain, 200, retryBody).build();
+                    }
+                    default -> throw new AssertionError("Unexpected request");
+                };
+            }), partial, null));
+            assertEquals(2, calls.get());
+        }
+    }
+
+    @Test
     public void downloadNeverRetriesAHashMismatchOrFollowsAnExternalRedirect() throws IOException {
-        File partial = files.newFile("pending.apk");
+        File partial = files.newFile("pending.part");
         AtomicInteger calls = new AtomicInteger();
         assertThrows(GithubRelease.InvalidApkException.class, () -> GithubUpdateClient.downloadAsset(apiRelease(), operation(chain -> {
             calls.incrementAndGet();
@@ -193,7 +237,11 @@ public class GithubUpdateClientTest {
             calls.incrementAndGet();
             return redirect(chain, "https://example.net/package.apk");
         }), partial, null));
-        assertEquals(2, calls.get());
+        assertThrows(GithubRelease.InvalidApkException.class, () -> GithubUpdateClient.downloadAsset(apiRelease(), operation(chain -> {
+            calls.incrementAndGet();
+            return response(chain, 200, "longer").build();
+        }), partial, null));
+        assertEquals(3, calls.get());
     }
 
     @Test

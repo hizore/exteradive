@@ -20043,6 +20043,14 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         return isVisible && placeProvider != null;
     }
 
+    static boolean prepareForSharedMediaEditor() {
+        final PhotoViewer viewer = Instance;
+        if (viewer == null) return true;
+        if (!viewer.checkAnimation() && viewer.isVisible) viewer.closePhoto(false, true);
+        // Closing clears isVisible before the old window is removed on the UI queue.
+        return !viewer.isVisible && (viewer.windowView == null || viewer.windowView.getParent() == null);
+    }
+
     private int getVideoFitHeight() {
         int height = getContainerViewHeight();
         if (containerView != null) {

@@ -1,7 +1,7 @@
 package app.exteraless.update;
 
 final class GithubLaunchCheck {
-    static final long WINDOW_MILLIS = 8_000;
+    static final long WINDOW_MILLIS = 30_000;
 
     private boolean pending;
     private long offerDeadline = -1;

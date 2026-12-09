@@ -26,6 +26,7 @@ import android.app.PictureInPictureUiState;
 import android.content.Context;
 import android.util.Log;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
@@ -73,6 +74,7 @@ import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.webkit.MimeTypeMap;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -257,6 +259,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -271,6 +274,7 @@ import java.util.HashSet;
 import kotlin.text.StringsKt;
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.helpers.MonetHelper;
+import tw.nekomimi.nekogram.helpers.PasscodeHelper;
 import tw.nekomimi.nekogram.helpers.SettingsHelper;
 import tw.nekomimi.nekogram.helpers.remote.EmojiHelper;
 import tw.nekomimi.nekogram.helpers.remote.PagePreviewRulesHelper;
@@ -1711,7 +1715,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         int flags = intent.getFlags();
         String action = intent.getAction();
-        final int[] intentAccount = new int[]{intent.getIntExtra("currentAccount", UserConfig.selectedAccount)};
+        final boolean shareIntent = Intent.ACTION_SEND.equals(action) || Intent.ACTION_SEND_MULTIPLE.equals(action);
+        final int[] intentAccount = new int[]{shareIntent ? UserConfig.selectedAccount : intent.getIntExtra("currentAccount", UserConfig.selectedAccount)};
         switchToAccount(intentAccount[0], true);
         final boolean isVoipIntent = action != null && action.equals("voip");
         final boolean isVoipAnswerIntent = action != null && action.equals("voip_answer");
@@ -1729,6 +1734,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
         }
         boolean pushOpened = false;
+        boolean stageSharedPhotos = false;
         long push_user_id = 0;
         boolean userIdLink = false;
         long push_chat_id = 0;
@@ -1780,43 +1786,21 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         importingStickersEmoji = null;
         importingStickersSoftware = null;
 
+        final DirectShareTarget shareTarget = shareIntent && !restore && (flags & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+                ? resolveDirectShareTarget(intent) : null;
         if ((flags & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
             if (intent != null && intent.getAction() != null && !restore) {
                 if (Intent.ACTION_SEND.equals(intent.getAction())) {
-                    if (SharedConfig.directShare && intent != null && intent.getExtras() != null && !intent.hasCategory(Intent.CATEGORY_BROWSABLE)) {
-                        dialogId = intent.getExtras().getLong("dialogId", 0);
-                        String hash = null;
-                        if (dialogId == 0) {
-                            try {
-                                String id = intent.getExtras().getString(ShortcutManagerCompat.EXTRA_SHORTCUT_ID);
-                                if (id != null) {
-                                    List<ShortcutInfoCompat> list = ShortcutManagerCompat.getDynamicShortcuts(ApplicationLoader.applicationContext);
-                                    for (int a = 0, N = list.size(); a < N; a++) {
-                                        ShortcutInfoCompat info = list.get(a);
-                                        if (id.equals(info.getId())) {
-                                            Bundle extras = info.getIntent().getExtras();
-                                            dialogId = extras.getLong("dialogId", 0);
-                                            hash = extras.getString("hash", null);
-                                            break;
-                                        }
-                                    }
-                                }
-                            } catch (Throwable e) {
-                                FileLog.e(e);
-                            }
-                        } else {
-                            hash = intent.getExtras().getString("hash", null);
-                        }
-                        if (SharedConfig.directShareHash == null || !SharedConfig.directShareHash.equals(hash)) {
-                            dialogId = 0;
-                        }
-                    }
+                    dialogId = shareTarget != null ? shareTarget.dialogId : 0;
 
                     boolean error = false;
-                    String type = intent.getType();
+                    ArrayList<Uri> streams = getSharedStreams(intent, false);
+                    Uri uri = streams.isEmpty() ? null : streams.get(0);
+                    String type = getSharedContentType(uri, intent.getType());
+                    final boolean image = type != null && type.startsWith("image/");
+                    final boolean video = type != null && type.startsWith("video/");
                     if (type != null && type.equals(ContactsContract.Contacts.CONTENT_VCARD_TYPE)) {
                         try {
-                            Uri uri = (Uri) intent.getExtras().get(Intent.EXTRA_STREAM);
                             if (uri != null) {
                                 contactsToSend = AndroidUtilities.loadVCardFromStream(uri, currentAccount, false, null, null);
                                 if (contactsToSend.size() > 5) {
@@ -1846,7 +1830,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
                         if (!TextUtils.isEmpty(text)) {
                             Matcher m = locationRegex.matcher(text);
-                            if (m.find()) {
+                            if (!image && m.find()) {
                                 String[] lines = text.split("\\n");
                                 String venueTitle = null;
                                 String venueAddress = null;
@@ -1873,82 +1857,70 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                             sendingText = subject;
                         }
 
-                        Parcelable parcelable = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-                        if (parcelable != null) {
-                            String path;
-                            if (!(parcelable instanceof Uri)) {
-                                parcelable = Uri.parse(parcelable.toString());
-                            }
-                            Uri uri = (Uri) parcelable;
-                            /*if (uri != null) {
-                                if (AndroidUtilities.isInternalUri(uri)) {
-                                    error = true;
-                                }
-                            }*/
-                            if (!error && uri != null) {
-                                if (type != null && type.startsWith("image/") || uri.toString().toLowerCase().endsWith(".jpg")) {
-                                    if (photoPathsArray == null) {
-                                        photoPathsArray = new ArrayList<>();
+                        if (uri != null) {
+                            if (image) {
+                                photoPathsArray = new ArrayList<>();
+                                SendMessagesHelper.SendingMediaInfo info = new SendMessagesHelper.SendingMediaInfo();
+                                info.uri = uri;
+                                photoPathsArray.add(info);
+                            } else {
+                                String originalPath = uri.toString();
+                                if (dialogId == 0 && originalPath != null) {
+                                    if (BuildVars.LOGS_ENABLED) {
+                                        FileLog.d("export path = " + originalPath);
                                     }
-                                    SendMessagesHelper.SendingMediaInfo info = new SendMessagesHelper.SendingMediaInfo();
-                                    info.uri = uri;
-                                    photoPathsArray.add(info);
-                                } else {
-                                    String originalPath = uri.toString();
-                                    if (dialogId == 0 && originalPath != null) {
-                                        if (BuildVars.LOGS_ENABLED) {
-                                            FileLog.d("export path = " + originalPath);
-                                        }
-                                        Set<String> exportUris = MessagesController.getInstance(intentAccount[0]).config.exportUri.get();
-                                        String fileName = FileLoader.fixFileName(MediaController.getFileName(uri));
-                                        for (String u : exportUris) {
-                                            try {
-                                                Pattern pattern = Pattern.compile(u);
-                                                if (pattern.matcher(originalPath).find() || pattern.matcher(fileName).find()) {
-                                                    exportingChatUri = uri;
-                                                    break;
-                                                }
-                                            } catch (Exception e) {
-                                                FileLog.e(e);
-                                            }
-                                        }
-                                        if (exportingChatUri == null) {
-                                            if (originalPath.startsWith("content://com.kakao.talk") && originalPath.endsWith("KakaoTalkChats.txt")) {
+                                    Set<String> exportUris = MessagesController.getInstance(intentAccount[0]).config.exportUri.get();
+                                    String fileName = FileLoader.fixFileName(MediaController.getFileName(uri));
+                                    for (String u : exportUris) {
+                                        try {
+                                            Pattern pattern = Pattern.compile(u);
+                                            if (pattern.matcher(originalPath).find() || pattern.matcher(fileName).find()) {
                                                 exportingChatUri = uri;
+                                                break;
                                             }
+                                        } catch (Exception e) {
+                                            FileLog.e(e);
                                         }
                                     }
-                                    if (exportingChatUri == null) {
-                                        path = AndroidUtilities.getPath(uri);
-                                        if (!BuildVars.NO_SCOPED_STORAGE) {
-                                            path = MediaController.copyFileToCache(uri, "file");
+                                    if (exportingChatUri == null && originalPath.startsWith("content://com.kakao.talk") && originalPath.endsWith("KakaoTalkChats.txt")) {
+                                        exportingChatUri = uri;
+                                    }
+                                }
+                                if (exportingChatUri == null) {
+                                    String path = AndroidUtilities.getPath(uri);
+                                    if (!BuildVars.NO_SCOPED_STORAGE) {
+                                        path = MediaController.copyFileToCache(uri, "file");
+                                    }
+                                    if (path != null) {
+                                        if (path.startsWith("file:")) {
+                                            path = path.replace("file://", "");
                                         }
-                                        if (path != null) {
-                                            if (path.startsWith("file:")) {
-                                                path = path.replace("file://", "");
-                                            }
-                                            if (type != null && type.startsWith("video/")) {
-                                                videoPath = path;
-                                            } else if (type != null && type.startsWith("audio/ogg") && type.contains("codecs=opus") && MediaController.isOpusFile(path) == 1) {
-                                                voicePath = path;
-                                            } else {
-                                                if (documentsPathsArray == null) {
-                                                    documentsPathsArray = new ArrayList<>();
-                                                    documentsOriginalPathsArray = new ArrayList<>();
-                                                }
-                                                documentsPathsArray.add(path);
-                                                documentsOriginalPathsArray.add(uri.toString());
-                                            }
+                                        if (video) {
+                                            videoPath = path;
+                                        } else if (type != null && type.startsWith("audio/ogg") && type.contains("codecs=opus") && MediaController.isOpusFile(path) == 1) {
+                                            voicePath = path;
                                         } else {
-                                            if (documentsUrisArray == null) {
-                                                documentsUrisArray = new ArrayList<>();
+                                            if (documentsPathsArray == null) {
+                                                documentsPathsArray = new ArrayList<>();
+                                                documentsOriginalPathsArray = new ArrayList<>();
                                             }
-                                            documentsUrisArray.add(uri);
-                                            documentsMimeType = type;
+                                            documentsPathsArray.add(path);
+                                            documentsOriginalPathsArray.add(uri.toString());
                                         }
+                                    } else {
+                                        if (documentsUrisArray == null) {
+                                            documentsUrisArray = new ArrayList<>();
+                                        }
+                                        documentsUrisArray.add(uri);
+                                        documentsMimeType = type;
                                     }
                                 }
                             }
+                        } else if (image || video || intent.hasExtra(Intent.EXTRA_STREAM) || hasClipAttachment(intent.getClipData())) {
+                            // A caption isn't a replacement for the missing attachment.
+                            sendingText = null;
+                            sendingLocation = null;
+                            showShareError(R.string.OEShareMediaUnreadable);
                         } else if (sendingText == null && sendingLocation == null) {
                             error = true;
                         }
@@ -1969,65 +1941,20 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     }
                 } else if (Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) {
                     boolean error = false;
+                    final String type = intent.getType();
                     try {
-                        ArrayList<Parcelable> uris = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
-                        String type = intent.getType();
-                        if (uris != null) {
-                            for (int a = 0; a < uris.size(); a++) {
-                                Parcelable parcelable = uris.get(a);
-                                if (!(parcelable instanceof Uri)) {
-                                    parcelable = Uri.parse(parcelable.toString());
-                                }
-                                Uri uri = (Uri) parcelable;
-                                if (uri != null) {
-                                    if (AndroidUtilities.isInternalUri(uri)) {
-                                        uris.remove(a);
-                                        a--;
-                                    }
-                                }
-                            }
-                            if (uris.isEmpty()) {
-                                uris = null;
-                            }
-                        }
-                        if (uris != null) {
-                            if (type != null && (type.startsWith("image/") || type.startsWith("video/"))) {
-                                for (int a = 0; a < uris.size(); a++) {
-                                    Parcelable parcelable = uris.get(a);
-                                    if (!(parcelable instanceof Uri)) {
-                                        parcelable = Uri.parse(parcelable.toString());
-                                    }
-                                    Uri uri = (Uri) parcelable;
-                                    if (photoPathsArray == null) {
-                                        photoPathsArray = new ArrayList<>();
-                                    }
-                                    SendMessagesHelper.SendingMediaInfo info = new SendMessagesHelper.SendingMediaInfo();
-                                    info.uri = uri;
-                                    final String itemType = getContentResolver().getType(uri);
-                                    info.isVideo = itemType != null ? itemType.startsWith("video/") : type.startsWith("video/");
-                                    photoPathsArray.add(info);
-                                }
+                        ArrayList<Uri> uris = getSharedStreams(intent, true);
+                        if (!uris.isEmpty()) {
+                            photoPathsArray = getSharedMediaBatch(uris, type);
+                            if (photoPathsArray != null) {
+                                final CharSequence caption = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+                                sendingText = TextUtils.isEmpty(caption) ? intent.getStringExtra(Intent.EXTRA_SUBJECT)
+                                        : app.exteraless.links.LinkCleaner.cleanString(caption.toString());
                             } else {
                                 Set<String> exportUris = MessagesController.getInstance(intentAccount[0]).config.exportUri.get();
-                                for (int a = 0; a < uris.size(); a++) {
-                                    Parcelable parcelable = uris.get(a);
-                                    if (!(parcelable instanceof Uri)) {
-                                        parcelable = Uri.parse(parcelable.toString());
-                                    }
-                                    Uri uri = (Uri) parcelable;
-                                    final String itemType = getContentResolver().getType(uri);
-                                    if (itemType != null && (itemType.startsWith("image/") || itemType.startsWith("video/"))) {
-                                        if (photoPathsArray == null) {
-                                            photoPathsArray = new ArrayList<>();
-                                        }
-                                        SendMessagesHelper.SendingMediaInfo info = new SendMessagesHelper.SendingMediaInfo();
-                                        info.uri = uri;
-                                        info.isVideo = itemType.startsWith("video/");
-                                        photoPathsArray.add(info);
-                                        continue;
-                                    }
+                                for (Uri uri : uris) {
                                     String path = AndroidUtilities.getPath(uri);
-                                    String originalPath = parcelable.toString();
+                                    String originalPath = uri.toString();
                                     if (originalPath == null) {
                                         originalPath = path;
                                     }
@@ -2087,7 +2014,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                         error = true;
                     }
                     if (error) {
-                        Toast.makeText(this, LocaleController.getString(R.string.UnsupportedContent), Toast.LENGTH_SHORT).show();
+                        if (type != null && (type.startsWith("image/") || type.startsWith("video/"))) {
+                            showShareError(R.string.OEShareMediaUnreadable);
+                        } else {
+                            Toast.makeText(this, LocaleController.getString(R.string.UnsupportedContent), Toast.LENGTH_SHORT).show();
+                        }
                     }
                 } else if (Intent.ACTION_VIEW.equals(intent.getAction())) {
                     Uri data = intent.getData();
@@ -3394,13 +3325,19 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     }
                 });
                 pushOpened = false;
+            } else if (photoPathsArray != null && videoPath == null && voicePath == null && contactsToSend == null
+                    && documentsPathsArray == null && documentsUrisArray == null) {
+                stageSharedPhotos = true;
             } else if (videoPath != null || voicePath != null || photoPathsArray != null || sendingText != null || documentsPathsArray != null || contactsToSend != null || documentsUrisArray != null) {
+                if (shareTarget != null && shareTarget.account != currentAccount) {
+                    // The legacy non-photo path can send immediately. Do not expand it across accounts.
+                    dialogId = 0;
+                }
                 if (!AndroidUtilities.isTablet()) {
                     NotificationCenter.getInstance(intentAccount[0]).postNotificationName(NotificationCenter.closeChats);
                 }
                 if (dialogId == 0) {
-                    openDialogsToSend(false);
-                    pushOpened = true;
+                    pushOpened = openDialogsToSend(false);
                 } else {
                     ArrayList<MessagesStorage.TopicKey> dids = new ArrayList<>();
                     dids.add(MessagesStorage.TopicKey.of(dialogId, 0));
@@ -3632,6 +3569,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 }
             }
         }
+        if (stageSharedPhotos) {
+            // On a cold launch the root must exist before we snapshot the navigation anchor.
+            openSharedPhotos(shareTarget);
+        }
         if (isVoipAnswerIntent) {
             if (intent != null && VOIP_ANSWER_TOKEN.equals(intent.getStringExtra(EXTRA_VOIP_ANSWER_TOKEN))) {
                 if (intent.hasExtra("group_call_invite_msg_id")) {
@@ -3743,7 +3684,248 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         return -1;
     }
 
-    private void openDialogsToSend(boolean animated) {
+    private static final class DirectShareTarget {
+        final long dialogId;
+        final int account;
+
+        DirectShareTarget(long dialogId, int account) {
+            this.dialogId = dialogId;
+            this.account = account;
+        }
+    }
+
+    private DirectShareTarget resolveDirectShareTarget(Intent intent) {
+        if (!SharedConfig.directShare || SharedConfig.directShareHash == null || intent.hasCategory(Intent.CATEGORY_BROWSABLE)) return null;
+        try {
+            Intent target = intent;
+            if (intent.getLongExtra("dialogId", 0) == 0) {
+                final String id = intent.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID);
+                if (id == null) return null;
+                target = null;
+                for (ShortcutInfoCompat shortcut : ShortcutManagerCompat.getDynamicShortcuts(this)) {
+                    if (id.equals(shortcut.getId())) {
+                        target = shortcut.getIntent();
+                        break;
+                    }
+                }
+                if (target == null) return null;
+            }
+            final long dialogId = target.getLongExtra("dialogId", 0);
+            final int account = target.getIntExtra("currentAccount", -1);
+            if (dialogId != 0 && SharedConfig.directShareHash.equals(target.getStringExtra("hash"))
+                    && UserConfig.isValidAccount(account) && !PasscodeHelper.isAccountHidden(account)) {
+                return new DirectShareTarget(dialogId, account);
+            }
+        } catch (RuntimeException e) {
+            FileLog.e(e);
+        }
+        return null;
+    }
+
+    private static ArrayList<Uri> getSharedStreams(Intent intent, boolean multiple) {
+        final ArrayList<Uri> streams = new ArrayList<>();
+        try {
+            if (multiple) {
+                final ArrayList<?> extras = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                if (extras != null) {
+                    for (Object stream : extras) addSharedStream(streams, stream);
+                }
+            } else {
+                addSharedStream(streams, intent.getParcelableExtra(Intent.EXTRA_STREAM));
+            }
+        } catch (RuntimeException e) {
+            FileLog.e(e);
+        }
+        // Many senders set both. Use ClipData as a fallback, not a second copy of the same attachment.
+        final ClipData clip = intent.getClipData();
+        if (streams.isEmpty() && clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                addSharedStream(streams, clip.getItemAt(i).getUri());
+                if (!multiple && !streams.isEmpty()) break;
+            }
+        }
+        return streams;
+    }
+
+    private static void addSharedStream(ArrayList<Uri> streams, Object stream) {
+        if (stream instanceof Uri uri && isSharedStreamUri(uri) && !AndroidUtilities.isInternalUri(uri)) {
+            streams.add(uri);
+        }
+    }
+
+    private static boolean isSharedStreamUri(Uri uri) {
+        return uri != null && ("content".equals(uri.getScheme()) || "file".equals(uri.getScheme()));
+    }
+
+    private static boolean hasClipAttachment(ClipData clip) {
+        if (clip == null) return false;
+        for (int i = 0; i < clip.getItemCount(); i++) {
+            if (isSharedStreamUri(clip.getItemAt(i).getUri())) return true;
+        }
+        return false;
+    }
+
+    private String getSharedContentType(Uri uri, String declared) {
+        if (uri != null && (declared == null || declared.endsWith("/*") || "application/octet-stream".equals(declared))) {
+            try {
+                final String type = getContentResolver().getType(uri);
+                if (type != null && !type.endsWith("/*") && !"application/octet-stream".equals(type)) return type;
+            } catch (RuntimeException ignored) { /* A provider may allow reads but not MIME queries. */ }
+            final String name = uri.getLastPathSegment();
+            final int dot = name != null ? name.lastIndexOf('.') : -1;
+            if (dot >= 0) {
+                final String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase(Locale.ROOT));
+                if (type != null) return type;
+            }
+        }
+        return declared;
+    }
+
+    private ArrayList<SendMessagesHelper.SendingMediaInfo> getSharedMediaBatch(ArrayList<Uri> uris, String declared) {
+        final ArrayList<SendMessagesHelper.SendingMediaInfo> result = new ArrayList<>(uris.size());
+        for (Uri uri : uris) {
+            final String resolved = getSharedContentType(uri, null);
+            final String type = resolved != null ? resolved : declared;
+            // Keep mixed file batches on the existing document-import path.
+            if (type == null || !(type.startsWith("image/") || type.startsWith("video/"))) return null;
+            SendMessagesHelper.SendingMediaInfo info = new SendMessagesHelper.SendingMediaInfo();
+            info.uri = uri;
+            info.isVideo = type.startsWith("video/");
+            result.add(info);
+        }
+        return result;
+    }
+
+    private void showShareError(int message) {
+        Toast.makeText(this, LocaleController.getString(message), Toast.LENGTH_LONG).show();
+    }
+
+    private void openSharedPhotos(DirectShareTarget target) {
+        final ArrayList<SendMessagesHelper.SendingMediaInfo> payload = photoPathsArray;
+        final int sourceAccount = currentAccount;
+        final long sourceIdentity = UserConfig.getInstance(sourceAccount).getClientUserId();
+        final long targetIdentity = target == null ? 0 : UserConfig.getInstance(target.account).getClientUserId();
+        final INavigationLayout layout = getActionBarLayout();
+        final BaseFragment anchor = layout.getLastFragment();
+        // Use the share grant before navigating, without blocking the UI on the content provider.
+        Utilities.globalQueue.postRunnable(() -> {
+            final ArrayList<MediaController.PhotoEntry> entries = ChatActivity.createEntriesFromMedia(payload, true, null);
+            AndroidUtilities.runOnUIThread(new Runnable() {
+                private final long deadline = SystemClock.uptimeMillis() + 1600;
+
+                @Override
+                public void run() {
+                    if (payload != photoPathsArray || isFinishing() || isDestroyed() || finished || SharedConfig.appLocked
+                            || SharedConfig.isWaitingForPasscodeEnter || currentAccount != sourceAccount
+                            || UserConfig.getInstance(sourceAccount).getClientUserId() != sourceIdentity
+                            || layout != getActionBarLayout() || layout.getLastFragment() != anchor) {
+                        ChatActivity.deleteMediaEditorCopies(entries);
+                        if (payload == photoPathsArray) clearSharedPhotos();
+                        return;
+                    }
+                    if (entries.size() != payload.size()) {
+                        ChatActivity.deleteMediaEditorCopies(entries);
+                        clearSharedPhotos();
+                        showShareError(R.string.OEShareMediaUnreadable);
+                        return;
+                    }
+                    final boolean foreground = !ApplicationLoader.mainInterfacePaused && getWindow().getDecorView().isAttachedToWindow();
+                    final boolean ready = foreground && !layout.checkTransitionAnimation() && !layout.isSwipeInProgress()
+                            && !layout.isTransitionAnimationInProgress() && PhotoViewer.prepareForSharedMediaEditor();
+                    if (!ready && SystemClock.uptimeMillis() < deadline) {
+                        AndroidUtilities.runOnUIThread(this, 50);
+                        return;
+                    }
+                    if (!foreground) {
+                        ChatActivity.deleteMediaEditorCopies(entries);
+                        clearSharedPhotos();
+                        return;
+                    }
+                    if (ready && target != null && UserConfig.isValidAccount(target.account) && !PasscodeHelper.isAccountHidden(target.account)
+                            && UserConfig.getInstance(target.account).getClientUserId() == targetIdentity) {
+                        switchToAccount(target.account, true);
+                        if (currentAccount == target.account && openDirectSharePhotoEditor(target, getActionBarLayout(), entries)) {
+                            clearSharedPhotos();
+                            return;
+                        }
+                    }
+                    // A failed presentation or viewer is not permission to send the attachment (or its caption).
+                    openSharedPhotoPicker(entries);
+                }
+            });
+        });
+    }
+
+    private boolean openDirectSharePhotoEditor(DirectShareTarget target, INavigationLayout layout, ArrayList<MediaController.PhotoEntry> entries) {
+        final Bundle args = new Bundle();
+        args.putBoolean("scrollToTopOnResume", true);
+        if (DialogObject.isEncryptedDialog(target.dialogId)) {
+            args.putInt("enc_id", DialogObject.getEncryptedChatId(target.dialogId));
+        } else if (DialogObject.isUserDialog(target.dialogId)) {
+            args.putLong("user_id", target.dialogId);
+        } else {
+            args.putLong("chat_id", -target.dialogId);
+        }
+        final BaseFragment previous = layout.getLastFragment();
+        if (!MessagesController.getInstance(target.account).checkCanOpenChat(args, previous)
+                || AlertsCreator.checkSlowMode(this, target.account, target.dialogId, entries.size() > 1)) return false;
+
+        final ChatActivity chat = new ChatActivity(args);
+        chat.setCurrentAccount(target.account);
+        final INavigationLayout.NavigationParams navigation = new INavigationLayout.NavigationParams(chat)
+                .setRemoveLast(previous instanceof ChatActivity).setNoAnimation(true);
+        navigation.allowDeferredBotRouting = false;
+        layout.presentFragment(navigation);
+        // Verify the actual result: the tablet delegate can move it, and bot routing can defer or intercept it.
+        if (!isShareFragmentPresented(chat) || chat.getCurrentAccount() != target.account || chat.getDialogId() != target.dialogId) return false;
+        if (getSharedMediaRestriction(chat.getCurrentChat(), entries, false) != 0) return false;
+        final MediaController.PhotoEntry last = entries.get(entries.size() - 1);
+        last.caption = sendingText;
+        if (chat.openPhotoEntriesEditor(entries)) return true;
+        last.caption = null;
+        return false;
+    }
+
+    private void openSharedPhotoPicker(ArrayList<MediaController.PhotoEntry> entries) {
+        if (openDialogsToSend(false, entries)) {
+            for (MediaController.PhotoEntry entry : entries) entry.canDeleteAfter = false;
+            // Stories and account switching now refer to the same local copies, not a temporary grant.
+            photoPathsArray = buildSendingInfosFromEntries(entries);
+            return;
+        }
+        ChatActivity.deleteMediaEditorCopies(entries);
+        clearSharedPhotos();
+        showShareError(R.string.OESharePickerUnavailable);
+    }
+
+    private void clearSharedPhotos() {
+        photoPathsArray = null;
+        sendingText = null;
+        sendingLocation = null;
+    }
+
+    private static boolean isShareFragmentPresented(BaseFragment fragment) {
+        final INavigationLayout parent = fragment.getParentLayout();
+        return parent != null && parent.getLastFragment() == fragment && fragment.getFragmentView() != null
+                && fragment.getFragmentView().getParent() != null;
+    }
+
+    private static int getSharedMediaRestriction(TLRPC.Chat group, ArrayList<MediaController.PhotoEntry> entries, boolean forceDocument) {
+        if (group == null) return 0;
+        if (!ChatObject.canWriteToChat(group)) return R.string.ChannelCantSendMessage;
+        if (forceDocument) return ChatObject.canSendDocument(group) ? 0 : R.string.GlobalAttachDocumentsRestricted;
+        for (MediaController.PhotoEntry entry : entries) {
+            if (entry.isVideo && !ChatObject.canSendVideo(group)) return R.string.GlobalAttachVideoRestricted;
+            if (!entry.isVideo && !ChatObject.canSendPhoto(group)) return R.string.GlobalAttachPhotoRestricted;
+        }
+        return 0;
+    }
+
+    private boolean openDialogsToSend(boolean animated) {
+        return openDialogsToSend(animated, null);
+    }
+
+    private boolean openDialogsToSend(boolean animated, ArrayList<MediaController.PhotoEntry> preparedMedia) {
         Bundle args = new Bundle();
         args.putBoolean("onlySelect", true);
         args.putBoolean("canSelectTopics", true);
@@ -3761,8 +3943,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         DialogsActivity fragment = new DialogsActivity(args);
         fragment.setDelegate(this);
         if (videoPath != null || photoPathsArray != null && !photoPathsArray.isEmpty()) {
-            final ArrayList<MediaController.PhotoEntry> shareEntries = new ArrayList<>();
-            if (photoPathsArray != null && !photoPathsArray.isEmpty()) {
+            final ArrayList<MediaController.PhotoEntry> shareEntries = preparedMedia != null ? preparedMedia : new ArrayList<>();
+            if (preparedMedia == null && photoPathsArray != null && !photoPathsArray.isEmpty()) {
                 shareEntries.addAll(ChatActivity.createEntriesFromMedia(photoPathsArray, false, null));
             }
             if (videoPath != null) {
@@ -3788,7 +3970,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         } else {
             removeLast = actionBarLayout.getFragmentStack().size() > 1 && actionBarLayout.getFragmentStack().get(actionBarLayout.getFragmentStack().size() - 1) instanceof MainTabsActivity;
         }
-        getActionBarLayout().presentFragment(fragment, removeLast, !animated, true, false);
+        if (!getActionBarLayout().presentFragment(fragment, removeLast, !animated, true, false) && !isShareFragmentPresented(fragment)) {
+            return false;
+        }
         if (SecretMediaViewer.hasInstance() && SecretMediaViewer.getInstance().isVisible()) {
             SecretMediaViewer.getInstance().closePhoto(false, false);
         } else if (PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible()) {
@@ -3810,6 +3994,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 rightActionBarLayout.rebuildFragments(INavigationLayout.REBUILD_FLAG_REBUILD_LAST);
             }
         }
+        return true;
     }
 
     private int runCommentRequest(int intentAccount, Runnable dismissLoading, Integer messageId, Integer commentId, Long threadId, Integer taskId, TLRPC.Chat chat) {
@@ -6581,6 +6766,21 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     public boolean didSelectDialogs(DialogsActivity dialogsFragment, ArrayList<MessagesStorage.TopicKey> dids, CharSequence message, boolean param, boolean _notify, int _scheduleDate, int scheduleRepeatPeriod, TopicsFragment topicsFragment) {
         final int account = dialogsFragment != null ? dialogsFragment.getCurrentAccount() : currentAccount;
+        final ArrayList<MediaController.PhotoEntry> sharedEntries = dialogsFragment != null && dialogsFragment.hasSharedMediaEntries()
+                ? dialogsFragment.getSharedMediaEntries() : null;
+        final boolean hasSharedMediaEntries = sharedEntries != null;
+        final boolean forceDocument = hasSharedMediaEntries && dialogsFragment.forceDocument;
+        if (hasSharedMediaEntries) {
+            for (MessagesStorage.TopicKey topic : dids) {
+                if (!DialogObject.isChatDialog(topic.dialogId)) continue;
+                final TLRPC.Chat group = MessagesController.getInstance(account).getChat(-topic.dialogId);
+                final int restriction = getSharedMediaRestriction(group, sharedEntries, forceDocument);
+                if (restriction != 0) {
+                    showShareError(restriction);
+                    return false;
+                }
+            }
+        }
 
         if (exportingChatUri != null) {
             Uri uri = exportingChatUri;
@@ -6643,6 +6843,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     return false;
                 }
                 fragment = new ChatActivity(args);
+                fragment.setCurrentAccount(account);
                 ForumUtilities.applyTopic(fragment, dids.get(0));
             } else {
                 fragment = null;
@@ -6658,7 +6859,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             if (voicePath != null) {
                 attachesCount++;
             }
-            if (photoPathsArray != null) {
+            if (hasSharedMediaEntries) {
+                attachesCount += sharedEntries.size();
+            } else if (photoPathsArray != null) {
                 attachesCount += photoPathsArray.size();
             }
             if (documentsPathsArray != null) {
@@ -6667,13 +6870,13 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             if (documentsUrisArray != null) {
                 attachesCount += documentsUrisArray.size();
             }
-            if (videoPath == null && voicePath == null && photoPathsArray == null && documentsPathsArray == null && documentsUrisArray == null && sendingText != null) {
+            if (!hasSharedMediaEntries && videoPath == null && voicePath == null && photoPathsArray == null && documentsPathsArray == null && documentsUrisArray == null && sendingText != null) {
                 attachesCount++;
             }
 
             for (int i = 0; i < dids.size(); i++) {
                 final long did = dids.get(i).dialogId;
-                if (AlertsCreator.checkSlowMode(this, currentAccount, did, attachesCount > 1)) {
+                if (AlertsCreator.checkSlowMode(this, account, did, attachesCount > 1)) {
                     return false;
                 }
             }
@@ -6690,7 +6893,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     if (fragment != null) {
                         getActionBarLayout().presentFragment(fragment, true, false, true, false);
                     }
-                    AccountInstance accountInstance = AccountInstance.getInstance(UserConfig.selectedAccount);
+                    AccountInstance accountInstance = AccountInstance.getInstance(account);
                     for (int i = 0; i < dids.size(); i++) {
                         long did = dids.get(i).dialogId;
                         long topicId = dids.get(i).topicId;
@@ -6720,13 +6923,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     sendingText = message;
                     message = null;
                 }
-                final boolean hasSharedMediaEntries = dialogsFragment != null && dialogsFragment.hasSharedMediaEntries();
                 if (hasSharedMediaEntries) {
-                    final ArrayList<MediaController.PhotoEntry> sharedEntries = dialogsFragment.getSharedMediaEntries();
                     photoPathsArray = buildSendingInfosFromEntries(sharedEntries);
                     if (!photoPathsArray.isEmpty()) {
                         final CharSequence[] m = new CharSequence[]{ sendingText == null ? "" : sendingText };
-                        final ArrayList<TLRPC.MessageEntity> entities = MediaDataController.getInstance(currentAccount).getEntities(m, false);
+                        final ArrayList<TLRPC.MessageEntity> entities = MediaDataController.getInstance(account).getEntities(m, false);
                         final String capStr = m[0] == null ? null : m[0].toString();
                         for (int i = 0; i < photoPathsArray.size(); i++) {
                             final SendMessagesHelper.SendingMediaInfo info = photoPathsArray.get(i);
@@ -6747,7 +6948,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     final long did = dids.get(i).dialogId;
                     final long topicId = dids.get(i).topicId;
 
-                    AccountInstance accountInstance = AccountInstance.getInstance(UserConfig.selectedAccount);
+                    AccountInstance accountInstance = AccountInstance.getInstance(account);
                     MessageObject replyToMsg = null;
                     if (topicId != 0) {
                         TLRPC.TL_forumTopic topic = accountInstance.getMessagesController().getTopicsController().findTopic(-did, topicId);
@@ -6766,10 +6967,14 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                             videoEditorOpened = true;
                             sendingText = null;
                         } else if (photoPathsArray != null && photoPathsArray.size() > 0 && topicId == 0 && !hasSharedMediaEntries) {
-                            photosEditorOpened = fragment.openPhotosEditor(photoPathsArray, message == null || message.length() == 0 ? sendingText : message);
-                            if (photosEditorOpened) {
-                                sendingText = null;
+                            photosEditorOpened = isShareFragmentPresented(fragment) && fragment.getCurrentAccount() == account
+                                    && fragment.getDialogId() == did && fragment.openPhotosEditor(photoPathsArray, sendingText);
+                            if (!photosEditorOpened) {
+                                clearSharedPhotos();
+                                showShareError(R.string.OEShareMediaUnreadable);
+                                return false;
                             }
+                            sendingText = null;
                         } else if (videoPath != null) {
                             if (sendingText != null && sendingText.length() <= 1024) {
                                 captionToSend = sendingText;
@@ -6781,11 +6986,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                         } else if (photoPathsArray != null && photoPathsArray.size() > 0 && !photosEditorOpened) {
                             if (sendingText != null && sendingText.length() <= 1024 && photoPathsArray.size() == 1) {
                                 CharSequence[] m = new CharSequence[] { sendingText };
-                                photoPathsArray.get(0).entities = MediaDataController.getInstance(currentAccount).getEntities(m, false);
+                                photoPathsArray.get(0).entities = MediaDataController.getInstance(account).getEntities(m, false);
                                 photoPathsArray.get(0).caption = m[0].toString();
                                 sendingText = null;
                             }
-                            SendMessagesHelper.prepareSendingMedia(accountInstance, photoPathsArray, did, replyToMsg, replyToMsg, null, null, false, photoPathsArray.size() > 1, null, notify, scheduleDate, scheduleRepeatPeriod, 0, false, null, null, 0, false, 0, 0, null);
+                            SendMessagesHelper.prepareSendingMedia(accountInstance, photoPathsArray, did, replyToMsg, replyToMsg, null, null, forceDocument, photoPathsArray.size() > 1, null, notify, scheduleDate, scheduleRepeatPeriod, 0, false, null, null, 0, false, 0, 0, null);
                         }
                     } else {
                         if (videoPath != null) {
@@ -6800,11 +7005,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                         if (photoPathsArray != null && !photoPathsArray.isEmpty() && !photosEditorOpened) {
                             if (sendingText != null && sendingText.length() <= 1024 && photoPathsArray.size() == 1) {
                                 CharSequence[] m = new CharSequence[] { sendingText };
-                                photoPathsArray.get(0).entities = MediaDataController.getInstance(currentAccount).getEntities(m, false);
+                                photoPathsArray.get(0).entities = MediaDataController.getInstance(account).getEntities(m, false);
                                 photoPathsArray.get(0).caption = m[0].toString();
                                 sendingText = null;
                             }
-                            SendMessagesHelper.prepareSendingMedia(accountInstance, photoPathsArray, did, replyToMsg, replyToMsg, null, null, false, photoPathsArray.size() > 1, null, notify, scheduleDate, scheduleRepeatPeriod, 0, false, null, null, 0, false, 0, 0, null);
+                            SendMessagesHelper.prepareSendingMedia(accountInstance, photoPathsArray, did, replyToMsg, replyToMsg, null, null, forceDocument, photoPathsArray.size() > 1, null, notify, scheduleDate, scheduleRepeatPeriod, 0, false, null, null, 0, false, 0, 0, null);
                         }
                     }
                     if (documentsPathsArray != null || documentsUrisArray != null) {

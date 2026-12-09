@@ -42,6 +42,11 @@ public class GithubLaunchCheckTest {
 
     @Test
     public void lateResultOrFailureDoesNotShowOrReschedule() {
+        GithubLaunchCheck completed = prepare(false, true, true);
+        assertTrue(completed.startIfReady(true, NOW));
+        assertTrue(completed.takeOffer(true, NOW + 15_000));
+        assertFalse(completed.startIfReady(true, NOW + 15_001));
+
         GithubLaunchCheck slow = prepare(false, true, true);
         assertTrue(slow.startIfReady(true, NOW));
         assertFalse(slow.takeOffer(true, NOW + GithubLaunchCheck.WINDOW_MILLIS));

@@ -91,6 +91,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
+import android.view.animation.LinearInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.CookieManager;
 import android.webkit.WebStorage;
@@ -187,6 +188,7 @@ import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.ContextMenuMotion;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.OKLCH;
@@ -1405,6 +1407,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         private int currentColor;
         private final ProfileBackdrop portraitWash = new ProfileBackdrop();
+        private final RectF revealAvatarRect = new RectF();
 
         public TopView(Context context) {
             super(context);
@@ -1428,10 +1431,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         private void drawBackdrop(Canvas canvas, float opacity) {
             final GradientStops gradient = effectiveProfileGradient();
+            final int base = getThemedColor(Theme.key_windowBackgroundGray);
             if (gradient.seed() != 0) {
                 updateGradientWash(gradient);
             } else {
-                final int base = getThemedColor(Theme.key_windowBackgroundGray);
                 final int accent = AvatarDrawable.getProfileColorForId(getDialogId(), getResourceProvider());
                 final int edge = getThemedColor(Theme.key_featuredStickers_addButton);
                 final int head = ColorUtils.setAlphaComponent(currentColor, 255);
@@ -1440,8 +1443,17 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 portraitWash.setPalette(base, head, accent, edge, peer1, peer2, peer, Color.TRANSPARENT);
             }
             portraitWash.setBounds(0, 0, fragmentView.getWidth(), fragmentView.getHeight());
-            portraitWash.setAlpha(Math.round(Color.alpha(currentColor) * opacity));
-            portraitWash.draw(canvas);
+            final int alpha = Math.round(Color.alpha(currentColor) * opacity);
+            if (gradientOpeningProgress < 1f) {
+                final boolean hasAvatarPosition = gradientOpeningProgress > 0f && avatarImage != null && avatarImage.getWidth() > 0
+                        && ViewPositionWatcher.computeRectInParent(avatarImage, fragmentView, revealAvatarRect);
+                final float x = hasAvatarPosition ? revealAvatarRect.centerX() : fragmentView.getWidth() / 2f;
+                final float y = hasAvatarPosition ? revealAvatarRect.centerY() : getHeaderBarHeight() + extraHeight / 2f;
+                portraitWash.drawOpeningReveal(canvas, base, x, y, gradientOpeningProgress, alpha);
+            } else {
+                portraitWash.setAlpha(alpha);
+                portraitWash.draw(canvas);
+            }
         }
 
         private void drawBehindRows(Canvas canvas) {
@@ -2573,6 +2585,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onFragmentDestroy() {
+        finishGradientOpening();
         super.onFragmentDestroy();
         if (miniPlayer != null) {
             miniPlayer.setOffsetListener(null);
@@ -8372,6 +8385,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 super.onFactorChanged(id, factor, fraction, callee);
                 updateHeaderBar();
             }
+
+            @Override
+            public boolean keepsMenuAnchorVisible(ActionBarMenuItem item) {
+                return item != null && item == otherItem;
+            }
         };
         simpleActionBar.setTitlesAlpha(0f);
         if (!fragmentOpened && !hasMainTabs && playProfileAnimation != 0 && allowProfileAnimation && !disableProfileAnimation) {
@@ -10310,6 +10328,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onPause() {
+        finishGradientOpening();
         super.onPause();
         if (undoView != null) {
             undoView.hide(true, 0);
@@ -10479,11 +10498,66 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     }
 
     public boolean isFragmentOpened;
+    private boolean gradientOpeningPending;
+    private float gradientOpeningProgress = 1f;
+    private ValueAnimator gradientOpeningAnimator;
+
+    private void setGradientOpeningProgress(float progress) {
+        if (gradientOpeningProgress == progress) return;
+        gradientOpeningProgress = progress;
+        if (topView != null) topView.invalidateBackdrop();
+        glassEngine.invalidate();
+    }
+
+    private void startGradientOpening() {
+        gradientOpeningPending = false;
+        if (fragmentView == null || !ContextMenuMotion.enabled()) {
+            finishGradientOpening();
+            return;
+        }
+        // The color blooms after the profile is in place, independently of its navigation curve.
+        final ValueAnimator animator = gradientOpeningAnimator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setStartDelay(70);
+        animator.setDuration(320);
+        animator.setInterpolator(new LinearInterpolator());
+        animator.addUpdateListener(value -> setGradientOpeningProgress((float) value.getAnimatedValue()));
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (gradientOpeningAnimator == animation) {
+                    gradientOpeningAnimator = null;
+                    setGradientOpeningProgress(1f);
+                }
+            }
+        });
+        animator.start();
+    }
+
+    private void finishGradientOpening() {
+        gradientOpeningPending = false;
+        final ValueAnimator animator = gradientOpeningAnimator;
+        gradientOpeningAnimator = null;
+        if (animator != null) animator.cancel();
+        setGradientOpeningProgress(1f);
+    }
+
+    @Override
+    public void onBeginSlide() {
+        super.onBeginSlide();
+        finishGradientOpening();
+    }
 
     @Override
     public void onTransitionAnimationStart(boolean isOpen, boolean backward) {
         super.onTransitionAnimationStart(isOpen, backward);
         isFragmentOpened = isOpen;
+        if (!isOpen || backward) {
+            finishGradientOpening();
+        } else if (!fragmentOpened && !hasMainTabs && !isInPreviewMode() && ContextMenuMotion.enabled()
+                && getParentLayout() != null && getParentLayout().isTransitionAnimationInProgress()) {
+            gradientOpeningPending = true;
+            setGradientOpeningProgress(0f);
+        }
 
         if (isOpen && actionsView != null) {
             actionsView.startAnimatedActions();
@@ -10575,6 +10649,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
         transitionAnimationInProress = false;
         checkPhotoDescriptionAlpha();
+        if (isOpen && !backward && gradientOpeningPending) startGradientOpening();
     }
 
     @Keep
