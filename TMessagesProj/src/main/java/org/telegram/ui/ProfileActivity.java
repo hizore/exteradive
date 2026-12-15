@@ -10268,7 +10268,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     public void onResume() {
         super.onResume();
         refreshProfileGradient();
-        if (miniPlayer != null) miniPlayer.update(true);
+        if (miniPlayer != null) {
+            miniPlayer.update(true);
+            // exteradive: back here by a swipe, which sends no transition start: undo the fade-out
+            miniPlayer.animateTransition(true, false);
+        }
         if (pendingInterfaceUpdateMask != 0) {
             final int mask = pendingInterfaceUpdateMask;
             pendingInterfaceUpdateMask = 0;
@@ -10551,6 +10555,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     public void onTransitionAnimationStart(boolean isOpen, boolean backward) {
         super.onTransitionAnimationStart(isOpen, backward);
         isFragmentOpened = isOpen;
+        if (miniPlayer != null) {
+            // exteradive: the chat's player is at the top, this one at the bottom: fade in when the profile
+            // opens and out when it closes. A screen opened over the profile covers it: nothing to do then.
+            if (isOpen) {
+                miniPlayer.animateTransition(true, !backward);
+            } else if (backward) {
+                miniPlayer.animateTransition(false, false);
+            }
+        }
         if (!isOpen || backward) {
             finishGradientOpening();
         } else if (!fragmentOpened && !hasMainTabs && !isInPreviewMode() && ContextMenuMotion.enabled()

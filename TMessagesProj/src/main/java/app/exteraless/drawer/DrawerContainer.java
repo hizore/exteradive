@@ -539,6 +539,21 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
                 (int) (drawerPanel.getX() + drawerPanel.getMeasuredWidth()),
                 (int) (drawerPanel.getY() + drawerPanel.getMeasuredHeight()));
         drawerFrost.draw(canvas);
+        drawDrawerEdge(canvas);
+    }
+
+    private final Paint drawerEdgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private int drawerEdgeColor;
+
+    /** Та же кромка, что была у мороза по кругу (GlassMenuHelper.frostPanel), но только у правого края. */
+    private void drawDrawerEdge(Canvas canvas) {
+        final float width = AndroidUtilities.dpf2(0.8f);
+        // the frost's own right bound (int), and its colour from when the frost was built
+        final float x = (int) (drawerPanel.getX() + drawerPanel.getMeasuredWidth()) - width / 2f;
+        drawerEdgePaint.setStyle(Paint.Style.STROKE);
+        drawerEdgePaint.setStrokeWidth(width);
+        drawerEdgePaint.setColor(drawerEdgeColor);
+        canvas.drawLine(x, drawerPanel.getY(), x, drawerPanel.getY() + drawerPanel.getMeasuredHeight(), drawerEdgePaint);
     }
 
     /** Системные радиусы углов, API 31+. */
@@ -1075,7 +1090,11 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
         drawerFrost = app.exteraless.appearance.GlassMenuHelper
             .frostPanel(this, drawerBg, 0, factor)
             .setFallbackColor(Theme.multAlpha(drawerBg, factor))
+            // exteradive: без кромки по кругу — слева, сверху и снизу она упирается в край экрана;
+            // остаётся только правая граница со списком чатов (drawDrawerEdge).
+            .setStroke(0, 0)
             .setBitmap(lastSnapshot);
+        drawerEdgeColor = Theme.isCurrentThemeDark() ? 0x1FFFFFFF : 0x14000000;
         accountPickerView.setMenuBackdrop(lastSnapshot);
     }
 

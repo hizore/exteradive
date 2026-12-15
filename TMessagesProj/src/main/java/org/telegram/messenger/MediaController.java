@@ -3437,6 +3437,22 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         currentAspectRatioFrameLayout.addView(roundFrameView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
     }
 
+    /**
+     * exteradive: the first frame is rendered but the chat's TextureView latches it only on its next draw;
+     * keep the placeholder until then, or the round's thumbnail shows for a frame in between.
+     */
+    private void hideRoundFrameAfterLatch() {
+        final ImageView frame = roundFrameView;
+        if (frame == null) {
+            return;
+        }
+        AndroidUtilities.runOnUIThread(() -> {
+            if (roundFrameView == frame) {
+                hideRoundFrame();
+            }
+        }, 34);
+    }
+
     private void hideRoundFrame() {
         if (roundFrameView != null) {
             AndroidUtilities.removeFromParent(roundFrameView);
@@ -3663,7 +3679,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
 
             @Override
             public void onRenderedFirstFrame() {
-                hideRoundFrame();
+                hideRoundFrameAfterLatch();
                 if (currentAspectRatioFrameLayout != null && !currentAspectRatioFrameLayout.isDrawingReady()) {
                     isDrawingWasReady = true;
                     currentAspectRatioFrameLayout.setDrawingReady(true);
@@ -3970,7 +3986,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
 
                 @Override
                 public void onRenderedFirstFrame() {
-                    hideRoundFrame();
+                    hideRoundFrameAfterLatch();
                     if (currentAspectRatioFrameLayout != null && !currentAspectRatioFrameLayout.isDrawingReady()) {
                         isDrawingWasReady = true;
                         currentAspectRatioFrameLayout.setDrawingReady(true);
@@ -4627,7 +4643,33 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     }
 
     public boolean isVideoDrawingReady() {
+        if (currentAspectRatioFrameLayout == null || !currentAspectRatioFrameLayout.isDrawingReady()) {
+            return false;
+        }
+        // exteradive: the chat stops drawing the round's thumbnail once this is true and shows its surface
+        // instead, over the round's opaque black shadow. The flag outlives the surface: a surface recreated
+        // after the chat comes back to the window (from a profile) stays empty until the player draws there.
+        return roundPip != null || roundFrameView != null || hasChatVideoFrame();
+    }
+
+    /**
+     * The flag alone. A raised (scrim) round draws the player surface itself, and only once this is true:
+     * waiting there for a drawn frame would never let it draw one.
+     */
+    public boolean isVideoDrawingFlagReady() {
         return currentAspectRatioFrameLayout != null && currentAspectRatioFrameLayout.isDrawingReady();
+    }
+
+    private boolean hasChatVideoFrame() {
+        if (currentTextureView == null || !currentTextureView.isAvailable()) {
+            return false;
+        }
+        try {
+            final SurfaceTexture surfaceTexture = currentTextureView.getSurfaceTexture();
+            return surfaceTexture != null && surfaceTexture.getTimestamp() != 0;
+        } catch (Throwable e) {
+            return true;
+        }
     }
 
     public ArrayList<MessageObject> getPlaylist() {

@@ -15007,7 +15007,14 @@ public class ChatActivity extends BaseFragment implements
         showDialog(builder.create());
     }
 
+    // exteradive: no tips on what the record button's modes do (voice, dictation, round): they show up on
+    // every mode switch and every short tap. The hide path stays for a tip that is already on screen.
+    private static final boolean SHOW_RECORD_MODE_HINTS = false;
+
     private void showVoiceHint(boolean hide, boolean video) {
+        if (!hide && !SHOW_RECORD_MODE_HINTS) {
+            return;
+        }
         if (getParentActivity() == null || fragmentView == null || hide && voiceHintTextView == null || chatMode != 0 || chatActivityEnterView == null  || chatActivityEnterView.getAudioVideoButtonContainer() == null || chatActivityEnterView.getAudioVideoButtonContainer().getVisibility() != View.VISIBLE || isInPreviewMode()) {
             return;
         }
@@ -20342,7 +20349,8 @@ public class ChatActivity extends BaseFragment implements
                 }
                 canvas.translate(0, -pullingDownOffset - transitionOffset);
                 if (messageObject != null && messageObject.type == MessageObject.TYPE_ROUND_VIDEO) {
-                    if (Theme.chat_roundVideoShadow != null && aspectRatioFrameLayout.isDrawingReady()) {
+                    // exteradive: the same readiness as the cell, which draws its own thumbnail and shadow until then
+                    if (Theme.chat_roundVideoShadow != null && aspectRatioFrameLayout.isDrawingReady() && MediaController.getInstance().isVideoDrawingReady()) {
                         int x = (int) child.getX() - AndroidUtilities.dp(3);
                         int y = (int) child.getY() - AndroidUtilities.dp(2);
                         canvas.save();
@@ -30886,7 +30894,7 @@ public class ChatActivity extends BaseFragment implements
                 hintShown = chatActivityEnterView.showSendSuggestionHint();
             }
 
-            if (!hintShown && chatActivityEnterView.hasRecordVideo() && !chatActivityEnterView.isSendButtonVisible()) {
+            if (SHOW_RECORD_MODE_HINTS && !hintShown && chatActivityEnterView.hasRecordVideo() && !chatActivityEnterView.isSendButtonVisible()) {
                 boolean isChannel = false;
                 if (currentChat != null) {
                     isChannel = ChatObject.isChannel(currentChat) && !currentChat.megagroup;

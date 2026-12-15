@@ -13606,7 +13606,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
             if (isRoundVideo && (
                 MediaController.getInstance().isPlayingMessage(currentMessageObject) &&
-                MediaController.getInstance().isVideoDrawingReady() &&
+                (drawingRoundVideoInScrim ? MediaController.getInstance().isVideoDrawingFlagReady() : MediaController.getInstance().isVideoDrawingReady()) &&
                 canvas.isHardwareAccelerated() &&
                 (currentMessageObject == null || !currentMessageObject.isVoiceTranscriptionOpen() || pipFloat >= 1) &&
                 (!drawingRoundVideoInScrim || drawScrimRoundFrame(canvas))
