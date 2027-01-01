@@ -43887,7 +43887,7 @@ public class ChatActivity extends BaseFragment implements
                 ChatMessageUnsupportedCell cell = new ChatMessageUnsupportedCell(mContext, themeDelegate);
                 cell.setDelegate(getChatMessageCellDelegate());
                 view = cell;
-            } else if (viewType == -1000) { // hide message
+            } else if (type == ChatItemType.HIDDEN) { // hide message
                 view = new DummyView(mContext);
             } else {
                 view = new View(mContext);
@@ -44545,12 +44545,11 @@ public class ChatActivity extends BaseFragment implements
                 } else {
                     messages = ChatActivity.this.messages;
                 }
-                // return ChatItemType.of(messages.get(position - messagesStartRow)).viewType();
                 // Message filter start
                 var msg = messages.get(position - messagesStartRow);
                 final boolean filtersActive = areFiltersActive();
                 if (isHiddenByFilters(msg, filtersActive)) {
-                    return -1000;
+                    return ChatItemType.HIDDEN.viewType();
                 }
                 if (msg.contentType == ChatItemType.UNREAD) { // ChatUnreadCell
                     int scanIndex = position - messagesStartRow - 1;
@@ -44564,11 +44563,11 @@ public class ChatActivity extends BaseFragment implements
                         break;
                     }
                     if (!hasVisibleAfter) {
-                        return -1000;
+                        return ChatItemType.HIDDEN.viewType();
                     }
                 }
                 if (msg.isDateObject && !hasVisibleMessagesOfDay(messages, position - messagesStartRow, filtersActive)) {
-                    return -1000;
+                    return ChatItemType.HIDDEN.viewType();
                 }
                 return ChatItemType.of(msg).viewType();
                 // Message filter end

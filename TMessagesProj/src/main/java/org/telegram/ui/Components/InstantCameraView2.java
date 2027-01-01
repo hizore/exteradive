@@ -100,7 +100,7 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
     private final int currentAccount = UserConfig.selectedAccount;
     private final int recordingGuid;
     private final boolean secretChat;
-    /** Only the circle and one camera, no display metadata: a secret chat, or the server hasn't enabled them. Read once per recording. */
+    /** Only the circle and one camera, no display metadata: a secret chat, or effects are disabled in local settings. Read once per recording. */
     private boolean plainRound;
     private final View parentView;
     private final CameraContainer cameraContainer;
@@ -641,7 +641,7 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
                 .setOutputResolution(activeOutputResolution)
                 .setVideoBitrate(SharedSettings.roundVideoVideoBitrate.get())
                 .setCameraResolution(SharedSettings.roundVideoCameraResolution.get())
-                .setFrameRate(app.exteraless.chats.ChatsConfig.extendedFramesPerSecond.Bool() ? RoundVideoSession.FrameRate.FPS_60 : RoundVideoSession.FrameRate.FPS_30)
+                .setFrameRate(RoundVideoSettings.getFrameRate())
                 .setCompositionEnabled(SharedSettings.roundVideoComposition.get())
                 .setAppendOnlyOutput(secretChat)
                 .setDisplayMetadataEnabled(!plainRound)
@@ -1213,7 +1213,7 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
     }
 
     private void updatePlainRound() {
-        plainRound = secretChat || !MessagesController.getInstance(currentAccount).config.roundVideoEffectsEnabled.get();
+        plainRound = secretChat || !RoundVideoSettings.areEffectsEnabled();
     }
 
     /** A dimmed island says "not now"; where both cameras cannot be had at all there is no island. */

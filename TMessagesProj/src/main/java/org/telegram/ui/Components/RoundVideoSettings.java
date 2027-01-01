@@ -11,6 +11,9 @@ import app.exteraless.chats.ChatsConfig;
 
 /** Stores Telegram-specific preferences for the Camera2 round-video implementation. */
 public final class RoundVideoSettings {
+    private static final String KEY_EFFECTS = "round_video_telegram_effects";
+    private static final String KEY_CAMERA_MIGRATED = "OEChatsTelegramRoundVideo135Migrated";
+    private static final String KEY_PREVIOUS_CAMERA = "OEChatsCameraTypeBeforeTelegram135";
     private static final String KEY_ENABLED = "round_video_camera2_enabled";
     private static final String KEY_OUTPUT_RESOLUTION = "round_video_output_resolution";
     private static final String KEY_CAMERA_RESOLUTION = "round_video_camera_resolution";
@@ -23,6 +26,32 @@ public final class RoundVideoSettings {
     private static final int DEFAULT_VIDEO_BITRATE = 1_000_000;
 
     private RoundVideoSettings() {
+    }
+
+    /** Enable the upstream recorder once for the old default. Keep Camera2/CameraX selections. */
+    public static int migrateCameraType(SharedPreferences preferences, int cameraType) {
+        if (preferences.getBoolean(KEY_CAMERA_MIGRATED, false)) {
+            return cameraType;
+        }
+        int selected = cameraType == ChatsConfig.CAMERA_TYPE_SYSTEM
+                || cameraType < ChatsConfig.CAMERA_TYPE_SYSTEM
+                || cameraType > ChatsConfig.CAMERA_TYPE_TELEGRAM
+                ? ChatsConfig.CAMERA_TYPE_TELEGRAM : cameraType;
+        preferences.edit()
+                .putInt(KEY_PREVIOUS_CAMERA, cameraType)
+                .putInt("OEChatsCameraType", selected)
+                .putBoolean(KEY_CAMERA_MIGRATED, true)
+                .apply();
+        return selected;
+    }
+
+    /** Local opt-out for the upstream shape and dual-camera controls. */
+    public static boolean areEffectsEnabled() {
+        return preferences().getBoolean(KEY_EFFECTS, true);
+    }
+
+    public static void setEffectsEnabled(boolean enabled) {
+        preferences().edit().putBoolean(KEY_EFFECTS, enabled).apply();
     }
 
     /** Returns whether newly created round-video views use the Camera2 implementation. */

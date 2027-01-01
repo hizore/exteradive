@@ -312,6 +312,7 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
     // Camera
     private int cameraHeaderRow = -1;
     private int cameraTypeRow = -1;
+    private int roundVideoSettingsRow = -1;
     private int extendedSettingsGroupRow = -1;
     private int seamlessSwitchingRow = -1;
     private int extendedFpsRow = -1;
@@ -688,6 +689,7 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
         seamlessSwitchingRow = extendedFpsRow = cameraStabilizationRow = -1;
         cameraMirrorModeRow = startWithWideAngleRow = -1;
         int cameraType = cameraTypeIndex();
+        roundVideoSettingsRow = cameraType == CAMERA_TYPE_TELEGRAM ? addRow("roundVideoSettings") : -1;
         if (cameraType != CAMERA_TYPE_SYSTEM || InstantCameraViewBase.usesRoundVideoRecorder(cameraType)) {
             extendedSettingsGroupRow = addRow("extendedSettings");
             if (extendedSettingsExpanded) {
@@ -1866,6 +1868,9 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
                 reloadList();
             });
             return;
+        } else if (position == roundVideoSettingsRow) {
+            presentFragment(new org.telegram.ui.RoundVideoSettingsActivity());
+            return;
         } else if (position == videoMessagesCameraRow) {
             showOptions(view, videoMessagesCameraOptions(), index -> {
                 NaConfig.INSTANCE.getCameraInVideoMessages().setConfigInt(index);
@@ -3034,6 +3039,8 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
                 CharSequence[] options = cameraTypeOptions();
                 cell.setTextAndValue(getString(R.string.OEChatsCameraType),
                         options[clampIndex(cameraTypeIndex(), options.length)], true);
+            } else if (position == roundVideoSettingsRow) {
+                cell.setTextAndValue(getString(R.string.RoundVideoSettings), "", true);
             } else if (position == videoMessagesCameraRow) {
                 CharSequence[] options = videoMessagesCameraOptions();
                 cell.setTextAndValue(getString(R.string.CameraInVideoMessages),
@@ -3166,7 +3173,7 @@ public class OpenExteraChatsActivity extends BaseNekoSettingsActivity {
 
         private boolean isSettings(int position) {
             return position == inlineMathSettingsRow || position == doubleTapIncomingRow || position == doubleTapOutgoingRow
-                    || position == bottomButtonRow || position == cameraTypeRow || position == stickerTimeRow
+                    || position == bottomButtonRow || position == cameraTypeRow || position == roundVideoSettingsRow || position == stickerTimeRow
                     || position == videoMessagesCameraRow || position == doubleTapSeekDurationRow
                     || position == videoPlayerDecoderRow
                     || position == searchHashtagChatRow || position == searchHashtagChannelRow

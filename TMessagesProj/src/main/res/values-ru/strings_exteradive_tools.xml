@@ -41,4 +41,6 @@
     <string name="DiveVirusTotalConnectionError">Соединение с VirusTotal было сброшено или отклонено. Повтор использует HTTP/1.1 с приоритетом IPv4 через прежний системный маршрут. VPN остаётся включённым.</string>
     <string name="DiveVirusTotalEndpointError">VirusTotal вернул неподдерживаемый адрес загрузки. Файл и API-ключ на этот адрес не отправлялись.</string>
     <string name="DiveVirusTotalFileError">Не удалось прочитать локальный файл. Скачайте вложение заново и повторите проверку.</string>
+    <string name="DiveRoundVideoEffects">Эффекты кружков Telegram</string>
+    <string name="DiveRoundVideoEffectsInfo">Формы и запись с двух камер. Для двух камер нужна поддержка устройства. В секретных чатах всегда используются обычные кружки.</string>
 </resources>

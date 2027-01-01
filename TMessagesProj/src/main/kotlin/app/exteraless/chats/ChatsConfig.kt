@@ -94,14 +94,14 @@ object ChatsConfig {
 
     /**
      * Чем снимать круглые видеосообщения: 0 — системная (Camera1/Camera2 по решению
-     * приложения), 1 — Camera2, 2 — CameraX, 3 — Camera2 с пресетом Telegram.
+     * приложения), 1 — Camera2, 2 — CameraX, 3 — новый рекордер Telegram.
      *
-     * exteraGram держит здесь enum CameraType и по умолчанию ставит CameraX на быстрых
-     * устройствах. У нас по умолчанию 0: движок CameraX новый, и менять им камеру
-     * всем сразу — без спроса — неправильно.
+     * По умолчанию используется Telegram. При первом переходе с прежнего системного
+     * режима сохраняется старое значение и включается Telegram. Явно выбранные
+     * Camera2 и CameraX, а также последующий выбор пользователя сохраняются.
      */
     @JvmField
-    val cameraType = addConfig("OEChatsCameraType", ConfigItem.configTypeInt, 0)
+    val cameraType = addConfig("OEChatsCameraType", ConfigItem.configTypeInt, CAMERA_TYPE_TELEGRAM)
 
     /** Зеркалить фронтальную камеру. Применяется только на CameraX. */
     @JvmField
@@ -341,7 +341,7 @@ object ChatsConfig {
     fun cameraType(): Int {
         ensureLoaded()
         val type = cameraType.Int()
-        return if (type in CAMERA_TYPE_SYSTEM..CAMERA_TYPE_TELEGRAM) type else CAMERA_TYPE_SYSTEM
+        return if (type in CAMERA_TYPE_SYSTEM..CAMERA_TYPE_TELEGRAM) type else CAMERA_TYPE_TELEGRAM
     }
 
     @JvmStatic
@@ -415,6 +415,9 @@ object ChatsConfig {
                     FileLog.e(e)
                 }
             }
+            cameraType.value = org.telegram.ui.Components.RoundVideoSettings.migrateCameraType(
+                preferences, cameraType.Int()
+            )
             if (!preferences.contains(extendedFramesPerSecond.key)) {
                 // Load only preferences here: the account controller is not initialized yet.
                 val legacy = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Context.MODE_PRIVATE)

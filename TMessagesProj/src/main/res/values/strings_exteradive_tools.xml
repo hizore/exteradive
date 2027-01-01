@@ -41,4 +41,6 @@
     <string name="DiveVirusTotalConnectionError">The connection to VirusTotal was interrupted or refused. Retrying uses HTTP/1.1 with IPv4 priority over the existing system route. The VPN remains enabled.</string>
     <string name="DiveVirusTotalEndpointError">VirusTotal returned an unsupported upload address. The file and API key were not sent to that address.</string>
     <string name="DiveVirusTotalFileError">The local file could not be read. Download the attachment again and retry.</string>
+    <string name="DiveRoundVideoEffects">Telegram video message effects</string>
+    <string name="DiveRoundVideoEffectsInfo">Enable shapes and dual-camera video messages. Dual camera requires device support. Secret chats always use ordinary round videos.</string>
 </resources>

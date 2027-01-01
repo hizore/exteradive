@@ -25,6 +25,7 @@ import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.RoundVideoSettings;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.utils.recorder.round.RoundVideoSession;
 
@@ -41,10 +42,12 @@ public class RoundVideoSettingsActivity extends BaseFragment {
     private static final int ROW_FRAME_RATE = 3;
     private static final int ROW_BITRATE = 4;
     private static final int ROW_GENERAL_INFO = 5;
-    private static final int ROW_COMPOSITION_HEADER = 6;
-    private static final int ROW_COMPOSITION = 7;
-    private static final int ROW_COMPOSITION_INFO = 8;
-    private static final int ROW_COUNT = BuildVars.DEBUG_PRIVATE_VERSION ? 9 : 6;
+    private static final int ROW_COMPOSITION_HEADER = 8;
+    private static final int ROW_COMPOSITION = 9;
+    private static final int ROW_COMPOSITION_INFO = 10;
+    private static final int ROW_EFFECTS = 6;
+    private static final int ROW_EFFECTS_INFO = 7;
+    private static final int ROW_COUNT = BuildVars.DEBUG_PRIVATE_VERSION ? 11 : 8;
 
     private static final int[] BITRATES = {
             750_000,
@@ -128,13 +131,13 @@ public class RoundVideoSettingsActivity extends BaseFragment {
             showChoice(
                     R.string.RoundVideoFrameRate,
                     new CharSequence[]{"30 FPS", "60 FPS"},
-                    index -> SharedSettings.roundVideoFrameRate.set(index == 0
+                    index -> RoundVideoSettings.setFrameRate(index == 0
                             ? RoundVideoSession.FrameRate.FPS_30
                             : RoundVideoSession.FrameRate.FPS_60)
             );
         } else if (position == ROW_BITRATE) {
-            CharSequence[] labels = new CharSequence[BITRATES.length];
-            for (int i = 0; i < (BITRATES.length - (BuildVars.DEBUG_PRIVATE_VERSION ? 0 : 1)); i++) {
+            CharSequence[] labels = new CharSequence[BITRATES.length - (BuildVars.DEBUG_PRIVATE_VERSION ? 0 : 1)];
+            for (int i = 0; i < labels.length; i++) {
                 labels[i] = formatBitrate(BITRATES[i]);
             }
             showChoice(
@@ -142,6 +145,9 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                     labels,
                     index -> SharedSettings.roundVideoVideoBitrate.set(BITRATES[index])
             );
+        } else if (position == ROW_EFFECTS) {
+            RoundVideoSettings.setEffectsEnabled(!RoundVideoSettings.areEffectsEnabled());
+            adapter.notifyItemChanged(position);
         } else if (position == ROW_COMPOSITION) {
             SharedSettings.roundVideoComposition.set(!SharedSettings.roundVideoComposition.get());
             adapter.notifyItemChanged(position);
@@ -200,7 +206,8 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                     || position == ROW_CAMERA_RESOLUTION
                     || position == ROW_FRAME_RATE
                     || position == ROW_BITRATE
-                    || position == ROW_COMPOSITION;
+                    || position == ROW_COMPOSITION
+                    || position == ROW_EFFECTS;
         }
 
         @NonNull
@@ -235,8 +242,9 @@ public class RoundVideoSettingsActivity extends BaseFragment {
             } else if (holder.getItemViewType() == TYPE_CHECK) {
                 TextCheckCell cell = (TextCheckCell) holder.itemView;
                 cell.setTextAndCheck(
-                        LocaleController.getString(R.string.RoundVideoCompositionEnabled),
-                        SharedSettings.roundVideoComposition.get(),
+                        LocaleController.getString(position == ROW_EFFECTS
+                                ? R.string.DiveRoundVideoEffects : R.string.RoundVideoCompositionEnabled),
+                        position == ROW_EFFECTS ? RoundVideoSettings.areEffectsEnabled() : SharedSettings.roundVideoComposition.get(),
                         false
                 );
             } else if (holder.getItemViewType() == TYPE_VALUE) {
@@ -256,7 +264,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                 } else if (position == ROW_FRAME_RATE) {
                     cell.setTextAndValue(
                             LocaleController.getString(R.string.RoundVideoFrameRate),
-                            SharedSettings.roundVideoFrameRate.get().getValue() + " FPS",
+                            RoundVideoSettings.getFrameRate().getValue() + " FPS",
                             true
                     );
                 } else {
@@ -268,9 +276,9 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                 }
             } else {
                 TextInfoPrivacyCell cell = (TextInfoPrivacyCell) holder.itemView;
-                cell.setText(position == ROW_GENERAL_INFO
-                        ? LocaleController.getString(R.string.RoundVideoGeneralInfo)
-                        : LocaleController.getString(R.string.RoundVideoCompositionInfo));
+                cell.setText(LocaleController.getString(position == ROW_GENERAL_INFO
+                        ? R.string.RoundVideoGeneralInfo : position == ROW_EFFECTS_INFO
+                        ? R.string.DiveRoundVideoEffectsInfo : R.string.RoundVideoCompositionInfo));
             }
         }
 
@@ -279,10 +287,10 @@ public class RoundVideoSettingsActivity extends BaseFragment {
             if (position == ROW_GENERAL_HEADER || position == ROW_COMPOSITION_HEADER) {
                 return TYPE_HEADER;
             }
-            if (position == ROW_COMPOSITION) {
+            if (position == ROW_COMPOSITION || position == ROW_EFFECTS) {
                 return TYPE_CHECK;
             }
-            if (position == ROW_GENERAL_INFO || position == ROW_COMPOSITION_INFO) {
+            if (position == ROW_GENERAL_INFO || position == ROW_COMPOSITION_INFO || position == ROW_EFFECTS_INFO) {
                 return TYPE_INFO;
             }
             return TYPE_VALUE;
