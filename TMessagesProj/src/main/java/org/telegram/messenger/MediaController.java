@@ -1416,7 +1416,8 @@ public int writtenFrame;
 public short[] recordSamples = new short[1024];
 public long samplesCount;
 private ArrayList<ByteBuffer> recordBuffers = new ArrayList<>();
-private ByteBuffer fileBuffer;
+// One 20 ms Opus frame at 48 kHz, mono PCM16. Used by legacy start, resume and encoding.
+private final ByteBuffer fileBuffer = ByteBuffer.allocateDirect(1920).order(ByteOrder.nativeOrder());
 public int recordBufferSize = 1280;
 public int sampleRate = 48000;
 private Runnable recordStartRunnable;
