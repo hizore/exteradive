@@ -26,8 +26,6 @@ public class TranslatePopupWrapper {
         if (swipeBackLayout != null) {
             var backItem = ActionBarMenuItem.addItem(windowLayout, R.drawable.msg_arrow_back, getString(R.string.Back), false, resourcesProvider);
             backItem.setOnClickListener(view -> swipeBackLayout.closeForeground());
-
-            ActionBarMenuItem.addColoredGap(windowLayout, resourcesProvider);
         }
 
         for (var id : TranslateItem.ITEM_IDS) {

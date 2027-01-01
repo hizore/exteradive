@@ -3,7 +3,6 @@ package app.exteraless.security;
 import android.app.Activity;
 import android.text.InputType;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
@@ -78,31 +77,33 @@ public final class VirusTotalUi {
     }
 
     private static final class Operation implements NotificationCenter.NotificationCenterDelegate {
-        private final BaseFragment fragment;
+        private final Activity activity;
         private final MessageObject message;
         private final VirusTotalClient client;
-        private AlertDialog progress;
+        private VirusTotalFloatingPanel progress;
         private volatile boolean cancelled;
         private Future<?> worker;
-        private boolean internalDismiss;
         private String downloading;
         private File file;
         private String hash;
+        private String analysisId;
         private final Runnable downloadTimeout = () -> fail(new java.io.IOException("Download timeout"));
 
         Operation(BaseFragment fragment, MessageObject message, String key) {
-            this.fragment = fragment; this.message = message; this.client = new VirusTotalClient(key);
+            this.activity = fragment.getParentActivity(); this.message = message; this.client = new VirusTotalClient(key, attempt -> ui(() -> setProgressMessage(
+                    LocaleController.formatString(R.string.DiveVirusTotalRetrying, attempt))));
         }
 
         void start() {
             showProgress(text(R.string.DiveVirusTotalHashing));
+            if (cancelled) return;
             file = localFile();
             if (file != null) { lookup(); return; }
             downloading = FileLoader.getAttachFileName(message.getDocument());
             NotificationCenter center = NotificationCenter.getInstance(message.currentAccount);
             center.addObserver(this, NotificationCenter.fileLoaded);
             center.addObserver(this, NotificationCenter.fileLoadFailed);
-            progress.setMessage(text(R.string.DiveVirusTotalDownloading));
+            setProgressMessage(text(R.string.DiveVirusTotalDownloading));
             AndroidUtilities.runOnUIThread(downloadTimeout, 10 * 60 * 1000);
             FileLoader.getInstance(message.currentAccount).loadFile(message.getDocument(), message, FileLoader.PRIORITY_HIGH, 0);
         }
@@ -124,7 +125,7 @@ public final class VirusTotalUi {
             file = localFile();
             if (file == null && args.length > 1 && args[1] instanceof File && ((File) args[1]).isFile()) file = (File) args[1];
             if (file == null) { fail(new java.io.IOException("Missing downloaded file")); return; }
-            progress.setMessage(text(R.string.DiveVirusTotalHashing));
+            setProgressMessage(text(R.string.DiveVirusTotalHashing));
             lookup();
         }
 
@@ -139,7 +140,8 @@ public final class VirusTotalUi {
         private void lookup() {
             worker = WORKERS.submit(() -> {
                 try {
-                    hash = client.sha256(file);
+                    if (hash == null) hash = client.sha256(file);
+                    ui(() -> setProgressMessage(text(R.string.DiveVirusTotalLookup)));
                     JSONObject report = client.lookup(hash);
                     ui(() -> { dismissProgress(); if (report == null) askUpload(); else showReport(report); });
                 } catch (Exception error) { ui(() -> fail(error)); }
@@ -151,30 +153,55 @@ public final class VirusTotalUi {
             if (file.length() > VirusTotalClient.MAX_UPLOAD_BYTES) {
                 alert(description + "\n\n" + text(R.string.DiveVirusTotalTooLarge)); return;
             }
-            fragment.showDialog(new AlertDialog.Builder(fragment.getParentActivity()).setTitle("VirusTotal")
-                    .setMessage(description + "\n\n" + text(R.string.DiveVirusTotalUploadPrivacy))
-                    .setPositiveButton(text(R.string.DiveVirusTotalUpload), (d, which) -> upload())
-                    .setNegativeButton(text(R.string.Cancel), null).create());
+            progress.offer(text(R.string.DiveVirusTotalUnknown), text(R.string.DiveVirusTotalUpload), () ->
+                    progress.showDialog(new AlertDialog.Builder(activity).setTitle("VirusTotal")
+                            .setMessage(description + "\n\n" + text(R.string.DiveVirusTotalUploadPrivacy))
+                            .setPositiveButton(text(R.string.DiveVirusTotalUpload), (d, which) -> upload())
+                            .setNegativeButton(text(R.string.Cancel), null).create()));
         }
 
         private void upload() {
             showProgress(text(R.string.DiveVirusTotalUploading));
+            if (cancelled) return;
             worker = WORKERS.submit(() -> {
                 try {
-                    String id = client.upload(file);
-                    ui(() -> progress.setMessage(text(R.string.DiveVirusTotalAnalyzing)));
-                    for (int attempt = 0; attempt < 60; attempt++) {
-                        client.checkCancelled();
-                        JSONObject analysis = client.analysis(id);
-                        if ("completed".equals(analysis.optString("status"))) {
-                            ui(() -> { dismissProgress(); showReport(analysis); }); return;
-                        }
-                        // Интервал учитывает ограничение публичного API в четыре запроса в минуту.
-                        Thread.sleep(20000);
-                    }
-                    ui(() -> { dismissProgress(); alert(text(R.string.DiveVirusTotalPending)); });
+                    analysisId = client.upload(file);
+                    pollAnalysis();
                 } catch (Exception error) { ui(() -> fail(error)); }
             });
+        }
+
+        private void pollAnalysis() throws Exception {
+            ui(() -> setProgressMessage(text(R.string.DiveVirusTotalAnalyzing)));
+            for (int attempt = 0; attempt < 60; attempt++) {
+                client.checkCancelled();
+                JSONObject analysis = client.analysis(analysisId);
+                if ("completed".equals(analysis.optString("status"))) {
+                    ui(() -> { dismissProgress(); showReport(analysis); }); return;
+                }
+                final String status = analysis.optString("status");
+                ui(() -> setProgressMessage(text("queued".equals(status)
+                        ? R.string.DiveVirusTotalQueued : "in-progress".equals(status)
+                        ? R.string.DiveVirusTotalRunning : R.string.DiveVirusTotalAnalyzing)));
+                Thread.sleep(20000);
+            }
+            ui(() -> {
+                dismissProgress();
+                progress.offer(text(R.string.DiveVirusTotalPending), text(R.string.Retry), this::retry);
+            });
+        }
+
+        private void retry() {
+            if (cancelled) return;
+            if (analysisId != null) {
+                showProgress(text(R.string.DiveVirusTotalAnalyzing));
+                worker = WORKERS.submit(() -> {
+                    try { pollAnalysis(); } catch (Exception error) { ui(() -> fail(error)); }
+                });
+            } else if (file != null && file.isFile()) {
+                showProgress(text(R.string.DiveVirusTotalLookup));
+                lookup();
+            } else start();
         }
 
         private void showReport(JSONObject attributes) {
@@ -193,25 +220,29 @@ public final class VirusTotalUi {
         }
 
         private void showProgress(String message) {
-            progress = new AlertDialog(fragment.getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);
-            progress.setMessage(message);
-            progress.setCanCancel(true);
-            fragment.showDialog(progress, d -> { if (!internalDismiss) cancel(); });
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) { cancel(); return; }
+            if (progress == null) {
+                progress = new VirusTotalFloatingPanel(activity,
+                        FileLoader.getDocumentFileName(this.message.getDocument()), this::cancel);
+            }
+            progress.setStatus(message, true);
+        }
+        private void setProgressMessage(String message) {
+            if (!cancelled && progress != null) progress.setStatus(message, true);
         }
         private void dismissProgress() {
-            if (progress == null) return;
-            internalDismiss = true;
-            progress.dismiss();
-            internalDismiss = false;
+            if (progress != null) progress.stopProgress();
         }
         private void cancel() {
-            cancelled = true; client.cancel(); detachDownload();
+            if (cancelled) return;
+            cancelled = true;
+            client.cancel(); detachDownload();
             if (worker != null) worker.cancel(true);
+            if (progress != null) progress.close();
         }
         private void ui(Runnable action) {
             AndroidUtilities.runOnUIThread(() -> {
-                Activity activity = fragment.getParentActivity();
-                if (!cancelled && activity != null && !activity.isFinishing()) action.run();
+                if (!cancelled && activity != null && !activity.isFinishing() && !activity.isDestroyed()) action.run();
                 else cancel();
             });
         }
@@ -219,24 +250,31 @@ public final class VirusTotalUi {
             if (cancelled) return;
             detachDownload(); dismissProgress();
             int id = R.string.DiveVirusTotalNetworkError;
+            String diagnostic = "";
             if (error instanceof VirusTotalClient.ApiException) {
-                int status = ((VirusTotalClient.ApiException) error).status;
-                if (status == 401 || status == 403) id = R.string.DiveVirusTotalInvalidKey;
-                else if (status == 429) id = R.string.DiveVirusTotalRateLimit;
-            }
-            alert(text(id));
+                VirusTotalClient.ApiException api = (VirusTotalClient.ApiException) error;
+                if (api.status == 401) id = R.string.DiveVirusTotalInvalidKey;
+                else if (api.status == 403) id = R.string.DiveVirusTotalAccessDenied;
+                else if (api.status == 429) id = R.string.DiveVirusTotalRateLimit;
+                else if (api.status == 413) id = R.string.DiveVirusTotalTooLarge;
+                else if (api.status >= 500) id = R.string.DiveVirusTotalServerError;
+                else id = R.string.DiveVirusTotalResponseError;
+                diagnostic = "HTTP " + api.status + (api.code.isEmpty() ? "" : " · " + api.code);
+            } else if (error instanceof VirusTotalClient.EndpointException) id = R.string.DiveVirusTotalEndpointError;
+            else if (error instanceof java.io.FileNotFoundException || error instanceof SecurityException) id = R.string.DiveVirusTotalFileError;
+            else if (error instanceof java.net.UnknownHostException) id = R.string.DiveVirusTotalDnsError;
+            else if (error instanceof javax.net.ssl.SSLException) id = R.string.DiveVirusTotalTlsError;
+            else if (error instanceof java.net.SocketException || error instanceof java.io.EOFException) id = R.string.DiveVirusTotalConnectionError;
+            else if (error instanceof java.io.InterruptedIOException) id = R.string.DiveVirusTotalTimeout;
+            else if (error instanceof org.json.JSONException || error instanceof java.net.ProtocolException) id = R.string.DiveVirusTotalResponseError;
+            else if (error instanceof java.io.IOException) id = R.string.DiveVirusTotalConnectionError;
+            if (diagnostic.isEmpty()) diagnostic = "exteradive " + org.telegram.messenger.BuildConfig.VERSION_CODE + " · " + error.getClass().getSimpleName().replaceAll("[^A-Za-z0-9_$]", "");
+            // Сырые исключения и тела ответов могут содержать URL загрузки.
+            progress.offer(text(id) + (diagnostic.isEmpty() ? "" : "\n" + diagnostic), text(R.string.Retry), this::retry);
         }
+
         private void alert(String message) {
-            Activity activity = fragment.getParentActivity();
-            if (cancelled || activity == null || activity.isFinishing()) return;
-            TextView view = new TextView(activity);
-            view.setText(message); view.setTextSize(14);
-            view.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
-            view.setTextIsSelectable(true);
-            view.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(8), AndroidUtilities.dp(24), AndroidUtilities.dp(16));
-            ScrollView scroll = new ScrollView(activity); scroll.addView(view);
-            fragment.showDialog(new AlertDialog.Builder(activity).setTitle("VirusTotal").setView(scroll)
-                    .setPositiveButton(text(R.string.OK), null).create());
+            if (!cancelled && progress != null) progress.complete(message);
         }
     }
 }

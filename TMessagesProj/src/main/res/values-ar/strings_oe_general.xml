@@ -85,7 +85,7 @@
     <string name="OEGeneralMapProvider">مزوّد الخرائط</string>
     <string name="OEGeneralMapPreview">معاينات المواقع</string>
     <string name="OEGeneralMapDriftingFix">إصلاح انزياح الخريطة</string>
-    <string name="OECrashTitle">تعطّل exteraless</string>
+    <string name="OECrashTitle">تعطّل exteradive</string>
     <string name="OEGeneralNetworkHeader">الشبكة</string>
     <string name="OEPrivacyFalseBottom">القاع الزائف</string>
     <string name="OEPrivacyFalseBottomShowIn">إظهار في %1$s</string>

@@ -23,4 +23,22 @@
     <string name="DiveVirusTotalRateLimit">Достигнут лимит запросов VirusTotal. Повторите попытку позже.</string>
     <string name="DiveVirusTotalResult">Вредоносных: %1$d\nПодозрительных: %2$d\nБезвредных: %3$d\nБез обнаружений: %4$d\nВсего результатов: %5$d</string>
     <string name="DiveVirusTotalResultInfo">Отчёт основан на доступных результатах антивирусов и не гарантирует безопасность файла.</string>
+    <string name="DiveVirusTotalLookup">Получение отчёта VirusTotal…</string>
+    <string name="DiveVirusTotalQueued">Файл в очереди VirusTotal. Ожидание начала проверки…</string>
+    <string name="DiveVirusTotalRunning">VirusTotal проверяет файл. Ожидание результатов антивирусов…</string>
+    <string name="DiveVirusTotalElapsed">Прошло %1$s</string>
+    <string name="DiveVirusTotalMinimize">Свернуть</string>
+    <string name="DiveVirusTotalMove">Перетащите, чтобы переместить. Нажмите на свёрнутую панель, чтобы развернуть.</string>
+    <string name="DiveVirusTotalReady">Проверка завершена. Откройте результат для подробностей.</string>
+    <string name="DiveVirusTotalShowResult">Показать результат</string>
+    <string name="DiveVirusTotalRetrying">Запрос не выполнен. Повторная попытка (%1$d/2)…</string>
+    <string name="DiveVirusTotalAccessDenied">VirusTotal отказал в доступе (HTTP 403). Проверьте разрешения API-ключа. Также возможна блокировка адреса выхода VPN. VPN остаётся включённым.</string>
+    <string name="DiveVirusTotalServerError">VirusTotal временно недоступен. Повторите запрос, чтобы продолжить проверку.</string>
+    <string name="DiveVirusTotalDnsError">Системе не удалось определить адрес VirusTotal. Настройки VPN и DNS не менялись. Повторите запрос.</string>
+    <string name="DiveVirusTotalTlsError">Не удалось установить защищённое соединение с VirusTotal. Проверка сертификата остаётся включённой. Проверьте время и настройки фильтрации трафика.</string>
+    <string name="DiveVirusTotalTimeout">VirusTotal не ответил вовремя. Повторите запрос, чтобы продолжить проверку. VPN остаётся включённым.</string>
+    <string name="DiveVirusTotalResponseError">VirusTotal вернул неожиданный ответ. Повторите запрос. Вместо ответа API могла прийти веб-страница.</string>
+    <string name="DiveVirusTotalConnectionError">Соединение с VirusTotal было сброшено или отклонено. Повтор использует HTTP/1.1 с приоритетом IPv4 через прежний системный маршрут. VPN остаётся включённым.</string>
+    <string name="DiveVirusTotalEndpointError">VirusTotal вернул неподдерживаемый адрес загрузки. Файл и API-ключ на этот адрес не отправлялись.</string>
+    <string name="DiveVirusTotalFileError">Не удалось прочитать локальный файл. Скачайте вложение заново и повторите проверку.</string>
 </resources>

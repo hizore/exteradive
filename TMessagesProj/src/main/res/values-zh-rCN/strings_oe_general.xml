@@ -76,7 +76,7 @@
     <string name="OEGeneralMapDriftingFixInfo">适用于中国大陆地区</string>
     <string name="OEGeneralNoBlurMedia">不模糊剧透媒体</string>
     <string name="OEGeneralNoBlurMediaInfo">同时显示被隐藏的敏感内容。</string>
-    <string name="OECrashTitle">exteraless 已崩溃</string>
+    <string name="OECrashTitle">exteradive 已崩溃</string>
     <string name="OEGeneralNetworkHeader">网络与存储</string>
     <string name="OEPrivacyFalseBottom">私密空间</string>
     <string name="OEPrivacyFalseBottomShowIn">在“%1$s”中显示</string>

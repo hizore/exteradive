@@ -93,7 +93,7 @@
     <string name="OEGeneralMapPreview">Превью локаций</string>
     <string name="OEGeneralMapDriftingFix">Исправлять смещение карты</string>
     <string name="OEGeneralMapDriftingFixInfo">Для материкового Китая</string>
-    <string name="OECrashTitle">exteraless аварийно завершился</string>
+    <string name="OECrashTitle">exteradive аварийно завершился</string>
     <string name="OEGeneralNetworkHeader">Сеть и хранилище</string>
     <string name="OEPrivacyFalseBottom">Двойное дно</string>
     <string name="OEPrivacyFalseBottomShowIn">Показывать в разделе «%1$s»</string>

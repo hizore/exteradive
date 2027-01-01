@@ -69,32 +69,30 @@ public class OpenExteraOtherActivity extends BaseNekoSettingsActivity {
     private static final int ETG_IMPORT_REQUEST_CODE = 22;
     private static final long MAX_IMPORT_BYTES = 4L * 1024 * 1024;
 
-    private int backupHeaderRow;
-    private int cloudRow;
-    private int virusTotalKeyRow;
-    private int exportEtgRow;
-    private int importEtgRow;
-    private int backupDividerRow;
+    private int backupHeaderRow = -1;
+    private int cloudRow = -1;
+    private int virusTotalKeyRow = -1;
+    private int exportEtgRow = -1;
+    private int importEtgRow = -1;
+    private int backupDividerRow = -1;
 
-    private int feedRow;
-    private int feedDividerRow;
+    private int feedRow = -1;
+    private int feedDividerRow = -1;
 
-    private int experimentalHeaderRow;
-    private int localPremiumRow;
-    private int noBlurMediaRow;
-    private int crashReportsRow;
-    private int contentCaptureRow;
-    private int experimentalInfoRow;
+    private int experimentalHeaderRow = -1;
+    private int localPremiumRow = -1;
+    private int noBlurMediaRow = -1;
+    private int crashReportsRow = -1;
+    private int contentCaptureRow = -1;
+    private int experimentalInfoRow = -1;
 
-    
-    
-    
-    private int etgDividerRow;
-    private int glyphRow;
-    private int glyphDividerRow;
-    private int diveLiteRow;
-    private int resetSettingsRow;
-    private int bottomDividerRow;
+
+    private int etgDividerRow = -1;
+    private int glyphRow = -1;
+    private int glyphDividerRow = -1;
+    private int diveLiteRow = -1;
+    private int resetSettingsRow = -1;
+    private int bottomDividerRow = -1;
 
     public OpenExteraOtherActivity() {
         super();
@@ -129,49 +127,38 @@ public class OpenExteraOtherActivity extends BaseNekoSettingsActivity {
         super.updateRows();
         virusTotalKeyRow = addRow("virusTotalApiKey", "DiveVirusTotalApiKey");
 
-        // Секции Google (Analytics + Crashlytics) здесь больше нет. Отправлять
-        // было нечего: shouldEnableCrashlytics требует applicationId
-        // «nu.gpu.nagram», а у нас com.exteraless.app — переключатель стоял
-        // мёртвым. На его месте вход в настройки NagramX, выключенный по
-        // умолчанию.
         googleHeaderRow = addRow("googleHeader");
-        crashReportsRow = -1; // экстерадив: отсылка отчётов скрыта (целиком)
+        crashReportsRow = addRow("crashReports");
         contentCaptureRow = addRow("contentCapture");
-        // contentCaptureRow = -1; // экстерадив: запрос системного доступа к тексту скрыт
         googleDividerRow = addRow();
 
         nagramHeaderRow = addRow("nagramHeader");
         nagramSettingsRow = -1;
         ayuMomentsRow = addRow("ayuMoments");
-        // Функции DiveGram/DiveLite - в разделе «Дополнительно», рядом с AyuMoments.
         diveLiteRow = addRow("diveLite");
         nagramDividerRow = addRow();
 
         experimentalHeaderRow = addRow("experimentalHeader");
         localPremiumRow = addRow("localPremium");
-        unlimitedPinnedDialogsRow = -1;
-        voiceEnhancementsRow = -1;
-        enhancedVideoBitrateRow = -1;
+        noBlurMediaRow = addRow("noBlurMedia");
+        unlimitedPinnedDialogsRow = voiceEnhancementsRow = enhancedVideoBitrateRow = -1;
         sensitiveContentRow = addRow("sensitiveDisableFiltering", "SensitiveDisableFiltering");
         experimentalDividerRow = addRow();
+        experimentalInfoRow = -1;
 
         backupHeaderRow = addRow("backupHeader");
         cloudRow = addRow("cloud");
         exportEtgRow = addRow("exportEtgSettings");
         importEtgRow = addRow("importEtgSettings");
         backupDividerRow = addRow();
+        etgDividerRow = -1;
 
         feedRow = addRow("feedChannels");
         feedDividerRow = addRow();
-
-        experimentalHeaderRow = addRow("experimentalHeader");
-        localPremiumRow = addRow("localPremium");
-        noBlurMediaRow = addRow("noBlurMedia");
-        crashReportsRow = addRow("crashReports");
-        contentCaptureRow = addRow("contentCapture");
-        experimentalInfoRow = addRow();
+        glyphRow = glyphDividerRow = -1;
 
         resetSettingsRow = addRow("resetSettings");
+        deleteAccountRow = -1;
         bottomDividerRow = addRow();
     }
 
@@ -270,6 +257,8 @@ public class OpenExteraOtherActivity extends BaseNekoSettingsActivity {
             presentFragment(new OpenExteraGlyphActivity());
         } else if (position == diveLiteRow) {
             presentFragment(new OpenExteraDiveFeaturesActivity());
+        } else if (position == deleteAccountRow) {
+            showDeleteAccountDialog();
         } else if (position == resetSettingsRow) {
             showResetSettingsDialog();
         }
@@ -420,23 +409,19 @@ public class OpenExteraOtherActivity extends BaseNekoSettingsActivity {
                     HeaderCell cell = (HeaderCell) holder.itemView;
                     if (position == backupHeaderRow) {
                         cell.setText(getString(R.string.OEGeneralBackupHeader));
+                    } else if (position == nagramHeaderRow) {
+                        cell.setText(getString(R.string.OEGeneralNagramHeader));
                     } else if (position == experimentalHeaderRow) {
                         cell.setText(getString(R.string.Experimental));
+                    } else if (position == googleHeaderRow) {
+                        cell.setText(getString(R.string.OEGeneralGoogleHeader));
                     }
                     break;
                 }
                 case TYPE_CHECK: {
                     TextCheckCell cell = (TextCheckCell) holder.itemView;
                     cell.setEnabled(true, null);
-                    if (position == localPremiumRow) {
-                        cell.setTextAndValueAndCheck(getString(R.string.localPremium),
-                                getString(R.string.OELocalPremiumInfo), NekoConfig.localPremium.Bool(), true, true);
-                        cell.setIcon(R.drawable.msg_fave);
-                    } else if (position == noBlurMediaRow) {
-                        cell.setTextAndValueAndCheck(getString(R.string.OEGeneralNoBlurMedia),
-                                getString(R.string.OEGeneralNoBlurMediaInfo), GeneralConfig.noBlurMedia(), true, true);
-                        cell.setIcon(R.drawable.msg_spoiler_off);
-                    } else if (position == crashReportsRow) {
+                    if (position == crashReportsRow) {
                         cell.setTextAndCheck(getString(R.string.OEGeneralCrashReports),
                                 GeneralConfig.crashReports(), true);
                         cell.setIcon(R.drawable.msg_report);
@@ -444,6 +429,35 @@ public class OpenExteraOtherActivity extends BaseNekoSettingsActivity {
                         cell.setTextAndValueAndCheck(getString(R.string.OEGeneralContentCapture),
                                 getString(R.string.OEGeneralContentCaptureInfo), GeneralConfig.contentCapture(), true, false);
                         cell.setIcon(R.drawable.msg_photo_text_framed3);
+                    } else if (position == noBlurMediaRow) {
+                        cell.setTextAndValueAndCheck(getString(R.string.OEGeneralNoBlurMedia),
+                                getString(R.string.OEGeneralNoBlurMediaInfo), GeneralConfig.noBlurMedia(), true, true);
+                        cell.setIcon(R.drawable.msg_spoiler_off);
+                    } else if (position == nagramSettingsRow) {
+                        cell.setTextAndCheck(getString(R.string.OEGeneralNagramSettings),
+                                GeneralConfig.showNagramSettings.Bool(), true);
+                        // setIcon после setTextAndCheck — тот сбрасывает отступы текста.
+                        cell.setIcon(R.drawable.msg_settings);
+                    } else {
+                        cell.setIcon(0);
+                        if (position == localPremiumRow) {
+                            cell.setTextAndValueAndCheck(getString(R.string.localPremium),
+                                    getString(R.string.OELocalPremiumInfo), NekoConfig.localPremium.Bool(), true, true);
+                        } else if (position == unlimitedPinnedDialogsRow) {
+                            cell.setTextAndValueAndCheck(getString(R.string.UnlimitedPinnedDialogs),
+                                    getString(R.string.UnlimitedPinnedDialogsAbout),
+                                    NekoConfig.unlimitedPinnedDialogs.Bool(), true, true);
+                        } else if (position == voiceEnhancementsRow) {
+                            cell.setTextAndCheck(getString(R.string.NoiseSuppressAndVoiceEnhance),
+                                    NaConfig.INSTANCE.getNoiseSuppressAndVoiceEnhance().Bool(), true);
+                        } else if (position == enhancedVideoBitrateRow) {
+                            cell.setTextAndCheck(getString(R.string.EnhancedVideoBitrate),
+                                    NaConfig.INSTANCE.getEnhancedVideoBitrate().Bool(), true);
+                        } else if (position == sensitiveContentRow) {
+                            cell.setTextAndValueAndCheck(getString(R.string.SensitiveDisableFiltering),
+                                    getString(R.string.SensitiveAbout), sensitiveEnabled, true, false);
+                            cell.setEnabled(sensitiveCanChange, null);
+                        }
                     }
                     break;
                 }
@@ -454,17 +468,29 @@ public class OpenExteraOtherActivity extends BaseNekoSettingsActivity {
                         cell.setTextAndIcon(getString(R.string.DiveVirusTotalApiKey), R.drawable.msg_virustotal, true);
                     } else if (position == cloudRow) {
                         cell.setTextAndIcon(getString(R.string.OECloudTitle), R.drawable.cloud_sync, true);
-                    } else if (position == exportEtgRow) {
-                        cell.setTextAndIcon(getString(R.string.OEGeneralExportEtgSettings), R.drawable.msg_shareout, true);
-                    } else if (position == importEtgRow) {
-                        cell.setTextAndIcon(getString(R.string.OEGeneralImportEtgSettings), R.drawable.msg_download, false);
                     } else if (position == feedRow) {
                         cell.setTextAndIcon(getString(R.string.FeedSettings), R.drawable.ic_feed, false);
+                    } else if (position == ayuMomentsRow) {
+                        cell.setColors(Theme.key_windowBackgroundWhiteGrayIcon, Theme.key_windowBackgroundWhiteBlackText);
+                        cell.setTextAndIcon(getString(R.string.OEGeneralAyuMoments), R.drawable.ayu_ghost, false);
+                    } else if (position == exportEtgRow) {
+                        cell.setColors(Theme.key_windowBackgroundWhiteGrayIcon, Theme.key_windowBackgroundWhiteBlackText);
+                        cell.setTextAndIcon(getString(R.string.OEGeneralExportEtgSettings), R.drawable.msg_shareout, true);
+                    } else if (position == importEtgRow) {
+                        cell.setColors(Theme.key_windowBackgroundWhiteGrayIcon, Theme.key_windowBackgroundWhiteBlackText);
+                        cell.setTextAndIcon(getString(R.string.OEGeneralImportEtgSettings), R.drawable.msg_download, false);
+                    } else if (position == glyphRow) {
+                        cell.setColors(Theme.key_windowBackgroundWhiteGrayIcon, Theme.key_windowBackgroundWhiteBlackText);
+                        cell.setText(getString(R.string.OEGlyphTitle), false);
                     } else if (position == diveLiteRow) {
                         cell.setColors(Theme.key_windowBackgroundWhiteGrayIcon, Theme.key_windowBackgroundWhiteBlackText);
                         cell.setTextAndIcon(getString(R.string.OEDiveTitle), R.drawable.baseline_stars_24, false);
                     } else if (position == resetSettingsRow) {
-                        cell.setTextAndIcon(getString(R.string.OEGeneralResetSettings), R.drawable.msg_reset, false);
+                        cell.setColors(Theme.key_windowBackgroundWhiteGrayIcon, Theme.key_windowBackgroundWhiteBlackText);
+                        cell.setTextAndIcon(getString(R.string.OEGeneralResetSettings), R.drawable.msg_reset, true);
+                    } else if (position == deleteAccountRow) {
+                        cell.setColors(Theme.key_text_RedRegular, Theme.key_text_RedBold);
+                        cell.setTextAndIcon(getString(R.string.OEGeneralDeleteAccount), R.drawable.msg_clearcache, false);
                     }
                     break;
                 }
@@ -486,15 +512,19 @@ public class OpenExteraOtherActivity extends BaseNekoSettingsActivity {
 
         @Override
         public int getItemViewType(int position) {
-            if (position == virusTotalKeyRow) return TYPE_TEXT;
-            if (position == backupHeaderRow || position == experimentalHeaderRow) {
+            if (position == nagramHeaderRow || position == googleHeaderRow
+                    || position == experimentalHeaderRow || position == backupHeaderRow) {
                 return TYPE_HEADER;
-            } else if (position == backupDividerRow || position == feedDividerRow) {
+            } else if (position == nagramDividerRow || position == experimentalDividerRow
+                    || position == etgDividerRow || position == backupDividerRow || position == feedDividerRow) {
                 return TYPE_SHADOW;
-            } else if (position == experimentalInfoRow || position == bottomDividerRow) {
+            } else if (position == googleDividerRow || position == glyphDividerRow
+                    || position == bottomDividerRow) {
                 return TYPE_INFO_PRIVACY;
-            } else if (position == cloudRow || position == exportEtgRow || position == importEtgRow
-                    || position == feedRow || position == resetSettingsRow
+            } else if (position == virusTotalKeyRow || position == cloudRow || position == feedRow
+                    || position == exportEtgRow || position == importEtgRow
+                    || position == resetSettingsRow || position == deleteAccountRow
+                    || position == glyphRow || position == ayuMomentsRow
                     || position == diveLiteRow) {
                 return TYPE_TEXT;
             }
@@ -503,20 +533,20 @@ public class OpenExteraOtherActivity extends BaseNekoSettingsActivity {
     }
 
     private static final long DELETE_ACCOUNT_DELAY = 30_000L;
-private int googleHeaderRow;
-private int googleDividerRow;
-private int nagramHeaderRow;
-private int nagramSettingsRow;
-private int ayuMomentsRow;
-private int nagramDividerRow;
-private int unlimitedPinnedDialogsRow;
-private int voiceEnhancementsRow;
-private int enhancedVideoBitrateRow;
-private int sensitiveContentRow;
-private int experimentalDividerRow;
+private int googleHeaderRow = -1;
+private int googleDividerRow = -1;
+private int nagramHeaderRow = -1;
+private int nagramSettingsRow = -1;
+private int ayuMomentsRow = -1;
+private int nagramDividerRow = -1;
+private int unlimitedPinnedDialogsRow = -1;
+private int voiceEnhancementsRow = -1;
+private int enhancedVideoBitrateRow = -1;
+private int sensitiveContentRow = -1;
+private int experimentalDividerRow = -1;
 private boolean sensitiveEnabled;
 private boolean sensitiveCanChange;
-private int deleteAccountRow;
+private int deleteAccountRow = -1;
 private CountDownTimer deleteAccountTimer;
 private void checkSensitiveContent() {
 

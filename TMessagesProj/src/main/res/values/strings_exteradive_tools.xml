@@ -23,4 +23,22 @@
     <string name="DiveVirusTotalRateLimit">The VirusTotal request quota has been reached. Try again later.</string>
     <string name="DiveVirusTotalResult">Malicious: %1$d\nSuspicious: %2$d\nHarmless: %3$d\nUndetected: %4$d\nTotal results: %5$d</string>
     <string name="DiveVirusTotalResultInfo">A report is based on available engine results and does not guarantee that a file is safe.</string>
+    <string name="DiveVirusTotalLookup">Requesting the report from VirusTotal…</string>
+    <string name="DiveVirusTotalQueued">VirusTotal has queued the file. Waiting for analysis to start…</string>
+    <string name="DiveVirusTotalRunning">VirusTotal is analyzing the file. Waiting for engine results…</string>
+    <string name="DiveVirusTotalElapsed">Elapsed %1$s</string>
+    <string name="DiveVirusTotalMinimize">Minimize</string>
+    <string name="DiveVirusTotalMove">Drag to move. Tap when minimized to expand.</string>
+    <string name="DiveVirusTotalReady">The check has finished. Open the result for details.</string>
+    <string name="DiveVirusTotalShowResult">Show result</string>
+    <string name="DiveVirusTotalRetrying">Request failed. Retrying (%1$d/2)…</string>
+    <string name="DiveVirusTotalAccessDenied">VirusTotal refused access (HTTP 403). Check API key permissions. Access from the VPN exit address may also be restricted. The VPN remains enabled.</string>
+    <string name="DiveVirusTotalServerError">VirusTotal is temporarily unavailable. Retry to continue checking.</string>
+    <string name="DiveVirusTotalDnsError">System DNS could not resolve VirusTotal. VPN and DNS settings have not been changed. Retry the request.</string>
+    <string name="DiveVirusTotalTlsError">Could not establish a secure connection to VirusTotal. Certificate verification remains enabled. Check the time and traffic-filter settings.</string>
+    <string name="DiveVirusTotalTimeout">VirusTotal did not respond in time. Retry to continue checking. The VPN remains enabled.</string>
+    <string name="DiveVirusTotalResponseError">VirusTotal returned an unexpected response. Retry the request. A web page may have been returned instead of an API response.</string>
+    <string name="DiveVirusTotalConnectionError">The connection to VirusTotal was interrupted or refused. Retrying uses HTTP/1.1 with IPv4 priority over the existing system route. The VPN remains enabled.</string>
+    <string name="DiveVirusTotalEndpointError">VirusTotal returned an unsupported upload address. The file and API key were not sent to that address.</string>
+    <string name="DiveVirusTotalFileError">The local file could not be read. Download the attachment again and retry.</string>
 </resources>
