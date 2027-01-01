@@ -84,6 +84,7 @@ import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.BackButtonMenu;
 import org.telegram.ui.EmptyBaseFragment;
 import org.telegram.ui.MainTabsActivity;
+import org.telegram.ui.SecurityCodeChatHiddenActivity;
 import org.telegram.ui.bots.BotWebViewSheet;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.AttachSheetDialog;
@@ -106,6 +107,8 @@ import tw.nekomimi.nekogram.utils.AndroidUtil;
 import xyz.nextalone.nagram.NaConfig;
 
 public class ActionBarLayout extends FrameLayout implements INavigationLayout, FloatingDebugProvider {
+    private static final boolean USE_SPRING_ANIMATION = NaConfig.INSTANCE.getBackAnimationStyle().Int() == ActionBarLayout.BACK_ANIMATION_SPRING;
+
 
     public boolean highlightActionButtons = false;
     private boolean attached;
@@ -598,6 +601,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
 
     private Runnable delayedOpenAnimationRunnable;
     private boolean chatTransition;
+    private LayoutContainer slidingChatContainer;
 
     private boolean inBubbleMode;
 
@@ -758,13 +762,24 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
 
     private void applyAnimatedThemeKeys(float value) {
         for (int i = 0; i < animatedThemeKeysCount; ++i) {
-            final int color = ColorUtils.blendARGB(animatedThemeKeysStart[i], animatedThemeKeysEnd[i], value);
+            final int color = blendThemeColor(animatedThemeKeysStart[i], animatedThemeKeysEnd[i], value);
             if (animatedThemeKeysProvider != null) {
                 animatedThemeKeysProvider.setAnimatedColor(animatedThemeKeys[i], color);
             } else {
                 Theme.setAnimatedColor(animatedThemeKeys[i], color);
             }
         }
+    }
+
+    // premultiplied: a translucent black must not darken on its way to an opaque light color
+    private static int blendThemeColor(int from, int to, float value) {
+        final int fromAlpha = Color.alpha(from), toAlpha = Color.alpha(to);
+        final float alpha = fromAlpha + (toAlpha - fromAlpha) * value;
+        if (fromAlpha == toAlpha || alpha <= 0) {
+            return ColorUtils.blendARGB(from, to, value);
+        }
+        final float w = toAlpha * value / alpha;
+        return ColorUtils.setAlphaComponent(ColorUtils.blendARGB(from, to, Utilities.clamp(w, 1f, 0f)), Utilities.clamp(Math.round(alpha), 255, 0));
     }
 
     private void clearAnimatedThemeKeys() {
@@ -1255,9 +1270,12 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         int clipLeft = getPaddingLeft();
         int clipRight = width + getPaddingLeft();
         int backOffset = 0;
+        final boolean containerScaled = !inPreviewMode && !transitionAnimationPreviewMode && containerView != null && (containerView.getScaleX() < 1f || containerView.getScaleY() < 1f);
 
         if (child == containerViewBack) {
-            clipRight = translationX + dp(1);
+            if (!containerScaled) {
+                clipRight = translationX + dp(1);
+            }
         } else if (child == containerView) {
             clipLeft = translationX;
         }
@@ -1292,20 +1310,40 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             canvas.restoreToCount(restoreCount2);
             return m3Result;
         }
+        if (slidingChatContainer != null && (child == containerView || child == containerViewBack)) {
+            // Treat the two conversations as separate panes. Even a transparent header must
+            // never reveal the other conversation's text under the moving pane.
+            final boolean result = clipChatSlidePane(canvas, child == slidingChatContainer)
+                    && super.drawChild(canvas, child, drawingTime);
+            canvas.restoreToCount(restoreCount2);
+            return result;
+        }
         // exteraGram 12.9.0, drawChild: на «пружинном маршруте» (открытие/закрытие фрагмента
         // без жеста предиктивного назад) уезжающий экран дополнительно притемняется.
         // Множитель гаснет по мере ухода фрагмента вправо. Заметно в тёмной теме.
-        if (springRouteBackgroundDrawable != null && child == containerView) {
+        if (transitionAnimationInProgress && springRouteBackgroundDrawable != null && child == containerView) {
             final float k = MathUtils.clamp((width - translationX) / (float) width, 0.0f, 0.8f);
             scrimPaint.setColor(Color.argb(
                     (int) (predictiveBackAnimation.getScrimAlpha(Theme.isCurrentThemeDark()) * k), 0, 0, 0));
             canvas.drawRect(0, 0, getWidth(), getHeight(), scrimPaint);
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isSheet && (!USE_SPRING_ANIMATION || !isTransitionAnimationInProgress() && !animationInProgress) && (translationX != 0 || overrideWidthOffset != -1)) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isSheet && (!useSpringAnimation() || containerScaled || !isTransitionAnimationInProgress() && !animationInProgress) && (translationX != 0 || overrideWidthOffset != -1)) {
             if (child == containerView) {
                 final WindowInsets insets = getRootWindowInsets();
                 if (insets != null) {
-                    AndroidUtilities.rectTmp.set(translationX, 0, translationX + getWidth(), getHeight());
+                    if (containerScaled && !newBackTransitions()) {
+                        final float scaleX = containerView.getScaleX();
+                        final float scaleY = containerView.getScaleY();
+                        final int viewWidth = containerView.getWidth() > 0 ? containerView.getWidth() : getWidth();
+                        final int viewHeight = containerView.getHeight() > 0 ? containerView.getHeight() : getHeight();
+                        final float pivotX = containerView.getWidth() > 0 ? containerView.getPivotX() : viewWidth * 0.5f;
+                        final float pivotY = containerView.getHeight() > 0 ? containerView.getPivotY() : viewHeight * 0.5f;
+                        final float scaledLeft = containerView.getLeft() + containerView.getTranslationX() + pivotX * (1f - scaleX);
+                        final float scaledTop = containerView.getTop() + containerView.getTranslationY() + pivotY * (1f - scaleY);
+                        AndroidUtilities.rectTmp.set(scaledLeft, scaledTop, scaledLeft + viewWidth * scaleX, scaledTop + viewHeight * scaleY);
+                    } else {
+                        AndroidUtilities.rectTmp.set(translationX, 0, translationX + getWidth(), getHeight());
+                    }
                     if (newBackTransitions() && NaConfig.INSTANCE.getBackAnimationStyle().Int() != BACK_ANIMATION_SLIDE) {
                         final float scale;
                         if (predictiveBackInProgress) {
@@ -1353,7 +1391,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     final RoundedCorner topLeft = insets.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT);
                     final RoundedCorner bottomLeft = insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT);
                     clipRight += Math.max(topLeft == null ? 0 : topLeft.getRadius(), bottomLeft == null ? 0 : bottomLeft.getRadius());
-                    if (newBackTransitions()) {
+                    if (newBackTransitions() || containerScaled) {
                         clipRight = width + getPaddingLeft();
                     }
                 }
@@ -1374,7 +1412,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             int widthOffset = overrideWidthOffset != -1 ? overrideWidthOffset : width - translationX;
             int top = getTop(widthOffset, (float) width);
             if (child == containerView) {
-                final int alpha = USE_SPRING_ANIMATION ? MathUtils.clamp(255 * widthOffset / width, 0, 255) : MathUtils.clamp(255 * widthOffset / dp(20), 0, 255);
+                final int alpha = useSpringAnimation() ? MathUtils.clamp(255 * widthOffset / width, 0, 255) : MathUtils.clamp(255 * widthOffset / dp(20), 0, 255);
                 if (alpha > 0) {
                     final int tabsHeight = getBottomTabsHeight(false);
                     final int additionalHeight;
@@ -1385,11 +1423,29 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                         additionalHeight = 0;
                     }
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || isSheet) {
+                        final int shadowX;
+                        final int shadowTop;
+                        final int shadowBottom;
+                        if (containerScaled) {
+                            final float scaleX = containerView.getScaleX();
+                            final float scaleY = containerView.getScaleY();
+                            final int viewWidth = containerView.getWidth() > 0 ? containerView.getWidth() : getWidth();
+                            final int viewHeight = containerView.getHeight() > 0 ? containerView.getHeight() : getHeight();
+                            final float pivotX = containerView.getWidth() > 0 ? containerView.getPivotX() : viewWidth * 0.5f;
+                            final float pivotY = containerView.getHeight() > 0 ? containerView.getPivotY() : viewHeight * 0.5f;
+                            shadowX = (int) (containerView.getLeft() + containerView.getTranslationX() + pivotX * (1f - scaleX));
+                            shadowTop = (int) (containerView.getTop() + containerView.getTranslationY() + pivotY * (1f - scaleY));
+                            shadowBottom = (int) (shadowTop + viewHeight * scaleY);
+                        } else {
+                            shadowX = translationX;
+                            shadowTop = top + child.getTop();
+                            shadowBottom = child.getBottom() + additionalHeight;
+                        }
                         layerShadowDrawable.setBounds(
-                                translationX - layerShadowDrawable.getIntrinsicWidth(),
-                                top + child.getTop(),
-                                translationX,
-                                child.getBottom() + additionalHeight
+                                shadowX - layerShadowDrawable.getIntrinsicWidth(),
+                                shadowTop,
+                                shadowX,
+                                shadowBottom
                         );
                         layerShadowDrawable.setAlpha(alpha);
                         layerShadowDrawable.draw(canvas);
@@ -1400,7 +1456,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                 // exteraGram 12.9.0, drawChild: (springAnimations ? 102 : 120) * opacity.
                 // У нас при пружинах было 0x7a=122 — нижний экран затемнялся заметно сильнее.
                 // Режим crossfade — специфика NagramX, у exteraGram его нет, значение оставлено.
-                scrimPaint.setColor(Color.argb((int) ((USE_SPRING_ANIMATION ? USE_ACTIONBAR_CROSSFADE ? 0x29 : 102 : 120) * opacity), 0x00, 0x00, 0x00));
+                scrimPaint.setColor(Color.argb((int) ((useSpringAnimation() ? USE_ACTIONBAR_CROSSFADE ? 0x29 : 102 : 120) * opacity), 0x00, 0x00, 0x00));
                 if (overrideWidthOffset != -1) {
                     canvas.drawRect(0, top, getWidth(), getHeight() * 1.5f, scrimPaint);
                 } else {
@@ -1567,6 +1623,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         containerView.setTranslationX(0);
         containerViewBack.setTranslationX(0);
         containerView.setLayerType(LAYER_TYPE_NONE, null);
+        containerViewBack.setLayerType(LAYER_TYPE_NONE, null);
         setInnerTranslationX(0);
         if (USE_ACTIONBAR_CROSSFADE) {
             invalidateActionBars();
@@ -1630,6 +1687,12 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         }
 
         containerView.setLayerType(LAYER_TYPE_HARDWARE, null);
+        if (useSpringAnimation() && !inPreviewMode && !m3PredictiveBack) {
+            springRouteYRatio = 0f;
+            springRouteBackgroundDrawable =
+                    app.exteraless.utils.PredictiveBackAnimationHelper.getTransitionBackground(
+                            fragmentsStack, getLastFragment());
+        }
 
         BaseFragment currentFragment = fragmentsStack.get(fragmentsStack.size() - 1);
         currentFragment.prepareFragmentToSlide(true, true);
@@ -1691,12 +1754,12 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                             setInnerTranslationX(dx / (float) getWidth() * (5 * dp(56)));
                         } else {
                             containerView.setTranslationX(dx);
-                            if (USE_SPRING_ANIMATION) {
+                            if (useSpringAnimation()) {
                                 containerViewBack.setTranslationX(-(containerView.getMeasuredWidth() - dx) * 0.35f);
                                 if (USE_ACTIONBAR_CROSSFADE) {
                                     swipeProgress = MathUtils.clamp((float) dx / containerView.getMeasuredWidth(), 0f, 1f);
                                 }
-                                if (containerView.getMeasuredWidth() > 0) {
+                                if (containerView.getMeasuredWidth() > 0 && containerView.getMeasuredHeight() > 0) {
                                     // openExtera: карточка сжимается и следует за пальцем по вертикали
                                     final float m3s = AndroidUtilities.lerp(1.0f, 0.85f,
                                             MathUtils.clamp((float) dx / containerView.getMeasuredWidth(), 0f, 1f));
@@ -1706,7 +1769,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                                             (containerView.getMeasuredHeight() * (1f - m3s)) / 2f - dp(8));
                                     springRouteYRatio = MathUtils.clamp(
                                             (ev.getY() - startedTrackingY)
-                                                    / (containerView.getMeasuredHeight() / 2f), 1f, -1f);
+                                                    / (containerView.getMeasuredHeight() / 2f), -1f, 1f);
                                     containerView.setTranslationY(springRouteYRatio * maxY);
                                 }
                             }
@@ -1760,8 +1823,13 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     maybeStartTracking = false;
                     startedTracking = false;
                     layoutToIgnore = null;
+                    springRouteBackgroundDrawable = null;
+                    springRouteYRatio = 0f;
                     if (containerView != null) {
                         containerView.setLayerType(LAYER_TYPE_NONE, null);
+                        containerView.setScaleX(1f);
+                        containerView.setScaleY(1f);
+                        containerView.setTranslationY(0f);
                     }
                     if (velocityTracker != null) {
                         velocityTracker.recycle();
@@ -1835,8 +1903,6 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         containerView.setTranslationX(0);
         containerViewBack.setTranslationX(0);
         setInnerTranslationX(predictiveBackAnimation.getSlideDistance());
-        containerView.invalidate();
-        containerViewBack.invalidate();
         invalidate();
     }
 
@@ -1866,8 +1932,6 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                 predictiveBackAnimation.updateCommitProgress((float) anm.getAnimatedValue());
                 containerView.setAlpha(predictiveBackAnimation.getClosingAlpha());
                 setInnerTranslationX(slideDistance + (containerView.getMeasuredWidth() - slideDistance) * anm.getAnimatedFraction());
-                containerView.invalidate();
-                containerViewBack.invalidate();
                 invalidate();
             });
             animator.setDuration(predictiveBackAnimation.getPostCommitDuration());
@@ -2037,7 +2101,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         float distToMove;
         boolean overrideTransition = currentFragment.shouldOverrideSlideTransition(false, backAnimation);
 
-        if (USE_SPRING_ANIMATION) {
+        if (useSpringAnimation()) {
             FloatValueHolder valueHolder = new FloatValueHolder((x / containerView.getMeasuredWidth()) * SPRING_MULTIPLIER);
             currentSpringAnimation = new SpringAnimation(valueHolder)
                     .setSpring(new SpringForce(backAnimation ? 0f : SPRING_MULTIPLIER)
@@ -2328,12 +2392,40 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
 
     private static final int CHAT_TRANSITION_DURATION = 235;
 
+    private void prepareChatSlide(BaseFragment from, BaseFragment to, boolean open) {
+        if (from instanceof ChatActivity first && to instanceof ChatActivity second
+                && (first.getCurrentAccount() != second.getCurrentAccount() || first.getDialogId() != second.getDialogId())) {
+            resetChatContainer(containerView);
+            resetChatContainer(containerViewBack);
+            slidingChatContainer = open ? containerView : containerViewBack;
+            if (USE_ACTIONBAR_CROSSFADE) {
+                invalidateActionBars();
+            }
+        }
+    }
+
+    private boolean clipChatSlidePane(Canvas canvas, boolean moving) {
+        final int left = getPaddingLeft();
+        final int right = Math.max(left, getWidth() - getPaddingRight());
+        final boolean rtl = LocaleController.isRTL;
+        final float boundary = MathUtils.clamp(slidingChatContainer.getX() + (rtl ? slidingChatContainer.getWidth() : 0), left, right);
+        final boolean onRight = moving != rtl;
+        return canvas.clipRect(onRight ? boundary : left, 0, onRight ? right : boundary, getHeight());
+    }
+
     private void applyChatTransitionFrame(boolean open, float fraction) {
+        if (slidingChatContainer != null) {
+            final float spatial = ContextMenuMotion.CLOSE.getInterpolation(fraction);
+            final int width = Math.max(0, getWidth() - getPaddingLeft() - getPaddingRight());
+            slidingChatContainer.setTranslationX(width * (LocaleController.isRTL ? -1f : 1f) * (open ? 1f - spatial : spatial));
+            invalidate();
+            return;
+        }
         // Closing swaps the container references, but the chat still draws on top.
         LayoutContainer chat = open ? containerView : containerViewBack;
         LayoutContainer previous = open ? containerViewBack : containerView;
         // Expressive spatial motion is lightly damped; the opacity never overshoots.
-        float spatial = ContextMenuMotion.spring(fraction, .86, 8);
+        float spatial = ContextMenuMotion.CHAT.getInterpolation(fraction);
         float offset = open ? 1f - spatial : spatial;
         float scale = lerp(1f, .96f, offset);
         chat.setScaleX(scale);
@@ -2389,6 +2481,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             return;
         }
         chatTransition = false;
+        slidingChatContainer = null;
         resetChatContainer(containerView);
         resetChatContainer(containerViewBack);
         swipeProgress = 0f;
@@ -2411,7 +2504,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             animationProgress = 0.0f;
             lastFrameTime = System.nanoTime() / 1000000;
         }
-        if (USE_SPRING_ANIMATION) {
+        if (useSpringAnimation()) {
             if (USE_ACTIONBAR_CROSSFADE) {
                 swipeProgress = open ? 1f : 0f;
                 invalidateActionBars();
@@ -2654,6 +2747,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
 
     @Override
     public boolean presentFragment(NavigationParams params) {
+        params.fragment = SecurityCodeChatHiddenActivity.redirect(params.fragment);
         BaseFragment fragment = params.fragment;
         boolean removeLast = params.removeLast;
         boolean forceWithoutAnimation = params.noAnimation;
@@ -2732,8 +2826,8 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         }
 
         View wrappedView = fragmentView;
-        containerViewBack.addView(wrappedView);
         containerViewBack.setShouldHandleBottomInsets(!preview ? edgeToEdgeSupportMode : EdgeToEdgeSupportMode.NONE);
+        containerViewBack.addView(wrappedView);
         containerViewBack.setDrawNavigationBar(!preview && drawNavigationBar);
         int menuHeight = 0;
         if (menu instanceof ChatPreviewMenu) {
@@ -2938,6 +3032,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                 if (animation == null) {
                     chatTransition = !preview && fragment instanceof ChatActivity;
                     if (chatTransition) {
+                        prepareChatSlide(currentFragment, fragment, true);
                         applyChatTransitionFrame(true, 0f);
                     } else if (USE_SPRING_ANIMATION) {
                         if (preview) {
@@ -3029,6 +3124,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
 
     @Override
     public boolean addFragmentToStack(BaseFragment fragment, int position) {
+        fragment = SecurityCodeChatHiddenActivity.redirect(fragment);
         if (delegate != null && !delegate.needAddFragmentToStack(fragment, this) || !fragment.onFragmentCreate()) {
             return false;
         }
@@ -3206,7 +3302,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             AndroidUtilities.setLightStatusBar(parentActivity, fragment.isLightStatusBar());
         } catch (Exception ignore) {}
 
-        if (USE_SPRING_ANIMATION) {
+        if (useSpringAnimation()) {
             var view = fragment.fragmentView;
             rect.set(view.getLeft(), view.getTop(), view.getRight(), view.getBottom());
             float fromMenuY;
@@ -3339,8 +3435,10 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             AndroidUtilities.hideKeyboard(parentActivity.getCurrentFocus());
         }
         setInnerTranslationX(0);
-        boolean needAnimation = !forceNoAnimation && (inPreviewMode || transitionAnimationPreviewMode || animated && MessagesController.getGlobalMainSettings().getBoolean("view_animations", true));
         final BaseFragment currentFragment = fragmentsStack.get(fragmentsStack.size() - 1);
+        final boolean needAnimation = !forceNoAnimation && (inPreviewMode || transitionAnimationPreviewMode || animated
+                && (currentFragment instanceof ChatActivity ? ContextMenuMotion.enabled()
+                    : MessagesController.getGlobalMainSettings().getBoolean("view_animations", true)));
         BaseFragment previousFragment = null;
         if (fragmentsStack.size() > 1) {
             previousFragment = fragmentsStack.get(fragmentsStack.size() - 2);
@@ -3448,6 +3546,9 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     final boolean preview = inPreviewMode || transitionAnimationPreviewMode;
                     chatTransition = !preview && !predictiveBackInProgress && currentFragment instanceof ChatActivity
                             && ContextMenuMotion.enabled();
+                    if (chatTransition) {
+                        prepareChatSlide(currentFragment, previousFragment, false);
+                    }
                     startLayoutAnimation(false, true, preview);
                 } else {
                     currentAnimation = animation;
@@ -3636,23 +3737,8 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             ArrayList<ThemeDescription> descriptions = themeAnimatorDescriptions.get(j);
             int[] startColors = animateStartColors.get(j);
             int[] endColors = animateEndColors.get(j);
-            int rE, gE, bE, aE, rS, gS, bS, aS, a, r, g, b;
             for (int i = 0, N2 = descriptions.size(); i < N2; i++) {
-                rE = Color.red(endColors[i]);
-                gE = Color.green(endColors[i]);
-                bE = Color.blue(endColors[i]);
-                aE = Color.alpha(endColors[i]);
-
-                rS = Color.red(startColors[i]);
-                gS = Color.green(startColors[i]);
-                bS = Color.blue(startColors[i]);
-                aS = Color.alpha(startColors[i]);
-
-                a = Math.min(255, (int) (aS + (aE - aS) * value));
-                r = Math.min(255, (int) (rS + (rE - rS) * value));
-                g = Math.min(255, (int) (gS + (gE - gS) * value));
-                b = Math.min(255, (int) (bS + (bE - bS) * value));
-                int color = Color.argb(a, r, g, b);
+                final int color = blendThemeColor(startColors[i], endColors[i], value);
                 ThemeDescription description = descriptions.get(i);
                 description.setAnimatedColor(color);
                 description.setColor(color, false, false);
@@ -4420,8 +4506,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
     public static final int BACK_ANIMATION_SPRING = 1;
     public static final int BACK_ANIMATION_PREDICTIVE = 2;
     public static final int BACK_ANIMATION_SLIDE = 3;
-    private static final boolean USE_SPRING_ANIMATION = NaConfig.INSTANCE.getBackAnimationStyle().Int() == BACK_ANIMATION_SPRING;
-    private static final boolean USE_ACTIONBAR_CROSSFADE = USE_SPRING_ANIMATION && NaConfig.INSTANCE.getSpringAnimationCrossfade().Bool();
+    private static final boolean USE_ACTIONBAR_CROSSFADE = false;
     private static final float SPRING_STIFFNESS = 900f;
     private static final float SPRING_STIFFNESS_PREVIEW = 650f;
     private static final float SPRING_STIFFNESS_PREVIEW_OUT = 800f;
@@ -4430,6 +4515,10 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
     private float swipeProgress;
     private SpringAnimation currentSpringAnimation;
     private MenuDrawable menuDrawable;
+
+    private static boolean useSpringAnimation() {
+        return NaConfig.INSTANCE.getBackAnimationStyle().Int() == ActionBarLayout.BACK_ANIMATION_SPRING;
+    }
 
     private void invalidateActionBars() {
         BaseFragment foregroundFragment = getLastFragment();
@@ -4443,7 +4532,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
     }
 
     public boolean isActionBarInCrossfade() {
-        if (!USE_ACTIONBAR_CROSSFADE) {
+        if (!USE_ACTIONBAR_CROSSFADE || slidingChatContainer != null) {
             return false;
         }
         // Во время M3-жеста заголовок обязан ехать вместе с карточкой.
@@ -4521,12 +4610,16 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             canvas.restore();
 
             if (useBackDrawable) {
+                final float menuLeft = AndroidUtilities.dp(16 - 0.5f);
+                final float menuTop = AndroidUtilities.dp(16) + (fgActionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0);
+                final int menuPad = AndroidUtilities.dp(6);
                 AndroidUtilities.rectTmp.set(0, 0, getWidth(), bgActionBar.getY() + bgActionBar.getHeight());
+                AndroidUtilities.rectTmp.intersect(menuLeft - menuPad, menuTop - menuPad, menuLeft + menuDrawable.getIntrinsicWidth() + menuPad, menuTop + menuDrawable.getIntrinsicHeight() + menuPad);
                 float progress = backDrawableForcedProgress != null ? backDrawableForcedProgress : swipeProgress;
                 float bgAlpha = 1f - (bgActionBar.getY() / -(bgActionBar.getHeight() - AndroidUtilities.statusBarHeight));
                 float fgAlpha = 1f - (fgActionBar.getY() / -(fgActionBar.getHeight() - AndroidUtilities.statusBarHeight));
                 canvas.saveLayerAlpha(AndroidUtilities.rectTmp, (int) (AndroidUtilities.lerp(bgAlpha, fgAlpha, 1f - swipeProgress) * 0xFF), Canvas.ALL_SAVE_FLAG);
-                canvas.translate(AndroidUtilities.dp(16 - 0.5f), AndroidUtilities.dp(16) + (fgActionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0));
+                canvas.translate(menuLeft, menuTop);
                 int color = ColorUtils.blendARGB(bgActionBar.getItemsColor(), fgActionBar.getItemsColor(), backDrawableReverse ? swipeProgress : 1f - swipeProgress);
                 menuDrawable.setIconColor(color);
                 menuDrawable.setRotation(backDrawableReverse ? progress : 1f - progress, false);

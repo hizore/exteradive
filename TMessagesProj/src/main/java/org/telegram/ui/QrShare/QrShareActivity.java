@@ -25,6 +25,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
@@ -90,10 +91,10 @@ public class QrShareActivity extends BaseFragment {
         // the palette of the last time; a refreshed one is used from the next opening
         final QrBackdrops backdrops = QrBackdrops.get(currentAccount);
         Backdrops.apply(backdrops.getList());
-        final java.util.List<TLRPC.TL_shareThemeBackdropOption> shownPalette = backdrops.getList();
+        final java.util.List<TLGen_ShareThemeBackdropOption> shownPalette = backdrops.getList();
         // a changed palette (or the first one ever) is applied at once
         backdrops.load(() -> {
-            final java.util.List<TLRPC.TL_shareThemeBackdropOption> list = backdrops.getList();
+            final java.util.List<TLGen_ShareThemeBackdropOption> list = backdrops.getList();
             if (list == null || list == shownPalette || view == null || isFinished) return;
             view.replacePalette(list);
             if (server != null) server.onPaletteChanged();
@@ -213,7 +214,28 @@ public class QrShareActivity extends BaseFragment {
             return;
         }
         final android.graphics.Bitmap bitmap = view.renderShareImage();
-        final Uri uri = bitmap != null ? AndroidUtilities.getBitmapShareUri(bitmap, "qr_tmp.jpg", android.graphics.Bitmap.CompressFormat.JPEG) : null;
+        if (bitmap == null) {
+            startShare(null, link);
+            return;
+        }
+        Utilities.globalQueue.postRunnable(() -> {
+            Uri uri = null;
+            try {
+                uri = AndroidUtilities.getBitmapShareUri(bitmap, "qr_tmp.jpg", android.graphics.Bitmap.CompressFormat.JPEG);
+            } catch (Throwable e) {
+                FileLog.e(e);
+            } finally {
+                bitmap.recycle();
+            }
+            final Uri result = uri;
+            AndroidUtilities.runOnUIThread(() -> startShare(result, link));
+        });
+    }
+
+    private void startShare(@Nullable Uri uri, @Nullable String link) {
+        if (getParentActivity() == null) {
+            return;
+        }
         final Intent intent = new Intent(Intent.ACTION_SEND);
         if (uri != null) {
             intent.setType("image/*");
@@ -330,6 +352,13 @@ public class QrShareActivity extends BaseFragment {
             public void onClosed(QrScanOverlay overlay) {
                 removeScanner(overlay);
             }
+
+            @Override
+            public void onCoverChanged(boolean covered) {
+                if (view != null) {
+                    view.setCovered(covered);
+                }
+            }
         });
         scanOverlay.setButtonLabel(getString(R.string.QrScanQr)); // the "Scan QR" pill
         final QrScanOverlay overlay = scanOverlay;
@@ -356,6 +385,7 @@ public class QrShareActivity extends BaseFragment {
         }
         if (view != null) {
             view.setScanHidden(false);
+            view.setCovered(false);
         }
     }
 
@@ -1076,6 +1106,9 @@ public class QrShareActivity extends BaseFragment {
             scanOverlay.destroy();
             removeScanner(scanOverlay);
         }
+        if (view != null) {
+            view.onPause();
+        }
         restoreBars();
     }
 
@@ -1106,6 +1139,9 @@ public class QrShareActivity extends BaseFragment {
     @Override
     public void onResume() {
         super.onResume();
+        if (view != null) {
+            view.onResume();
+        }
         applyWhiteBars();
         if (getParentActivity() != null)
             org.telegram.messenger.AndroidUtilities.setLightNavigationBar(getParentActivity(), false);

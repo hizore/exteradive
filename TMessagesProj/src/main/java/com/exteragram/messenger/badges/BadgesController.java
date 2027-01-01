@@ -1,5 +1,7 @@
 package com.exteragram.messenger.badges;
 
+import org.telegram.tlgen.*;
+
 import android.content.SharedPreferences;
 import android.text.TextUtils;
 import android.widget.FrameLayout;
@@ -46,7 +48,7 @@ public final class BadgesController {
     }
 
     private static long selfId() {
-        TLRPC.User self = UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser();
+        TLGen_User self = UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser();
         return self == null ? 0 : self.id;
     }
 
@@ -55,11 +57,11 @@ public final class BadgesController {
     }
 
     public BadgeDTO getBadge(TLObject object) {
-        if (object instanceof TLRPC.User) {
-            return getBadgeFor(((TLRPC.User) object).id);
+        if (object instanceof TLGen_User) {
+            return getBadgeFor(((TLGen_User) object).id);
         }
-        if (object instanceof TLRPC.Chat) {
-            return getBadgeFor(((TLRPC.Chat) object).id);
+        if (object instanceof TLGen_Chat) {
+            return getBadgeFor(((TLGen_Chat) object).id);
         }
         return null;
     }
@@ -88,11 +90,11 @@ public final class BadgesController {
         return null;
     }
 
-    public BadgeDTO getDefaultBadge(TLRPC.User user) {
+    public BadgeDTO getDefaultBadge(TLGen_User user) {
         return null;
     }
 
-    public BadgeDTO getSecondaryBadge(TLRPC.User user) {
+    public BadgeDTO getSecondaryBadge(TLGen_User user) {
         return null;
     }
 
@@ -108,7 +110,7 @@ public final class BadgesController {
         return canChangeBadge(UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser());
     }
 
-    public boolean canChangeBadge(TLRPC.User user) {
+    public boolean canChangeBadge(TLGen_User user) {
         return user != null && (user.id == selfId() || apiBadgeSource.canChangeBadge(user.id));
     }
 
@@ -116,7 +118,7 @@ public final class BadgesController {
         return apiBadgeSource.isDeveloper(selfId());
     }
 
-    public boolean isDeveloper(TLRPC.User user) {
+    public boolean isDeveloper(TLGen_User user) {
         return user != null && apiBadgeSource.isDeveloper(user.id);
     }
 
@@ -124,7 +126,7 @@ public final class BadgesController {
         return false;
     }
 
-    public boolean isExtera(TLRPC.Chat chat) {
+    public boolean isExtera(TLGen_Chat chat) {
         return false;
     }
 
@@ -132,7 +134,7 @@ public final class BadgesController {
         return false;
     }
 
-    public boolean shouldUseSecondaryBadgeSlot(TLRPC.User user, BadgeDTO badge) {
+    public boolean shouldUseSecondaryBadgeSlot(TLGen_User user, BadgeDTO badge) {
         return false;
     }
 
@@ -153,12 +155,12 @@ public final class BadgesController {
         }
     }
 
-    public void showBadgeBulletin(BaseFragment fragment, BadgeDTO badge, TLRPC.Chat chat,
+    public void showBadgeBulletin(BaseFragment fragment, BadgeDTO badge, TLGen_Chat chat,
                                   Theme.ResourcesProvider resourcesProvider, int account) {
         showBadgeBulletin(fragment, badge, chat, resourcesProvider, account, null, Boolean.FALSE);
     }
 
-    public void showBadgeBulletin(BaseFragment fragment, BadgeDTO badge, TLRPC.Chat chat,
+    public void showBadgeBulletin(BaseFragment fragment, BadgeDTO badge, TLGen_Chat chat,
                                   Theme.ResourcesProvider resourcesProvider, int account,
                                   FrameLayout containerLayout, Boolean showButton) {
         if (chat == null || badge == null) {
@@ -167,12 +169,12 @@ public final class BadgesController {
         showBadgeBulletin(fragment, badge, formatBadgeText(badge, chat.title), resourcesProvider, account, containerLayout);
     }
 
-    public void showBadgeBulletin(BaseFragment fragment, BadgeDTO badge, TLRPC.User user,
+    public void showBadgeBulletin(BaseFragment fragment, BadgeDTO badge, TLGen_User user,
                                   Theme.ResourcesProvider resourcesProvider, int account) {
         showBadgeBulletin(fragment, badge, user, resourcesProvider, account, null, Boolean.FALSE);
     }
 
-    public void showBadgeBulletin(BaseFragment fragment, BadgeDTO badge, TLRPC.User user,
+    public void showBadgeBulletin(BaseFragment fragment, BadgeDTO badge, TLGen_User user,
                                   Theme.ResourcesProvider resourcesProvider, int account,
                                   FrameLayout containerLayout, Boolean showButton) {
         if (user == null || badge == null) {
@@ -181,7 +183,7 @@ public final class BadgesController {
         showBadgeBulletin(fragment, badge, formatBadgeText(badge, UserObject.getUserName(user)), resourcesProvider, account, containerLayout);
     }
 
-    public void showBadgeBulletin(BaseFragment fragment, TLRPC.User user,
+    public void showBadgeBulletin(BaseFragment fragment, TLGen_User user,
                                   Theme.ResourcesProvider resourcesProvider, int account,
                                   FrameLayout containerLayout, Boolean showButton) {
         showBadgeBulletin(fragment, getBadge(user), user, resourcesProvider, account, containerLayout, showButton);

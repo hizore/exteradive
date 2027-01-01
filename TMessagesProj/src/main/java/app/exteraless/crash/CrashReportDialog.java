@@ -10,9 +10,12 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.lang.ref.WeakReference;
+
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.BulletinFactory;
@@ -24,21 +27,42 @@ import app.exteraless.plugins.PluginsWatchdog;
 public final class CrashReportDialog {
 
     private static boolean shown;
+    private static boolean checked;
+    private static String pendingReport;
+    private static String pendingPluginNotice;
 
     private CrashReportDialog() {
     }
 
     public static void showIfPending(Activity activity) {
-        if (shown || activity == null || activity.isFinishing()) {
+        if (shown || activity == null || activity.isFinishing()) return;
+        if (pendingReport != null || pendingPluginNotice != null) {
+            String report = pendingReport;
+            String notice = pendingPluginNotice;
+            pendingReport = pendingPluginNotice = null;
+            shown = true;
+            show(activity, report, notice);
             return;
         }
-        final String report = CrashLog.take();
+        if (checked) return;
+        checked = true;
         final String pluginNotice = PluginsWatchdog.consumeStartupNotice();
-        if (TextUtils.isEmpty(report) && TextUtils.isEmpty(pluginNotice)) {
-            return;
-        }
-        shown = true;
-        AndroidUtilities.runOnUIThread(() -> show(activity, report, pluginNotice), 400);
+        final WeakReference<Activity> activityRef = new WeakReference<>(activity);
+        Utilities.globalQueue.postRunnable(() -> {
+            final String report = CrashLog.take();
+            if (TextUtils.isEmpty(report) && TextUtils.isEmpty(pluginNotice)) return;
+            AndroidUtilities.runOnUIThread(() -> {
+                if (shown) return;
+                final Activity target = activityRef.get();
+                if (target == null || target.isFinishing()) {
+                    pendingReport = report;
+                    pendingPluginNotice = pluginNotice;
+                    return;
+                }
+                shown = true;
+                show(target, report, pluginNotice);
+            }, 400);
+        });
     }
 
     private static void show(Activity activity, String report, String pluginNotice) {

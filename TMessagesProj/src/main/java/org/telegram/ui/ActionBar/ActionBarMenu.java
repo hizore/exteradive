@@ -701,6 +701,10 @@ public class ActionBarMenu extends LinearLayout {
         this.onLayoutListener = listener;
     }
 
+    boolean isGlassMode() {
+        return glassMode;
+    }
+
     public void setGlassMode(boolean glassMode) {
         this.glassMode = glassMode;
     }

@@ -7,6 +7,7 @@
  */
 
 package org.telegram.ui.ActionBar;
+import org.telegram.ui.Components.SizeNotifierFrameLayout;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.dpf2;
@@ -72,7 +73,6 @@ import org.telegram.ui.Components.EllipsizeSpanAnimator;
 import org.telegram.ui.Components.FireworksEffect;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.SectionsScrollView;
-import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.SnowflakesEffect;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
@@ -185,7 +185,13 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
     private View.OnTouchListener interceptTouchEventListener;
     private final Theme.ResourcesProvider resourcesProvider;
 
-    SizeNotifierFrameLayout contentView;
+    /** Draws the frosted background under the action bar and its action mode. */
+    public interface BlurredBackgroundDrawer {
+        void drawBlurRect(Canvas canvas, float y, Rect rect, Paint scrimPaint);
+    }
+
+    private BlurredBackgroundDrawer blurredBackgroundDrawer;
+    private SizeNotifierFrameLayout legacyBlurContent;
     boolean blurredBackground;
     public Paint blurScrimPaint = new Paint();
     Rect rectTmp = new Rect();
@@ -347,6 +353,9 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
 
     @Override
     public int getMenuRise() {
+        if (openMenuItem != null && openMenuItem.getParent() == actionMode) {
+            return -dp(54);
+        }
         return menuRise;
     }
 
@@ -998,7 +1007,7 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
                 if (blurredBackground && drawBlur && actionModeColor != 0) {
                     rectTmp.set(0, 0, getMeasuredWidth(), getMeasuredHeight());
                     blurScrimPaint.setColor(actionModeColor);
-                    contentView.drawBlurRect(canvas, 0, rectTmp, blurScrimPaint, true);
+                    blurredBackgroundDrawer.drawBlurRect(canvas, 0, rectTmp, blurScrimPaint);
                 }
                 super.dispatchDraw(canvas);
             }
@@ -1009,22 +1018,6 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
                 ActionBar.this.invalidate();
                 if (doOnActionModeFactorChanged != null) {
                     doOnActionModeFactorChanged.run();
-                }
-            }
-
-            @Override
-            protected void onAttachedToWindow() {
-                super.onAttachedToWindow();
-                if (contentView != null) {
-                    contentView.blurBehindViews.add(this);
-                }
-            }
-
-            @Override
-            protected void onDetachedFromWindow() {
-                super.onDetachedFromWindow();
-                if (contentView != null) {
-                    contentView.blurBehindViews.remove(this);
                 }
             }
         };
@@ -1816,11 +1809,18 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
             );
         }
 
+        final int menuWidth = menu == null || menu.getVisibility() != VISIBLE ? 0
+                : (menu.searchFieldVisible() ? menu.getVisibleItemsMeasuredWidth() : menu.getMeasuredWidth());
+        // Glass pulls the trailing menu left of its measured rectangle.
+        final int headerMenuWidth = menuWidth == 0 ? 0 : menuWidth + Math.max(0, (int) Math.ceil(-menu.getTranslationX()));
         int childCount = getChildCount();
         for (int i = 0; i < childCount; i++) {
             View child = getChildAt(i);
             if (child.getVisibility() == GONE || child == titleTextView[0] || child == titleTextView[1] || child == additionalSubTitleOverlayContainer || child == subtitleTextView || child == menu || child == backButtonImageView || child == additionalSubtitleTextView || child == avatarSearchImageView) {
                 continue;
+            }
+            if (child instanceof ChatAvatarContainer chatHeader) {
+                chatHeader.setMeasuredHeaderMenuWidth(headerMenuWidth);
             }
             measureChildWithMargins(child, widthMeasureSpec, 0, MeasureSpec.makeMeasureSpec(getMeasuredHeight(), MeasureSpec.EXACTLY), 0);
         }
@@ -2557,11 +2557,20 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
         return Theme.getColor(key, resourcesProvider);
     }
 
-    public void setDrawBlurBackground(SizeNotifierFrameLayout contentView) {
+    public void setDrawBlurBackground(BlurredBackgroundDrawer drawer) {
+        if (legacyBlurContent != null) {
+            legacyBlurContent.blurBehindViews.remove(this);
+            legacyBlurContent = null;
+        }
         blurredBackground = true;
-        this.contentView = contentView;
-        contentView.blurBehindViews.add(this);
+        blurredBackgroundDrawer = drawer;
         setBackground(null);
+    }
+
+    public void setLegacyDrawBlurBackground(SizeNotifierFrameLayout content) {
+        setDrawBlurBackground((canvas, y, rect, scrim) -> content.drawBlurRect(canvas, y, rect, scrim, true));
+        legacyBlurContent = content;
+        content.blurBehindViews.add(this);
     }
 
     private boolean inProfileHeaderTransition;
@@ -2827,10 +2836,10 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
         if (blurredBackground && actionBarColor != Color.TRANSPARENT) {
             rectTmp.set(0, 0, getMeasuredWidth(), getMeasuredHeight());
             blurScrimPaint.setColor(actionBarColor);
-            if (adaptiveBackground) {
-                contentView.drawBlurRect(canvas, getY(), rectTmp, blurScrimPaint, true, 1.0f - adaptive_backgroundFactor());
+            if (legacyBlurContent != null && adaptiveBackground) {
+                legacyBlurContent.drawBlurRect(canvas, getY(), rectTmp, blurScrimPaint, true, 1f - adaptive_backgroundFactor());
             } else {
-                contentView.drawBlurRect(canvas, getY(), rectTmp, blurScrimPaint, true);
+                blurredBackgroundDrawer.drawBlurRect(canvas, getY(), rectTmp, blurScrimPaint);
             }
         }
 
@@ -3179,10 +3188,10 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
 
     // --- Spring Animation ---
     public void onDrawCrossfadeBackground(Canvas canvas) {
-        if (blurredBackground && actionBarColor != Color.TRANSPARENT) {
+        if (blurredBackground && blurredBackgroundDrawer != null && actionBarColor != Color.TRANSPARENT) {
             rectTmp.set(0, 0, getMeasuredWidth(), getMeasuredHeight());
             blurScrimPaint.setColor(actionBarColor);
-            contentView.drawBlurRect(canvas, getY(), rectTmp, blurScrimPaint, true);
+            blurredBackgroundDrawer.drawBlurRect(canvas, getY(), rectTmp, blurScrimPaint);
         } else {
             Drawable drawable = getBackground();
             if (drawable != null) {

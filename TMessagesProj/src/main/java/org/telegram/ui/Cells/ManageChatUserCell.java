@@ -31,6 +31,7 @@ import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
@@ -187,8 +188,8 @@ public class ManageChatUserCell extends FrameLayout implements Theme.Colorable {
         // exteradive (DiveLite): бейдж и огонёк серии в списке участников.
         // Здесь, а не в update(): update(0) срабатывает только при смене темы,
         // из-за чего при первом рендеринге бейдж не появлялся.
-        if (object instanceof TLRPC.User) {
-            TLRPC.User user = (TLRPC.User) object;
+        if (object instanceof TLGen_User) {
+            TLGen_User user = (TLGen_User) object;
             org.telegram.messenger.DiveGramBadge.Badge dgBadgeObj = org.telegram.messenger.DiveGramBadge.getBadge(user.id);
             org.telegram.messenger.DiveGramStreak.StreakInfo dgStreakInfo = org.telegram.messenger.DiveGramStreak.getStreak(user.id, currentAccount);
             boolean dgStreakVisible = dgStreakInfo != null && dgStreakInfo.days >= org.telegram.messenger.DiveGramStreak.getThreshold();
@@ -234,8 +235,8 @@ public class ManageChatUserCell extends FrameLayout implements Theme.Colorable {
     }
 
     public long getUserId() {
-        if (currentObject instanceof TLRPC.User) {
-            return ((TLRPC.User) currentObject).id;
+        if (currentObject instanceof TLGen_User) {
+            return ((TLGen_User) currentObject).id;
         }
         return 0;
     }
@@ -296,8 +297,8 @@ public class ManageChatUserCell extends FrameLayout implements Theme.Colorable {
         if (currentObject == null) {
             return;
         }
-        if (currentObject instanceof TLRPC.User) {
-            TLRPC.User currentUser = (TLRPC.User) currentObject;
+        if (currentObject instanceof TLGen_User) {
+            TLGen_User currentUser = (TLGen_User) currentObject;
 
             TLRPC.FileLocation photo = null;
             String newName = null;
@@ -418,8 +419,8 @@ public class ManageChatUserCell extends FrameLayout implements Theme.Colorable {
             }
             lastAvatar = photo;
             avatarImageView.setForUserOrChat(currentUser, avatarDrawable);
-        } else if (currentObject instanceof TLRPC.Chat) {
-            TLRPC.Chat currentChat = (TLRPC.Chat) currentObject;
+        } else if (currentObject instanceof TLGen_Chat) {
+            TLGen_Chat currentChat = (TLGen_Chat) currentObject;
 
             TLRPC.FileLocation photo = null;
             String newName = null;

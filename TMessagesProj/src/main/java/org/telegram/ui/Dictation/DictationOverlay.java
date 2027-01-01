@@ -644,7 +644,7 @@ public class DictationOverlay extends FrameLayout {
             invalidate();
             if (hit(ev.getX(), ev.getY()) == p) {
                 try {
-                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                    tw.nekomimi.nekogram.utils.AndroidUtil.hapticTap(this, HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
                 } catch (Exception ignore) {}
                 if (p == 0) delegate.onIslandMain();
                 else if (p == 1) delegate.onIslandMenu(anchorView);

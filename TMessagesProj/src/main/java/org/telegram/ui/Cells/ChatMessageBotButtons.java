@@ -30,11 +30,12 @@ import org.telegram.messenger.Utilities;
 import org.telegram.messenger.utils.tlutils.TLKeyboardHelper;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_keyboard;
+import org.telegram.ui.ActionBar.ServiceType;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
+import org.telegram.ui.Components.AnimatedEmojiSpan;
 import org.telegram.ui.Components.ColoredImageSpan;
-import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.Text;
 import org.telegram.ui.LinkManager;
 import org.telegram.ui.Stars.StarsIntroActivity;
@@ -43,6 +44,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 
 class ChatMessageBotButtons {
+
+    private static final int COMPACT_KEYBOARD_BOTTOM = 4;
 
     private final ChatMessageCell cell;
 
@@ -54,8 +57,30 @@ class ChatMessageBotButtons {
 
     private Paint buttonPaint;
 
+    private static final PorterDuffColorFilter WHITE_FILTER = new PorterDuffColorFilter(0xFFFFFFFF, PorterDuff.Mode.SRC_IN);
+    private final AnimatedEmojiSpan.InvalidateHolder invalidateHolder;
+
     ChatMessageBotButtons(ChatMessageCell cell) {
         this.cell = cell;
+        this.invalidateHolder = cell::invalidateOutbounds;
+    }
+
+    void attachButtons(ArrayList<BotButton> botButtons) {
+        for (int i = 0; i < botButtons.size(); ++i) {
+            final BotButton button = botButtons.get(i);
+            if (button.animatedEmojiDrawable != null) {
+                button.animatedEmojiDrawable.addView(invalidateHolder);
+            }
+        }
+    }
+
+    void detachButtons(ArrayList<BotButton> botButtons) {
+        for (int i = 0; i < botButtons.size(); ++i) {
+            final BotButton button = botButtons.get(i);
+            if (button.animatedEmojiDrawable != null) {
+                button.animatedEmojiDrawable.removeView(invalidateHolder);
+            }
+        }
     }
 
     void layoutButtons(MessageObject messageObject, BotInlineKeyboard.Source inlineButtons, int separatorHeight, boolean drawAvatar) {
@@ -74,6 +99,11 @@ class ChatMessageBotButtons {
             separators = 0;
         }
         cell.substractBackgroundHeight = cell.keyboardHeight = dp(44 + 4) * rows + dp(1) + separatorHeight * separators;
+        if (cell.isCompactLayout()) {
+            // Plain: no bubble edge closes the keyboard, so it keeps the air a text message leaves below itself
+            cell.keyboardHeight += dp(COMPACT_KEYBOARD_BOTTOM);
+            cell.substractBackgroundHeight = cell.keyboardHeight;
+        }
         cell.widthForButtons = cell.backgroundWidth - dp(cell.mediaBackground ? 0 : 9);
         boolean fullWidth = false;
         if (!messageObject.isWideChannelPost() && messageObject.wantedBotKeyboardWidth > cell.widthForButtons) {
@@ -103,6 +133,7 @@ class ChatMessageBotButtons {
             oldByPosition = null;
         }
         buttonsByData.clear();
+        buttonsByPosition.clear();
         if (inlineButtons != null) {
             int separatorsHeight = 0;
             for (int row = 0; row < rows; row++) {
@@ -128,11 +159,13 @@ class ChatMessageBotButtons {
                     final int iconRes = inlineButton.getIconRes();
                     if (emojiId != 0) {
                         botButton.animatedEmojiDrawable = new AnimatedEmojiDrawable(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, cell.currentAccount, emojiId);
-                        botButton.animatedEmojiDrawable.addView(cell::invalidateOutbounds);
-                        botButton.animatedEmojiDrawable.setColorFilter(new PorterDuffColorFilter(0xFFFFFFFF, PorterDuff.Mode.SRC_IN));
+                        botButton.animatedEmojiDrawable.setColorFilter(WHITE_FILTER);
+                        if (cell.isCellAttachedToWindow()) {
+                            botButton.animatedEmojiDrawable.addView(invalidateHolder);
+                        }
                     } else if (iconRes != 0) {
-                        botButton.iconDrawable = cell.getResources().getDrawable(iconRes);
-                        botButton.iconDrawable.setColorFilter(new PorterDuffColorFilter(0xFFFFFFFF, PorterDuff.Mode.SRC_IN));
+                        botButton.iconDrawable = cell.getResources().getDrawable(iconRes).mutate();
+                        botButton.iconDrawable.setColorFilter(WHITE_FILTER);
                     }
 
                     String key = botButton.button != null ? Utilities.bytesToHex(botButton.button.getData()) : "";
@@ -340,9 +373,6 @@ class ChatMessageBotButtons {
     }
 
     void drawButtons(Canvas canvas, ArrayList<BotButton> botButtons, int alpha) {
-        if (SizeNotifierFrameLayout.drawingBlur) {
-            return;
-        }
         final int widthForButtons = cell.getWidthForButtons();
         int addX;
         if (cell.currentMessageObject != null && cell.currentMessageObject.isOutOwner()) {
@@ -388,14 +418,11 @@ class ChatMessageBotButtons {
                 final int separatorsCount = Math.round((totalWidth - blockWidth) / dp(8.66f));
                 final float partWidth = (totalWidth - blockWidth) / separatorsCount;
 
-                cell.applyServiceShaderMatrix();
+                cell.setServicePosition();
                 final float br = dp(1);
                 for (int n = 0; n < separatorsCount + 1; n++) {
                     cell.rect.set(x1 + partWidth * n, y, x1 + partWidth * n + blockWidth, y + button.height);
-                    canvas.drawRoundRect(cell.rect, br, br, cell.getThemedPaint(Theme.key_paint_chatActionBackground));
-                    if (cell.hasGradientService()) {
-                        canvas.drawRoundRect(cell.rect, br, br, Theme.chat_actionBackgroundGradientDarkenPaint);
-                    }
+                    canvas.drawRoundRect(cell.rect, br, br, cell.getServicePaint(ServiceType.ACTION, 1f));
                 }
 
                 continue;
@@ -407,7 +434,7 @@ class ChatMessageBotButtons {
                 button.x * widthForButtons + addX + button.width * widthForButtons,
                 y + button.height
             );
-            cell.applyServiceShaderMatrix();
+            cell.setServicePosition();
 
             final TL_keyboard.TL_inlineButtonTypeUrl buttonTypeUrl = TLKeyboardHelper.getType(button.button, TL_keyboard.TL_inlineButtonTypeUrl.class);
             boolean drawProgress = cell.drawButtonProgress(button.button);
@@ -419,7 +446,7 @@ class ChatMessageBotButtons {
                 }
             }
 
-            if (button.draw(canvas, cell.rect, drawProgress, cell.hasInvoicePreview && cell.hasInvoicePrice, cell.isCompactLayout(), cell.resourcesProvider)) {
+            if (button.draw(canvas, cell.rect, drawProgress, cell.hasInvoicePreview && cell.hasInvoicePrice, cell.isCompactLayout(), cell.resourcesProvider, cell.getServiceFill())) {
                 invalidate = true;
             }
         }

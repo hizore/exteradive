@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="EditAndForward">Изменить и переслать</string>
+    <string name="OEGeneralDeleteAccount">Удалить аккаунт</string>
+    <string name="IconPacksBuiltInHeader">Встроенные наборы иконок</string>
+    <string name="RoundVideoGeneralInfo">Разрешение камеры, частота кадров и битрейт влияют на качество и размер кружков.</string>
+</resources>

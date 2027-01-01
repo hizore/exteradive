@@ -7,6 +7,7 @@
  */
 
 package org.telegram.ui;
+import org.telegram.tlgen.*;
 
 import static org.telegram.messenger.LocaleController.getString;
 
@@ -509,7 +510,7 @@ public class PrivacyUsersActivity extends BaseFragment implements NotificationCe
                     }
                     userCell.setTag(uid);
                     if (uid > 0) {
-                        TLRPC.User user = getMessagesController().getUser(uid);
+                        TLGen_User user = getMessagesController().getUser(uid);
                         if (user != null) {
                             String number;
                             if (user.bot) {
@@ -522,7 +523,7 @@ public class PrivacyUsersActivity extends BaseFragment implements NotificationCe
                             userCell.setData(user, null, number, position != usersEndRow - 1);
                         }
                     } else {
-                        TLRPC.Chat chat = getMessagesController().getChat(-uid);
+                        TLGen_Chat chat = getMessagesController().getChat(-uid);
                         if (chat != null) {
                             String subtitle;
                             if (chat.participants_count != 0) {

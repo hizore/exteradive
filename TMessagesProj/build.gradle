@@ -9,6 +9,7 @@ plugins {
     id 'com.chaquo.python'
     id 'com.google.gms.google-services'
     id 'org.telegram.build-plugin'
+    id 'org.telegram.tl-methods'
     id 'org.telegram.build-app-plugin'
     id 'idea'
 }
@@ -17,6 +18,9 @@ idea {
     module {
         excludeDirs += [
             file('jni/third_party'),
+            file('jni/twidget/twidget'),
+            file('jni/twidget/widget-sandbox'),
+            file('jni/twidget/nova-safe'),
             file('jni/td'),
             file('jni/tgcalls'),
             file('jni/tlottie'),
@@ -29,7 +33,7 @@ def buildTimestamp = System.getenv('BUILD_TIMESTAMP') ?: '0'
 def commitId = System.getenv('COMMIT_ID')
 def shortCommit = commitId?.take(7) ?: ''
 def verName = "${APP_VERSION_NAME}${shortCommit ? "-${shortCommit}" : ''}"
-def verCode = 1301
+def verCode = 1309
 
 def officialVer = APP_VERSION_NAME
 def officialCode = APP_VERSION_CODE
@@ -236,10 +240,11 @@ android {
 
     sourceSets.main.jniLibs.srcDirs = ['./jni/']
     if (!widgetEngineEnabled) {
+        sourceSets.main.java.srcDir "src/widgetDisabled/java"
         // Internal widget test hooks aren't part of the fork's widget-disabled build.
         sourceSets.main.java.exclude 'org/telegram/ui/WidgetConformanceActivity.java',
-                'org/telegram/utils/twidget/WidgetConformanceRunner.java',
-                'org/telegram/utils/twidget/WidgetProfileDebug.java'
+                'org/telegram/utils/twidget/WidgetConformanceRunner.java'
+        sourceSets.main.java.exclude { it.file == file('src/main/java/org/telegram/utils/twidget/WidgetProfileDebug.java') }
     }
 
     namespace = 'org.telegram.messenger'
@@ -378,7 +383,7 @@ dependencies {
     implementation 'androidx.exifinterface:exifinterface:1.4.2'
     implementation 'androidx.dynamicanimation:dynamicanimation:1.0.0'
     implementation 'androidx.mediarouter:mediarouter:1.8.1'
-    implementation 'com.google.zxing:core:3.5.4'
+    implementation 'com.google.zxing:core:3.6.0'
     implementation 'com.neovisionaries:nv-websocket-client:2.14'
     implementation 'com.caverock:androidsvg-aar:1.4'
     implementation 'androidx.sharetarget:sharetarget:1.2.0'
@@ -481,6 +486,8 @@ dependencies {
     api "androidx.media3:media3-exoplayer-hls:$media3Version"
     api "androidx.media3:media3-decoder-ffmpeg:$media3Version"
     api "androidx.media3:media3-session:$media3Version"
+    api "androidx.media3:media3-effect:$media3Version"
+    api "androidx.media3:media3-transformer:$media3Version"
     api project(':TMessagesProj_Modules:jlatexmath')
     api project(':TMessagesProj_Modules:webrtc')
 
@@ -488,3 +495,17 @@ dependencies {
     // Nothing Glyph SDK (Glyph Interface + Glyph Matrix), локальный AAR
     implementation files('libs/glyph-matrix-sdk-2.0.aar')
 }
+
+// Единый шрифт для интерфейса, Canvas и библиотек, включённых в APK.
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.instrumentation.transformClassesWith(
+            org.telegram.plugin.CustomFontVisitorFactory,
+            com.android.build.api.instrumentation.InstrumentationScope.ALL
+        ) { }
+        variant.instrumentation.setAsmFramesComputationMode(
+            com.android.build.api.instrumentation.FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS
+        )
+    }
+}
+

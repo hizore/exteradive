@@ -11,6 +11,8 @@
 
 package org.telegram.messenger;
 
+import org.telegram.tlgen.*;
+
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
@@ -303,7 +305,7 @@ public class DiveGramStreak implements NotificationCenter.NotificationCenterDele
     private static void backfillStep(final long dialogId, final int account, final HashSet<Long> myDays,
                                      final HashSet<Long> theirDays, final long today, final int fromId, final int page) {
         final MessagesController messagesController = AccountInstance.getInstance(account).getMessagesController();
-        TLRPC.InputPeer peer;
+        TLGen_InputPeer peer;
         try {
             peer = messagesController.getInputPeer(dialogId);
         } catch (Exception e) {
@@ -314,16 +316,16 @@ public class DiveGramStreak implements NotificationCenter.NotificationCenterDele
             finishBackfill(dialogId, account, myDays, theirDays, today, false, false);
             return;
         }
-        TLRPC.TL_messages_getHistory req = new TLRPC.TL_messages_getHistory();
+        TLMethod_messages_getHistory req = new TLMethod_messages_getHistory();
         req.peer = peer;
         req.offset_id = fromId;
         req.limit = BACKFILL_PAGE;
         messagesController.getConnectionsManager().sendRequest(req, (response, error) -> {
-            if (!(response instanceof TLRPC.messages_Messages)) {
+            if (!(response instanceof TLGen_messages_Messages)) {
                 finishBackfill(dialogId, account, myDays, theirDays, today, false, false);
                 return;
             }
-            TLRPC.messages_Messages res = (TLRPC.messages_Messages) response;
+            TLGen_messages_Messages res = (TLGen_messages_Messages) response;
             int oldest = Integer.MAX_VALUE;
             boolean received = false;
             for (int a = 0; a < res.messages.size(); a++) {

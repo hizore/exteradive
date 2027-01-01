@@ -17,6 +17,7 @@ import com.google.zxing.qrcode.QRCodeWriter;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.FileLog;
+import org.telegram.utils.json.SafeJson;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
@@ -119,58 +120,59 @@ public class PkPassParser {
     }
 
     private void readArchive(InputStream raw) throws IOException, PkPassException {
-        ZipInputStream zip = new ZipInputStream(raw);
-        HashSet<String> names = new HashSet<>();
-        byte[] buffer = new byte[16 * 1024];
-        long inflated = 0;
-        int count = 0;
-        ZipEntry entry;
-        while ((entry = zip.getNextEntry()) != null) {
-            if (++count > MAX_ENTRIES) {
-                throw new PkPassException("too many entries");
-            }
-            final String name = entry.getName();
-            if (!names.add(name)) {
-                throw new PkPassException("duplicate entry");
-            }
-            int limit = 0;
-            if (!entry.isDirectory()) {
-                if ("pass.json".equals(name)) {
-                    limit = MAX_PASS_JSON;
-                } else if ("manifest.json".equals(name)) {
-                    limit = MAX_MANIFEST;
-                } else {
-                    Matcher m = IMAGE_NAME.matcher(name);
-                    if (m.matches()) {
-                        if (isWantedLproj(m.group(1))) {
-                            limit = MAX_IMAGE;
-                        }
+        try (ZipInputStream zip = new ZipInputStream(raw)) {
+            HashSet<String> names = new HashSet<>();
+            byte[] buffer = new byte[16 * 1024];
+            long inflated = 0;
+            int count = 0;
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                if (++count > MAX_ENTRIES) {
+                    throw new PkPassException("too many entries");
+                }
+                final String name = entry.getName();
+                if (!names.add(name)) {
+                    throw new PkPassException("duplicate entry");
+                }
+                int limit = 0;
+                if (!entry.isDirectory()) {
+                    if ("pass.json".equals(name)) {
+                        limit = MAX_PASS_JSON;
+                    } else if ("manifest.json".equals(name)) {
+                        limit = MAX_MANIFEST;
                     } else {
-                        m = STRINGS_NAME.matcher(name);
-                        if (m.matches() && isWantedLproj(m.group(1))) {
-                            limit = MAX_STRINGS;
+                        Matcher m = IMAGE_NAME.matcher(name);
+                        if (m.matches()) {
+                            if (isWantedLproj(m.group(1))) {
+                                limit = MAX_IMAGE;
+                            }
+                        } else {
+                            m = STRINGS_NAME.matcher(name);
+                            if (m.matches() && isWantedLproj(m.group(1))) {
+                                limit = MAX_STRINGS;
+                            }
                         }
                     }
                 }
-            }
-            ByteArrayOutputStream out = limit > 0 ? new ByteArrayOutputStream() : null;
-            int entrySize = 0;
-            int read;
-            while ((read = zip.read(buffer)) > 0) {
-                inflated += read;
-                if (inflated > MAX_INFLATED_TOTAL) {
-                    throw new PkPassException("inflated size limit");
+                ByteArrayOutputStream out = limit > 0 ? new ByteArrayOutputStream() : null;
+                int entrySize = 0;
+                int read;
+                while ((read = zip.read(buffer)) > 0) {
+                    inflated += read;
+                    if (inflated > MAX_INFLATED_TOTAL) {
+                        throw new PkPassException("inflated size limit");
+                    }
+                    if (out != null) {
+                        entrySize += read;
+                        if (entrySize > limit) {
+                            throw new PkPassException("entry too large: " + name);
+                        }
+                        out.write(buffer, 0, read);
+                    }
                 }
                 if (out != null) {
-                    entrySize += read;
-                    if (entrySize > limit) {
-                        throw new PkPassException("entry too large: " + name);
-                    }
-                    out.write(buffer, 0, read);
+                    files.put(name, out.toByteArray());
                 }
-            }
-            if (out != null) {
-                files.put(name, out.toByteArray());
             }
         }
     }
@@ -214,31 +216,13 @@ public class PkPassParser {
 
     // region json
 
-    /** org.json is recursive: reject deep nesting before parsing instead of overflowing the stack */
     private static JSONObject parseJson(byte[] bytes) throws Exception {
         String s = new String(bytes, StandardCharsets.UTF_8);
         if (s.length() > 0 && s.charAt(0) == '\uFEFF') {
             s = s.substring(1);
         }
-        int depth = 0;
-        boolean inString = false;
-        for (int i = 0, n = s.length(); i < n; i++) {
-            char c = s.charAt(i);
-            if (inString) {
-                if (c == '\\') {
-                    i++;
-                } else if (c == '"') {
-                    inString = false;
-                }
-            } else if (c == '"') {
-                inString = true;
-            } else if (c == '{' || c == '[') {
-                if (++depth > MAX_JSON_DEPTH) {
-                    throw new PkPassException("json too deep");
-                }
-            } else if (c == '}' || c == ']') {
-                depth--;
-            }
+        if (SafeJson.nestsDeeper(s, MAX_JSON_DEPTH)) {
+            throw new PkPassException("json too deep");
         }
         return new JSONObject(s);
     }

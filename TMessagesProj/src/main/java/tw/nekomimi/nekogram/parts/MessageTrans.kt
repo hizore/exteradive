@@ -1,11 +1,14 @@
 package tw.nekomimi.nekogram.parts
 
+import org.telegram.tlgen.*
+
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
@@ -48,7 +51,7 @@ object RichMessageTransHelper {
             return size > MAX_CACHE_SIZE
         }
     }
-    private val messageCache = WeakHashMap<TL_iv.RichMessage, MutableMap<CacheKey, String>>()
+    private val messageCache = WeakHashMap<TLGen_RichMessage, MutableMap<CacheKey, String>>()
 
     @JvmStatic
     fun isTranslated(messageObject: MessageObject?): Boolean {
@@ -75,14 +78,14 @@ object RichMessageTransHelper {
         return getCachedTranslation(richMessage, language, text)
     }
 
-    fun getCachedTranslation(richMessage: TL_iv.RichMessage?, language: String, text: String): String? {
+    fun getCachedTranslation(richMessage: TLGen_RichMessage?, language: String, text: String): String? {
         synchronized(cache) {
             val key = CacheKey(normalizeLanguage(language), text)
             return richMessage?.let { messageCache[it]?.get(key) } ?: cache[key]
         }
     }
 
-    fun putCachedTranslation(richMessage: TL_iv.RichMessage?, language: String, text: String, translated: String) {
+    fun putCachedTranslation(richMessage: TLGen_RichMessage?, language: String, text: String, translated: String) {
         synchronized(cache) {
             val key = CacheKey(normalizeLanguage(language), text)
             cache[key] = translated
@@ -92,7 +95,7 @@ object RichMessageTransHelper {
         }
     }
 
-    fun hasFullCache(richMessage: TL_iv.RichMessage?, language: String): Boolean {
+    fun hasFullCache(richMessage: TLGen_RichMessage?, language: String): Boolean {
         if (richMessage == null) return false
         val texts = collectPlainTexts(richMessage)
         if (texts.isEmpty()) return false
@@ -114,7 +117,7 @@ object RichMessageTransHelper {
     }
 
     @JvmStatic
-    fun collectPlainTexts(richMessage: TL_iv.RichMessage?): LinkedHashSet<String> {
+    fun collectPlainTexts(richMessage: TLGen_RichMessage?): LinkedHashSet<String> {
         val texts = LinkedHashSet<String>()
         richMessage?.blocks?.forEach { collectBlock(it, texts) }
         return texts
@@ -124,7 +127,7 @@ object RichMessageTransHelper {
         return language.orEmpty().lowercase()
     }
 
-    private fun collectCaption(caption: TL_iv.PageCaption?, out: MutableSet<String>) {
+    private fun collectCaption(caption: TLGen_PageCaption?, out: MutableSet<String>) {
         collectRichText(caption?.text, out)
         collectRichText(caption?.credit, out)
     }
@@ -133,6 +136,10 @@ object RichMessageTransHelper {
         if (block == null) return
         when (block) {
             is TL_iv.pageBlockPreformatted -> return
+            is TL_iv.pageBlockGroup -> {
+                block.blocks.forEach { collectBlock(it, out) }
+                return
+            }
             is TL_iv.pageBlockBlockquote -> {
                 collectRichText(block.text, out)
                 return
@@ -148,8 +155,8 @@ object RichMessageTransHelper {
             is TL_iv.pageBlockAuthorDate -> collectRichText(block.author, out)
             is TL_iv.pageBlockList -> block.items.forEach { item ->
                 when (item) {
-                    is TL_iv.TL_pageListItemText -> collectRichText(item.text, out)
-                    is TL_iv.TL_pageListItemBlocks -> item.blocks.forEach { collectBlock(it, out) }
+                    is TLGen_PageListItem_pageListItemText -> collectRichText(item.text, out)
+                    is TLGen_PageListItem_pageListItemBlocks -> item.blocks.forEach { collectBlock(it, out) }
                 }
             }
             is TL_iv.pageBlockPullquote -> collectRichText(block.caption, out)
@@ -176,8 +183,8 @@ object RichMessageTransHelper {
             }
             is TL_iv.pageBlockOrderedList -> block.items.forEach { item ->
                 when (item) {
-                    is TL_iv.TL_pageListOrderedItemText -> collectRichText(item.text, out)
-                    is TL_iv.TL_pageListOrderedItemBlocks -> item.blocks.forEach { collectBlock(it, out) }
+                    is TLGen_PageListOrderedItem_pageListOrderedItemText -> collectRichText(item.text, out)
+                    is TLGen_PageListOrderedItem_pageListOrderedItemBlocks -> item.blocks.forEach { collectBlock(it, out) }
                 }
             }
             is TL_iv.pageBlockDetails -> {
@@ -278,6 +285,9 @@ fun ChatActivity.translateMessages(
 
     // Perform translations concurrently
     val dispatcher = Dispatchers.IO.limitedParallelism(5)
+    val contextMessages: List<MessageObject>? = if (shouldUseLlmContext(provider)) {
+        chatAdapter?.messages?.let { ArrayList(it) }
+    } else null
 
     AppScope.io.launch {
         supervisorScope {
@@ -290,7 +300,8 @@ fun ChatActivity.translateMessages(
                         targetLocale,
                         targetLanguage,
                         translatorMode,
-                        canReuseCache
+                        canReuseCache,
+                        contextMessages
                     )
                 }
             }.joinAll()
@@ -305,13 +316,14 @@ private suspend fun ChatActivity.translateSingleMessage(
     targetLanguage: String,
     translatorMode: Int,
     canReuseCache: Boolean,
+    contextMessages: List<MessageObject>?,
 ) {
     val needsSummary = msg.needsSummaryTranslation(canReuseCache, targetLanguage)
     val needsOriginal = msg.needsOriginalTranslation(canReuseCache, targetLanguage)
 
     val shouldUseContext = shouldUseLlmContext(provider)
     val llmContext = if (shouldUseContext) {
-        buildLlmContext(this@translateSingleMessage, msg)
+        runCatching { buildLlmContext(this@translateSingleMessage, msg, contextMessages) }.getOrNull()
     } else null
 
     // Translate summary if needed
@@ -702,16 +714,18 @@ private fun handleTranslationError(
     controller: TranslateController,
     retryAction: () -> Unit
 ) {
-    controller.removeAsTranslatingItem(messageObject)
-    controller.removeAsManualTranslate(messageObject)
+    AndroidUtilities.runOnUIThread {
+        controller.removeAsTranslatingItem(messageObject)
+        runCatching { controller.removeAsManualTranslate(messageObject) }
 
-    if (parentActivity != null) {
-        AlertUtil.showTransFailedDialog(
-            parentActivity,
-            throwable is UnsupportedOperationException,
-            throwable.message ?: throwable.javaClass.simpleName
-        ) {
-            retryAction()
+        if (parentActivity != null && throwable !is CancellationException) {
+            AlertUtil.showTransFailedDialog(
+                parentActivity,
+                throwable is UnsupportedOperationException,
+                throwable.message ?: throwable.javaClass.simpleName
+            ) {
+                retryAction()
+            }
         }
     }
 }
@@ -738,7 +752,7 @@ private fun extractLlmContextText(message: MessageObject): String? {
     return text
 }
 
-private fun buildLlmContext(chatActivity: ChatActivity, message: MessageObject): String? {
+private fun buildLlmContext(chatActivity: ChatActivity, message: MessageObject, contextMessages: List<MessageObject>?): String? {
     val maxMessages = LLMTranslator.getContextMessageLimit()
     if (maxMessages <= 0) return null
 
@@ -770,7 +784,7 @@ private fun buildLlmContext(chatActivity: ChatActivity, message: MessageObject):
     val contextTexts = ArrayList<String>()
     val currentChat = chatActivity.currentChat
     if (currentChat == null || !ChatObject.isChannelAndNotMegaGroup(currentChat)) {
-        val messages = chatActivity.chatAdapter?.messages
+        val messages = contextMessages
         if (messages != null) {
             val index = messages.indexOf(message).takeIf { it >= 0 }
                 ?: messages.indexOfFirst { it.dialogId == message.dialogId && it.id == message.id }

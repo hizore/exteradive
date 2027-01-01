@@ -1,5 +1,7 @@
 package tw.nekomimi.nekogram.helpers;
 
+import org.telegram.tlgen.*;
+
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_iv;
 import org.telegram.tgnet.tl.TL_keyboard;
@@ -12,8 +14,8 @@ import app.exteraless.chats.LinkedCustomEmoji;
 
 /** Rich representation of the same source heading used by an attributed copy. */
 final class ForwardRichSource {
-    final TL_iv.RichMessage message = new TL_iv.RichMessage();
-    final ArrayList<TLRPC.InputUser> users = new ArrayList<>(1);
+    final TLGen_RichMessage message = new TLGen_RichMessage();
+    final ArrayList<TLGen_InputUser> users = new ArrayList<>(1);
 
     static ForwardRichSource create(TLRPC.TL_textWithEntities source, String label, boolean premium, boolean encrypted, long selfId) {
         if (!premium || encrypted) return null;
@@ -25,7 +27,7 @@ final class ForwardRichSource {
     private ForwardRichSource(TLRPC.TL_textWithEntities source, int nameStart, long selfId) {
         TL_iv.textButton button = new TL_iv.textButton();
         button.text = plain(source.text.substring(nameStart));
-        button.style = new TL_keyboard.RichButtonStyle();
+        button.style = new TLGen_RichButtonStyle();
         button.type = new TL_keyboard.TL_inlineButtonTypeDisabled();
 
         // Only attach the target the normal heading exposes. A hidden author has no target.
@@ -36,8 +38,8 @@ final class ForwardRichSource {
                 url.url = link.url;
                 button.type = url;
             } else if (link instanceof TLRPC.TL_inputMessageEntityMentionName) {
-                TLRPC.InputUser user = ((TLRPC.TL_inputMessageEntityMentionName) link).user_id;
-                long id = user == null ? 0 : user instanceof TLRPC.TL_inputUserSelf ? selfId : user.user_id;
+                TLGen_InputUser user = ((TLRPC.TL_inputMessageEntityMentionName) link).user_id;
+                long id = user == null ? 0 : user instanceof TLGen_InputUser_inputUserSelf ? selfId : user.user_id;
                 if (id > 0) {
                     TL_keyboard.TL_inlineButtonTypeUserProfile profile = new TL_keyboard.TL_inlineButtonTypeUserProfile();
                     profile.user_id = id;
@@ -104,7 +106,7 @@ final class ForwardRichSource {
         return offset > 0 && offset < text.length() && Character.isSurrogatePair(text.charAt(offset - 1), text.charAt(offset));
     }
 
-    static ForwardSourceLink tapTarget(TL_iv.RichMessage message, TL_keyboard.KeyboardButtonProto button, String localLabel) {
+    static ForwardSourceLink tapTarget(TLGen_RichMessage message, TL_keyboard.KeyboardButtonProto button, String localLabel) {
         if (!(button instanceof TL_iv.textButton) || message == null || message.blocks.isEmpty() || message.blocks.size() > 2) return null;
         if (message.blocks.size() == 2) {
             // Allow source buttons in already sent Rich copies, including 1300's photo/video blocks.

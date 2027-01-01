@@ -241,16 +241,31 @@ class FolderPagesTest {
 """.replace("METHODS", methods.replace("DialogsActivity.this", "this")))
 
 
-def test_only_fork_feed_is_available():
-    main_tabs = (JAVA / "ui/MainTabsActivity.java").read_text(encoding="utf-8")
-    assert "import app.exteraless.feed.ui.FeedActivity;" in main_tabs
+def test_feed_tab_selects_local_or_official_feed(tmp_path):
     create = members("ui/MainTabsActivity.java", "protected BaseFragment createBaseFragmentAt(")
-    assert "isFeedTabEnabled()" in create and "new FeedActivity(args)" in create
+    assert "new FeedActivity(args)" in create and "new NewsActivity()" in create
     assert "new ContactsActivity(args)" in create and "new CallLogActivity(args)" in create
-    assert "INDEX_NEWS" not in main_tabs and "NewsActivity" not in main_tabs
-    assert not (JAVA / "ui/NewsActivity.java").exists()
-    allowed = members("messenger/MessagesController.java", "public boolean newsFeedAllowed(")
-    assert allowed.split("{", 1)[1].split("}", 1)[0].strip() == "return false;"
+    policy = members("ui/MainTabsActivity.java", "private boolean isOfficialNewsTabEnabled(", "private boolean isLocalFeedTabEnabled(", "private boolean isFeedTabEnabled(")
+    run_java(tmp_path, "FeedChoiceTest", """
+class FeedChoiceTest {
+    static class AppearanceConfig { static boolean shown; static boolean showFeedTab() { return shown; } }
+    static class Controller { boolean allowed; boolean newsFeedAllowed() { return allowed; } }
+    final Controller controller = new Controller();
+    Controller getMessagesController() { return controller; }
+    POLICY
+    public static void main(String[] args) {
+        var test = new FeedChoiceTest();
+        for (boolean shown : new boolean[]{false, true}) for (boolean allowed : new boolean[]{false, true}) {
+            AppearanceConfig.shown = shown;
+            test.controller.allowed = allowed;
+            assert test.isFeedTabEnabled() == shown;
+            assert test.isOfficialNewsTabEnabled() == (shown && allowed);
+            assert test.isLocalFeedTabEnabled() == (shown && !allowed);
+            assert !(test.isOfficialNewsTabEnabled() && test.isLocalFeedTabEnabled());
+        }
+    }
+}
+""".replace("POLICY", policy))
 
 
 def test_profile_media_grid_keeps_its_gesture_at_the_edge(tmp_path):

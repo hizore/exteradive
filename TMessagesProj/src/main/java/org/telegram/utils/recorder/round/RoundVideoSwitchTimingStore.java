@@ -35,6 +35,9 @@ final class RoundVideoSwitchTimingStore {
             @NonNull RoundVideoSession.CameraFacing to
     ) {
         ensureLoaded();
+        if (from == to) {
+            return sameFacingAverageMs(from);
+        }
         int direction = direction(from, to);
         return average(direction);
     }
@@ -45,6 +48,11 @@ final class RoundVideoSwitchTimingStore {
             int durationMs
     ) {
         ensureLoaded();
+        if (from == to) {
+            // a lens change or a reopen after an error waits like any other switch, but it is not a
+            // front<->back flip: estimate it without polluting the direction samples
+            return sameFacingAverageMs(from);
+        }
         int direction = direction(from, to);
         int value = clamp(durationMs, MIN_SAMPLE_MS, MAX_SAMPLE_MS);
         samples[direction][nextIndices[direction]] = value;
@@ -116,9 +124,26 @@ final class RoundVideoSwitchTimingStore {
             @NonNull RoundVideoSession.CameraFacing to
     ) {
         if (from == to) {
-            throw new IllegalArgumentException("Camera switch direction must change");
+            // same-facing switches never need a bucket: the callers answer them from
+            // sameFacingAverageMs, and a lens change may legally keep the facing
+            return from == RoundVideoSession.CameraFacing.BACK ? BACK_TO_FRONT : FRONT_TO_BACK;
         }
         return from == RoundVideoSession.CameraFacing.BACK ? BACK_TO_FRONT : FRONT_TO_BACK;
+    }
+
+    /** A rear lens change or a reopen keeps the facing: estimate its wait from both directions. */
+    private static int sameFacingAverageMs(@NonNull RoundVideoSession.CameraFacing facing) {
+        int count = counts[BACK_TO_FRONT] + counts[FRONT_TO_BACK];
+        if (count == 0) {
+            return facing == RoundVideoSession.CameraFacing.BACK
+                    ? DEFAULT_BACK_TO_FRONT_MS
+                    : DEFAULT_FRONT_TO_BACK_MS;
+        }
+        int sum = 0;
+        for (int direction = 0; direction < KEYS.length; direction++) {
+            sum += average(direction) * counts[direction];
+        }
+        return Math.round(sum / (float) count);
     }
 
     private static SharedPreferences preferences() {

@@ -1,5 +1,7 @@
 package app.exteraless.nowplaying;
 
+import org.telegram.tlgen.*;
+
 import android.graphics.Bitmap;
 import android.os.SystemClock;
 import android.text.TextUtils;
@@ -92,7 +94,7 @@ public final class ProfileMusicStamp implements NotificationCenter.NotificationC
     }
 
     private void start() {
-        TLRPC.UserFull full = MessagesController.getInstance(account).getUserFull(selfId);
+        TLGen_UserFull full = MessagesController.getInstance(account).getUserFull(selfId);
         debug("start nick=" + nick + ", userFull=" + (full != null) + ", music="
                 + (full != null && full.saved_music != null ? full.saved_music.id : "none"));
         if (full == null || full.saved_music == null) {
@@ -300,15 +302,15 @@ public final class ProfileMusicStamp implements NotificationCenter.NotificationC
     }
 
     private void fetchSent(int messageId) {
-        TLRPC.TL_messages_getMessages req = new TLRPC.TL_messages_getMessages();
-        req.id.add(messageId);
+        TLMethod_messages_getMessages req = new TLMethod_messages_getMessages();
+        req.id.add(org.telegram.messenger.utils.tlutils.TLInputMessageHelper.of(messageId));
         ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (finished) {
                 return;
             }
             TLRPC.Document document = null;
-            if (response instanceof TLRPC.messages_Messages) {
-                TLRPC.messages_Messages res = (TLRPC.messages_Messages) response;
+            if (response instanceof TLGen_messages_Messages) {
+                TLGen_messages_Messages res = (TLGen_messages_Messages) response;
                 for (int a = 0; a < res.messages.size(); a++) {
                     TLRPC.Message message = res.messages.get(a);
                     if (message.id == messageId && message.media != null) {
@@ -351,7 +353,7 @@ public final class ProfileMusicStamp implements NotificationCenter.NotificationC
     }
 
     private void saveMusic(TLRPC.Document document) {
-        TLRPC.TL_account_saveMusic req = new TLRPC.TL_account_saveMusic();
+        TLMethod_account_saveMusic req = new TLMethod_account_saveMusic();
         req.unsave = false;
         req.id = inputDocument(document);
         ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -364,7 +366,7 @@ public final class ProfileMusicStamp implements NotificationCenter.NotificationC
             }
             debug("saveMusic ok, doc " + document.id);
             unsaveSource();
-            TLRPC.UserFull full = MessagesController.getInstance(account).getUserFull(selfId);
+            TLGen_UserFull full = MessagesController.getInstance(account).getUserFull(selfId);
             if (full != null) {
                 full.saved_music = document;
                 MessagesStorage.getInstance(account).updateUserInfo(full, false);
@@ -376,7 +378,7 @@ public final class ProfileMusicStamp implements NotificationCenter.NotificationC
     }
 
     private void unsaveSource() {
-        TLRPC.TL_account_saveMusic req = new TLRPC.TL_account_saveMusic();
+        TLMethod_account_saveMusic req = new TLMethod_account_saveMusic();
         req.unsave = true;
         req.id = inputDocument(source);
         ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -388,8 +390,8 @@ public final class ProfileMusicStamp implements NotificationCenter.NotificationC
         }));
     }
 
-    private static TLRPC.TL_inputDocument inputDocument(TLRPC.Document document) {
-        TLRPC.TL_inputDocument input = new TLRPC.TL_inputDocument();
+    private static TLGen_InputDocument_inputDocument inputDocument(TLRPC.Document document) {
+        TLGen_InputDocument_inputDocument input = new TLGen_InputDocument_inputDocument();
         input.id = document.id;
         input.access_hash = document.access_hash;
         input.file_reference = document.file_reference != null ? document.file_reference : new byte[0];

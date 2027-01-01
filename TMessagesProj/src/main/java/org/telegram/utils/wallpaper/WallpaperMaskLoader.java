@@ -16,7 +16,7 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tlgen.*;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -53,7 +53,7 @@ public final class WallpaperMaskLoader implements NotificationCenter.Notificatio
 
     private final int account;
     private final HashMap<String, Job> jobs = new HashMap<>();
-    private final HashMap<String, Job> downloads = new HashMap<>();
+    private final HashMap<String, ArrayList<Job>> downloads = new HashMap<>();
     private final HashMap<String, Long> failedAt = new HashMap<>();
 
     private WallpaperMaskLoader(int account) {
@@ -69,14 +69,14 @@ public final class WallpaperMaskLoader implements NotificationCenter.Notificatio
     }
 
     /** Pattern name used as the store key for a server wallpaper. */
-    public static String getPatternName(TLRPC.WallPaper wallPaper) {
+    public static String getPatternName(TLGen_WallPaper wallPaper) {
         if (!TextUtils.isEmpty(wallPaper.slug)) {
             return wallPaper.slug;
         }
         return "id" + wallPaper.id;
     }
 
-    public static void load(int account, TLRPC.WallPaper wallPaper, Utilities.Callback<WallpaperBitmapHolder> callback) {
+    public static void load(int account, TLGen_WallPaper wallPaper, Utilities.Callback<WallpaperBitmapHolder> callback) {
         final String name = getPatternName(wallPaper);
         final boolean hasSlug = !TextUtils.isEmpty(wallPaper.slug);
         AndroidUtilities.runOnUIThread(() -> getInstance(account).loadInternal(name, hasSlug, wallPaper.document, wallPaper, callback));
@@ -137,13 +137,13 @@ public final class WallpaperMaskLoader implements NotificationCenter.Notificatio
             return;
         }
         job.requestedBySlug = true;
-        final TL_account.getWallPaper req = new TL_account.getWallPaper();
-        final TLRPC.TL_inputWallPaperSlug inputWallPaper = new TLRPC.TL_inputWallPaperSlug();
+        final TLMethod_account_getWallPaper req = new TLMethod_account_getWallPaper();
+        final TLGen_InputWallPaper_inputWallPaperSlug inputWallPaper = new TLGen_InputWallPaper_inputWallPaperSlug();
         inputWallPaper.slug = job.slug;
         req.wallpaper = inputWallPaper;
         ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (response instanceof TLRPC.TL_wallPaper && ((TLRPC.TL_wallPaper) response).document != null) {
-                final TLRPC.TL_wallPaper wallPaper = (TLRPC.TL_wallPaper) response;
+            if (response instanceof TLGen_WallPaper_wallPaper && ((TLGen_WallPaper_wallPaper) response).document != null) {
+                final TLGen_WallPaper_wallPaper wallPaper = (TLGen_WallPaper_wallPaper) response;
                 job.document = wallPaper.document;
                 job.parentObject = wallPaper;
                 loadDocument(job);
@@ -167,7 +167,14 @@ public final class WallpaperMaskLoader implements NotificationCenter.Notificatio
             NotificationCenter.getInstance(account).addObserver(this, NotificationCenter.fileLoaded);
             NotificationCenter.getInstance(account).addObserver(this, NotificationCenter.fileLoadFailed);
         }
-        downloads.put(fileName, job);
+        ArrayList<Job> waiting = downloads.get(fileName);
+        if (waiting == null) {
+            waiting = new ArrayList<>();
+            downloads.put(fileName, waiting);
+        }
+        if (!waiting.contains(job)) {
+            waiting.add(job);
+        }
         FileLoader.getInstance(account).loadFile(ImageLocation.getForDocument(job.document), job.parentObject != null ? job.parentObject : "wallpaper", null, FileLoader.PRIORITY_NORMAL, 1);
     }
 
@@ -211,14 +218,20 @@ public final class WallpaperMaskLoader implements NotificationCenter.Notificatio
         if (id != NotificationCenter.fileLoaded && id != NotificationCenter.fileLoadFailed) {
             return;
         }
-        final Job job = downloads.remove((String) args[0]);
-        if (job == null) {
+        final ArrayList<Job> waiting = downloads.remove((String) args[0]);
+        if (waiting == null || waiting.isEmpty()) {
             return;
         }
         if (downloads.isEmpty()) {
             NotificationCenter.getInstance(account).removeObserver(this, NotificationCenter.fileLoaded);
             NotificationCenter.getInstance(account).removeObserver(this, NotificationCenter.fileLoadFailed);
         }
+        for (int a = 0, N = waiting.size(); a < N; a++) {
+            onDownloadFinished(id, waiting.get(a));
+        }
+    }
+
+    private void onDownloadFinished(int id, Job job) {
         if (id == NotificationCenter.fileLoaded) {
             rasterize(job, FileLoader.getInstance(account).getPathToAttach(job.document, true));
         } else {

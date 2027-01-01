@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="EditAndForward">Edit and forward</string>
+    <string name="OEGeneralDeleteAccount">Delete account</string>
+    <string name="IconPacksBuiltInHeader">Built-in icon packs</string>
+    <string name="RoundVideoGeneralInfo">Camera resolution, frame rate and bitrate affect the quality and size of round videos.</string>
+</resources>

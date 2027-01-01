@@ -8,6 +8,7 @@
 
 package org.telegram.messenger.camera;
 
+import android.os.SystemClock;
 import static org.telegram.messenger.AndroidUtilities.dp;
 
 import android.animation.Animator;
@@ -490,6 +491,7 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
 
     private int lastWidth = -1, lastHeight = -1;
     public boolean fit;
+    public int forcedAspect;
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         int width = MeasureSpec.getSize(widthMeasureSpec),
@@ -660,12 +662,24 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
 
     public void resetCamera() {
         if (cameraSession[0] != null) {
+            if (firstFrameRendered && textureView != null && blurredStubView != null) {
+                Bitmap bitmap = textureView.getBitmap(100, 100);
+                if (bitmap != null) {
+                    Utilities.blurBitmap(bitmap, 3);
+                    blurredStubView.setBackground(new BitmapDrawable(bitmap));
+                }
+                blurredStubView.animate().setListener(null).cancel();
+                blurredStubView.setAlpha(1f);
+                blurredStubView.setVisibility(View.VISIBLE);
+            }
             if (cameraSessionRecording == cameraSession[0]) {
                 cameraSessionRecording = null;
             }
-            final Handler handler = cameraThread.getHandler();
-            if (handler != null) {
-                cameraThread.sendMessage(handler.obtainMessage(cameraThread.BLUR_CAMERA1), 0);
+            if (cameraThread != null) {
+                final Handler handler = cameraThread.getHandler();
+                if (handler != null) {
+                    cameraThread.sendMessage(handler.obtainMessage(cameraThread.BLUR_CAMERA1), 0);
+                }
             }
             cameraSession[0].destroy(false, null, () -> {
                 inited = false;
@@ -673,9 +687,42 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
                     firstFrameRendered = false;
                 }
                 updateCameraInfoSize(0);
-                cameraThread.reinitForNewCamera();
+                if (cameraThread != null && info[0] != null) {
+                    cameraThread.reinitForNewCamera();
+                }
             });
             cameraSession[0] = null;
+        }
+    }
+
+    public float[] getCamera1ZoomRatios() {
+        try {
+            CameraSessionWrapper wrapper = cameraSession[0];
+            Object session = wrapper != null ? wrapper.getObject() : null;
+            if (!(session instanceof CameraSession)) {
+                return null;
+            }
+            CameraInfo cameraInfo = ((CameraSession) session).cameraInfo;
+            Camera camera = cameraInfo != null ? cameraInfo.getCamera() : null;
+            if (camera == null) {
+                return null;
+            }
+            Camera.Parameters parameters = camera.getParameters();
+            if (parameters == null || !parameters.isZoomSupported() || parameters.getMaxZoom() <= 0) {
+                return null;
+            }
+            java.util.List<Integer> ratios = parameters.getZoomRatios();
+            if (ratios == null || ratios.size() < 2) {
+                return null;
+            }
+            float[] result = new float[ratios.size()];
+            for (int i = 0; i < result.length; i++) {
+                Integer r = ratios.get(i);
+                result[i] = r != null ? Math.max(1f, r / 100f) : 1f;
+            }
+            return result;
+        } catch (Throwable e) {
+            return null;
         }
     }
 
@@ -747,6 +794,20 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
 //            photoMaxWidth = wantedWidth = AndroidUtilities.displaySize.x;
 //            photoMaxHeight = wantedHeight = AndroidUtilities.displaySize.y;
 //            aspectRatio = new Size(wantedWidth, wantedHeight);
+        } else if (forcedAspect == 1) {
+            aspectRatio = new Size(4, 3);
+            wantedWidth = 1280;
+            wantedHeight = 960;
+            boolean lowClass = SharedConfig.getDevicePerformanceClass() == SharedConfig.PERFORMANCE_CLASS_LOW;
+            photoMaxWidth = lowClass ? 1280 : 1920;
+            photoMaxHeight = lowClass ? 960 : 1440;
+        } else if (forcedAspect == 2) {
+            aspectRatio = new Size(16, 9);
+            wantedWidth = 1280;
+            wantedHeight = 720;
+            boolean lowClass = SharedConfig.getDevicePerformanceClass() == SharedConfig.PERFORMANCE_CLASS_LOW;
+            photoMaxWidth = lowClass ? 1280 : 1920;
+            photoMaxHeight = lowClass ? 720 : 1080;
         } else if (initialFrontface) {
             aspectRatio = new Size(16, 9);
             photoMaxWidth = wantedWidth = 1280;
@@ -2421,7 +2482,17 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
         private AudioRecord audioRecorder;
         private FloatBuffer textureBuffer;
 
-        private ArrayBlockingQueue<AudioBufferInfo> buffers = new ArrayBlockingQueue<>(10);
+        private static final int INITIAL_AUDIO_BUFFERS = 3;
+        private static final int MAX_AUDIO_BUFFERS = 30;
+        /** Sound kept while the first video frame is awaited (about 2 seconds); older sound is not written anyway. */
+        private static final int MAX_AUDIO_BUFFERS_BEFORE_VIDEO = 10;
+        private static final long AUDIO_STOP_TIMEOUT_MS = 3000;
+
+        private ArrayBlockingQueue<AudioBufferInfo> buffers = new ArrayBlockingQueue<>(MAX_AUDIO_BUFFERS);
+        /** Encoder thread only. */
+        private boolean audioEosQueued;
+        private long audioStopDeadline;
+        private long audioLastQueuedTime;
         private ArrayList<Bitmap> keyframeThumbs = new ArrayList<>();
 
         DispatchQueue fileWriteQueue;
@@ -2433,6 +2504,13 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
                 long audioPresentationTimeUs = -1;
                 int readResult;
                 boolean done = false;
+                int createdBuffers = INITIAL_AUDIO_BUFFERS;
+                int droppedBuffers = 0;
+                int emptyReads = 0;
+                // Read into when no buffer may be created: the sound is dropped, but the reads go on in real time
+                // and the timestamps stay right. It never leaves this thread while the recording runs.
+                AudioBufferInfo spareBuffer = new AudioBufferInfo();
+
                 while (!done) {
                     if (!running && audioRecorder.getRecordingState() != AudioRecord.RECORDSTATE_STOPPED) {
                         try {
@@ -2444,12 +2522,26 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
                             break;
                         }
                     }
-                    AudioBufferInfo buffer;
-                    if (buffers.isEmpty()) {
-                        buffer = new AudioBufferInfo();
-                    } else {
-                        buffer = buffers.poll();
+                    AudioBufferInfo buffer = buffers.poll();
+                    if (buffer == null && createdBuffers < MAX_AUDIO_BUFFERS) {
+                        try {
+                            buffer = new AudioBufferInfo();
+                            createdBuffers++;
+                            if (BuildVars.LOGS_ENABLED) {
+                                FileLog.d("CameraView audio buffers created = " + createdBuffers + " of " + MAX_AUDIO_BUFFERS);
+                            }
+                        } catch (OutOfMemoryError error) {
+                            // the space is taken by someone else: go on with the buffers there are
+                            FileLog.e("CameraView no memory for an audio buffer, created = " + createdBuffers);
+                        }
                     }
+                    if (buffer == null) {
+                        if (spareBuffer == null) {
+                            spareBuffer = new AudioBufferInfo();
+                        }
+                        buffer = spareBuffer;
+                    }
+                    buffer.last = false;
                     buffer.lastWroteBuffer = 0;
                     buffer.results = AudioBufferInfo.MAX_SAMPLES;
                     for (int a = 0; a < AudioBufferInfo.MAX_SAMPLES; a++) {
@@ -2460,6 +2552,11 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
                         ByteBuffer byteBuffer = buffer.buffer[a];
                         byteBuffer.rewind();
                         readResult = audioRecorder.read(byteBuffer, 2048);
+                        if (readResult > 0) {
+                            emptyReads = 0;
+                        } else if (running && emptyReads++ % 100 == 0) {
+                            FileLog.e("CameraView audio read returned " + readResult + ", empty reads = " + emptyReads + " created = " + createdBuffers + " pool = " + buffers.size());
+                        }
                         if (readResult > 0 && a % 2 == 0) {
                             byteBuffer.limit(readResult);
                             double s = 0;
@@ -2483,22 +2580,36 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
                         int bufferDurationUs = 1000000 * readResult / audioSampleRate / 2;
                         audioPresentationTimeUs += bufferDurationUs;
                     }
-                    if (buffer.results >= 0 || buffer.last) {
-                        if (!running && buffer.results < AudioBufferInfo.MAX_SAMPLES) {
-                            done = true;
+                    final boolean stopping = !running;
+                    if (stopping && buffer.results < AudioBufferInfo.MAX_SAMPLES) {
+                        buffer.last = true;
+                        done = true;
+                    }
+                    if (buffer.results > 0 || buffer.last) {
+                        if (buffer == spareBuffer) {
+                            if (!stopping) {
+                                if (droppedBuffers++ % 25 == 0) {
+                                    FileLog.e("CameraView audio encoder is behind, dropped = " + droppedBuffers + " created = " + createdBuffers);
+                                }
+                                continue;
+                            }
+                            spareBuffer = null;
                         }
                         handler.sendMessage(handler.obtainMessage(MSG_AUDIOFRAME_AVAILABLE, buffer));
                     } else {
-                        if (!running) {
-                            done = true;
-                        } else {
-                            try {
-                                buffers.put(buffer);
-                            } catch (Exception ignore) {
+                        // nothing was read: keep the buffer and do not spin while the microphone gives nothing
+                        if (buffer != spareBuffer) {
+                            buffers.offer(buffer);
+                        }
+                        try {
+                            Thread.sleep(10);
+                        } catch (InterruptedException ignore) {
 
-                            }
                         }
                     }
+                }
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("CameraView audio thread finished, created = " + createdBuffers + " dropped = " + droppedBuffers + " pool = " + buffers.size());
                 }
                 try {
                     audioRecorder.release();
@@ -2603,15 +2714,48 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
             }
         }
 
+        private boolean isAudioStopTimedOut() {
+            final long now = SystemClock.elapsedRealtime();
+            if (audioStopDeadline == 0) {
+                audioStopDeadline = now + AUDIO_STOP_TIMEOUT_MS;
+            }
+            return now >= audioStopDeadline;
+        }
+
+        /** The end of the sound may not have reached the encoder; without it the final drain waits for nothing. */
+        private void finishAudioInput() {
+            if (audioEncoder == null || audioEosQueued || audioFirst == -1 || sendWhenDone == 0) {
+                return;
+            }
+            try {
+                while (!isAudioStopTimedOut()) {
+                    int inputBufferIndex = audioEncoder.dequeueInputBuffer(10000);
+                    if (inputBufferIndex >= 0) {
+                        audioEncoder.queueInputBuffer(inputBufferIndex, 0, 0, audioLastQueuedTime, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                        audioEosQueued = true;
+                        return;
+                    }
+                    drainEncoder(false);
+                }
+                FileLog.e("CameraView audio encoder does not take the end of the stream, buffersToWrite = " + buffersToWrite.size());
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+
         private void handleAudioFrameAvailable(AudioBufferInfo input) {
             if (audioStopedByTime) {
+                buffers.offer(input);
                 return;
             }
             buffersToWrite.add(input);
             if (audioFirst == -1) {
                 if (videoFirst == -1) {
                     if (BuildVars.LOGS_ENABLED) {
-                        FileLog.d("CameraView " + "video record not yet started");
+                        FileLog.d("CameraView " + "video record not yet started, buffersToWrite = " + buffersToWrite.size());
+                    }
+                    while (buffersToWrite.size() > MAX_AUDIO_BUFFERS_BEFORE_VIDEO) {
+                        buffers.offer(buffersToWrite.remove(0));
                     }
                     return;
                 }
@@ -2646,6 +2790,7 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
                             FileLog.d("CameraView " + "first audio frame not found, removing buffers " + input.results);
                         }
                         buffersToWrite.remove(input);
+                        buffers.offer(input);
                     } else {
                         break;
                     }
@@ -2672,6 +2817,18 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
                 boolean isLast = false;
                 while (input != null) {
                     int inputBufferIndex = audioEncoder.dequeueInputBuffer(0);
+                    if (inputBufferIndex < 0) {
+                        // no room: the encoder may be waiting for its output to be taken
+                        drainEncoder(false);
+                        inputBufferIndex = audioEncoder.dequeueInputBuffer(running ? 5000 : 10000);
+                        if (inputBufferIndex < 0 && (running || isAudioStopTimedOut())) {
+                            // the rest stays in buffersToWrite and goes with the next buffer
+                            if (BuildVars.LOGS_ENABLED) {
+                                FileLog.d("CameraView audio encoder is busy, buffersToWrite = " + buffersToWrite.size() + " pool = " + buffers.size());
+                            }
+                            break;
+                        }
+                    }
                     if (inputBufferIndex >= 0) {
                         ByteBuffer inputBuffer;
                         inputBuffer = audioEncoder.getInputBuffer(inputBufferIndex);
@@ -2698,7 +2855,7 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
                             if (a >= input.results - 1) {
                                 buffersToWrite.remove(input);
                                 if (running) {
-                                    buffers.put(input);
+                                    buffers.offer(input);
                                 }
                                 if (!buffersToWrite.isEmpty()) {
                                     input = buffersToWrite.get(0);
@@ -2709,7 +2866,11 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
                                 }
                             }
                         }
-                        audioEncoder.queueInputBuffer(inputBufferIndex, 0, inputBuffer.position(), startWriteTime == 0 ? 0 : startWriteTime - audioStartTime, isLast ? MediaCodec.BUFFER_FLAG_END_OF_STREAM : 0);
+                        audioLastQueuedTime = startWriteTime == 0 ? 0 : startWriteTime - audioStartTime;
+                        audioEncoder.queueInputBuffer(inputBufferIndex, 0, inputBuffer.position(), audioLastQueuedTime, isLast ? MediaCodec.BUFFER_FLAG_END_OF_STREAM : 0);
+                        if (isLast) {
+                            audioEosQueued = true;
+                        }
                     }
                 }
             } catch (Throwable e) {
@@ -2871,6 +3032,40 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
             EGL14.eglSwapBuffers(eglDisplay, eglSurface);
         }
 
+        private void releaseEncoder(MediaCodec codec) {
+            if (codec == null) {
+                return;
+            }
+            try {
+                codec.stop();
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+            try {
+                codec.release();
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+
+        private void releaseEncoders() {
+            final MediaCodec video = videoEncoder;
+            final MediaCodec audio = audioEncoder;
+            videoEncoder = null;
+            audioEncoder = null;
+            releaseEncoder(video);
+            releaseEncoder(audio);
+        }
+
+        /** The recording did not start: the usual stop only marks it as stopped, and the looper quits right after. */
+        private void releaseFailedStart() {
+            releaseEncoders();
+            if (surface != null) {
+                surface.release();
+                surface = null;
+            }
+        }
+
         private void handleStopRecording(final int send) {
             if (running) {
                 sendWhenDone = send;
@@ -2878,28 +3073,12 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
                 return;
             }
             try {
+                finishAudioInput();
                 drainEncoder(true);
             } catch (Exception e) {
                 FileLog.e(e);
             }
-            if (videoEncoder != null) {
-                try {
-                    videoEncoder.stop();
-                    videoEncoder.release();
-                    videoEncoder = null;
-                } catch (Exception e) {
-                    FileLog.e(e);
-                }
-            }
-            if (audioEncoder != null) {
-                try {
-                    audioEncoder.stop();
-                    audioEncoder.release();
-                    audioEncoder = null;
-                } catch (Exception e) {
-                    FileLog.e(e);
-                }
-            }
+            releaseEncoders();
             CountDownLatch countDownLatch = new CountDownLatch(1);
             fileWriteQueue.postRunnable(() -> {
                 try {
@@ -2914,6 +3093,7 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
             } catch (InterruptedException e) {
                 e.printStackTrace();
             }
+            releaseFileWriteQueue();
 
             if (writingToDifferentFile) {
                 if (!fileToWrite.renameTo(videoFile)) {
@@ -2957,6 +3137,8 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
         }
 
         private void prepareEncoder() {
+            releaseEncoders();
+
             try {
                 int recordBufferSize = AudioRecord.getMinBufferSize(audioSampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
                 if (recordBufferSize <= 0) {
@@ -3261,10 +3443,16 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
             }
 
             boolean encoderOutputAvailable = true;
+            final long audioDrainDeadline = SystemClock.elapsedRealtime() + AUDIO_STOP_TIMEOUT_MS;
             while (true) {
-                int encoderStatus = audioEncoder.dequeueOutputBuffer(audioBufferInfo, 0);
+                int encoderStatus = audioEncoder.dequeueOutputBuffer(audioBufferInfo, endOfStream ? 10000 : 0);
                 if (encoderStatus == MediaCodec.INFO_TRY_AGAIN_LATER) {
                     if (!endOfStream || !running && sendWhenDone == 0) {
+                        break;
+                    }
+                    // the end of the stream was not queued or does not come out: finish the file without it
+                    if (!audioEosQueued || SystemClock.elapsedRealtime() >= audioDrainDeadline) {
+                        FileLog.e("CameraView audio drain stopped without the end of the stream, queued = " + audioEosQueued);
                         break;
                     }
                 } else if (encoderStatus == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
@@ -3302,6 +3490,14 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
                         break;
                     }
                 }
+            }
+        }
+
+        private void releaseFileWriteQueue() {
+            DispatchQueue queue = fileWriteQueue;
+            fileWriteQueue = null;
+            if (queue != null) {
+                queue.postRunnable(queue::recycle);
             }
         }
 
@@ -3359,7 +3555,9 @@ public class CameraView extends FrameLayout implements TextureView.SurfaceTextur
                     } catch (Exception e) {
                         FileLog.e(e);
                         encoder.handleStopRecording(0);
+                        encoder.releaseFailedStart();
                         Looper.myLooper().quit();
+                        encoder.releaseFileWriteQueue();
                     }
                     break;
                 }

@@ -1,5 +1,7 @@
 package app.exteraless.chats;
 
+import org.telegram.tlgen.*;
+
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
@@ -56,6 +58,11 @@ public class DoubleTapCell extends LinearLayout {
     private final RectF rect = new RectF();
     private final Paint outlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint[] circleOutlinePaint = new Paint[2];
+    private final Rect messageBounds = new Rect();
+    private final Drawable[] iconDrawables = new Drawable[2];
+    private final int[] iconDrawableRes = new int[2];
+    private final PorterDuffColorFilter[] iconFilters = new PorterDuffColorFilter[2];
+    private final int[] iconFilterColors = new int[2];
 
     private final MessageDrawable[] messages = new MessageDrawable[]{
             new MessageDrawable(MessageDrawable.TYPE_TEXT, false, false),
@@ -112,6 +119,10 @@ public class DoubleTapCell extends LinearLayout {
         outlinePaint.setStyle(Paint.Style.STROKE);
         outlinePaint.setColor(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_switchTrack), 0x3F));
         outlinePaint.setStrokeWidth(Math.max(2, AndroidUtilities.dp(1f)));
+        for (int j = 0; j < 2; j++) {
+            circleOutlinePaint[j] = new Paint(Paint.ANTI_ALIAS_FLAG);
+            circleOutlinePaint[j].setStyle(Paint.Style.STROKE);
+        }
 
         preview = new FrameLayout(context) {
             @SuppressLint("DrawAllocation")
@@ -121,8 +132,6 @@ public class DoubleTapCell extends LinearLayout {
                 int r = Color.red(color);
                 int g = Color.green(color);
                 int b = Color.blue(color);
-
-                @SuppressLint("DrawAllocation") Rect rect1 = new Rect();
 
                 float stroke = outlinePaint.getStrokeWidth() / 2;
                 Theme.dialogs_onlineCirclePaint.setColor(Color.argb(20, r, g, b));
@@ -134,20 +143,18 @@ public class DoubleTapCell extends LinearLayout {
                         canvas.translate(0, AndroidUtilities.dp(80));
                         rect.set(stroke + getMeasuredWidth() / 2f + AndroidUtilities.dp(8), stroke + AndroidUtilities.dp(5), getMeasuredWidth() - AndroidUtilities.dp(8) - stroke, AndroidUtilities.dp(70) - stroke);
                     }
-                    rect.round(rect1);
-                    messages[i].setBounds(rect1);
+                    rect.round(messageBounds);
+                    messages[i].setBounds(messageBounds);
                     messages[i].draw(canvas, Theme.dialogs_onlineCirclePaint);
                     messages[i].draw(canvas, outlinePaint);
 
                     for (int j = 0; j < 2; j++) {
-                        circleOutlinePaint[j] = new Paint(Paint.ANTI_ALIAS_FLAG);
-                        circleOutlinePaint[j].setStyle(Paint.Style.STROKE);
                         circleOutlinePaint[j].setColor(ColorUtils.blendARGB(0x00, Color.argb(76, r, g, b), circleProgress[i + 2 * j]));
                         circleOutlinePaint[j].setStrokeWidth(AndroidUtilities.dp(1.5f) * circleProgress[i + 2 * j] * circleProgress[i + 2 * j]);
                         canvas.drawCircle((i == 0 ? 1 : 3) * getMeasuredWidth() / 4f, getMeasuredHeight() / 4f + AndroidUtilities.dpf2(i == 0 ? 3f : -2f), AndroidUtilities.dp(25 - 6 * j) * circleSizeProgress[i + 2 * j], circleOutlinePaint[j]);
                     }
 
-                    Drawable icon = ContextCompat.getDrawable(context, actionIcon[i]);
+                    Drawable icon = getIconDrawable(context, i);
                     if (icon == null) continue;
                     if (i == 0)
                         icon.setBounds(getMeasuredWidth() / 4 - ICON_WIDTH[i], (int) (getMeasuredHeight() / 4 - ICON_WIDTH[i] + AndroidUtilities.dpf2(3f)), getMeasuredWidth() / 4 + ICON_WIDTH[i], (int) (getMeasuredHeight() / 4 + ICON_WIDTH[i] + AndroidUtilities.dpf2(3f)));
@@ -160,7 +167,12 @@ public class DoubleTapCell extends LinearLayout {
                             icon.getBounds().right + AndroidUtilities.dp(4 - 4 * iconChangingProgress[i]),
                             icon.getBounds().bottom + AndroidUtilities.dp(4 - 4 * iconChangingProgress[i])
                     );
-                    icon.setColorFilter(new PorterDuffColorFilter(ColorUtils.blendARGB(0x00, Theme.getColor(Theme.key_chats_menuItemIcon), iconChangingProgress[i]), PorterDuff.Mode.MULTIPLY));
+                    int iconColor = ColorUtils.blendARGB(0x00, Theme.getColor(Theme.key_chats_menuItemIcon), iconChangingProgress[i]);
+                    if (iconFilters[i] == null || iconFilterColors[i] != iconColor) {
+                        iconFilters[i] = new PorterDuffColorFilter(iconColor, PorterDuff.Mode.MULTIPLY);
+                        iconFilterColors[i] = iconColor;
+                        icon.setColorFilter(iconFilters[i]);
+                    }
                     icon.draw(canvas);
                 }
             }
@@ -168,6 +180,17 @@ public class DoubleTapCell extends LinearLayout {
         preview.setWillNotDraw(false);
         addView(preview, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         updateIcons(0, false);
+    }
+
+    private Drawable getIconDrawable(Context context, int i) {
+        int res = actionIcon[i];
+        if (iconDrawables[i] == null || iconDrawableRes[i] != res) {
+            Drawable drawable = ContextCompat.getDrawable(context, res);
+            iconDrawables[i] = drawable == null ? null : drawable.mutate();
+            iconDrawableRes[i] = res;
+            iconFilters[i] = null;
+        }
+        return iconDrawables[i];
     }
 
     @SuppressLint("Recycle")
@@ -288,7 +311,7 @@ public class DoubleTapCell extends LinearLayout {
                 } catch (Exception ignore) {
                 }
             }
-            TLRPC.TL_availableReaction reaction = MediaDataController.getInstance(UserConfig.selectedAccount).getReactionsMap().get(reactionString);
+            TLGen_AvailableReaction reaction = MediaDataController.getInstance(UserConfig.selectedAccount).getReactionsMap().get(reactionString);
             if (reaction != null) {
                 imageDrawable.set(reaction.static_icon, animated);
             }
@@ -407,11 +430,11 @@ public class DoubleTapCell extends LinearLayout {
                 } catch (Exception ignored) {
                 }
             }
-            List<TLRPC.TL_availableReaction> availableReactions = MediaDataController.getInstance(UserConfig.selectedAccount).getReactionsList();
+            List<TLGen_AvailableReaction> availableReactions = MediaDataController.getInstance(UserConfig.selectedAccount).getReactionsList();
             ArrayList<ReactionsLayoutInBubble.VisibleReaction> reactions = new ArrayList<>(20);
             for (int i = 0; i < availableReactions.size(); ++i) {
                 ReactionsLayoutInBubble.VisibleReaction reaction = new ReactionsLayoutInBubble.VisibleReaction();
-                TLRPC.TL_availableReaction tlreaction = availableReactions.get(i);
+                TLGen_AvailableReaction tlreaction = availableReactions.get(i);
                 reaction.emojicon = tlreaction.reaction;
                 reactions.add(reaction);
             }

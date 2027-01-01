@@ -72,6 +72,9 @@ public class ProfileActionsView extends View {
 
     private final Set<Integer> allAvailableActions = new HashSet<>();
 
+    /** Row height of the actions strip: a compact MD3 tonal button is 52dp. */
+    public static final int ROW_HEIGHT_DP = 66;
+
     public int mode = MODE_MY_PROFILE;
     public static final int MODE_USER = 0;
     public static final int MODE_CHANNEL = 1;
@@ -119,10 +122,10 @@ public class ProfileActionsView extends View {
     public ProfileActionsView(Context context, int targetHeight) {
         super(context);
 
-        xpadding = dpf2(16);
-        ypadding = dpf2(8);
-        top = dpf2(8);
-        textPadding = dpf2(3);
+        xpadding = dpf2(14);
+        ypadding = dpf2(6);
+        top = dpf2(6);
+        textPadding = dpf2(2);
 
         this.targetHeight = (int) (targetHeight - ypadding - top);
 
@@ -293,20 +296,20 @@ public class ProfileActionsView extends View {
 
     private void updateBounds(Action action) {
         final float cx = action.rect.centerX();
-        final int labelWidth = Math.max(1, (int) action.rect.width() - dp(6));
+        final int labelWidth = Math.max(1, (int) action.rect.width() - dp(4));
         if (action.labelWidth != labelWidth) {
             action.labelWidth = labelWidth;
             action.text.setMaxWidth(labelWidth);
         }
         final int lines = action.text.getLineCount();
         action.textScale = lines >= 3 ? .72f : lines == 2 ? .86f : 1f;
-        final int drawableSize = dp(lines >= 3 ? 16 : 20);
+        final int drawableSize = dp(lines >= 3 ? 15 : 18);
         final float drawableR = drawableSize * 0.5f;
-        final float badgeHeight = drawableSize + dp(lines >= 2 ? 2 : 6);
+        final float badgeHeight = drawableSize + dp(lines >= 2 ? 1 : 4);
         final float labelHeight = action.text.getHeight() * action.textScale;
         final float badgeTop = action.rect.centerY() - (badgeHeight + textPadding + labelHeight) * .5f;
         final float drawableTop = badgeTop + (badgeHeight - drawableSize) * .5f;
-        final float halfBadge = Math.max(0, Math.min(dp(22), action.rect.width() * .5f - dp(4)));
+        final float halfBadge = Math.max(0, Math.min(dp(20), action.rect.width() * .5f - dp(4)));
         action.badge.set(cx - halfBadge, badgeTop, cx + halfBadge, badgeTop + badgeHeight);
         action.setBounds(
             (int) (cx - drawableR),
@@ -412,7 +415,7 @@ public class ProfileActionsView extends View {
     }
 
     public float getRoundRadius() {
-        return dp(20);
+        return dp(18);
     }
 
     private Action hit = null;

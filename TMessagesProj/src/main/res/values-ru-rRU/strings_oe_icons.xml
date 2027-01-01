@@ -30,11 +30,15 @@
     <string name="IconPackErrorUnknown">Не удалось установить пак иконок.</string>
 
     <!-- Точечная замена иконок -->
-    <string name="IconPackCreate">Создать пак иконок</string>
-    <string name="IconPackName">Название пака</string>
+    <string name="IconPackCreate">Создать набор иконок</string>
+    <string name="IconPackName">Название набора</string>
     <string name="IconPackEditIcons">Заменить иконки</string>
     <string name="IconPackEditIconsHint">Откройте любой экран и нажмите плавающую кнопку, чтобы заменить видимые иконки.</string>
     <string name="IconPickerFinish">Готово</string>
+    <string name="IconPickerAllIcons">Все иконки</string>
+    <string name="IconPickerReplacedIcons">Заменённые</string>
+    <string name="IconPickerNotReplacedIcons">Незаменённые</string>
+    <string name="IconPickerSaveAndExit">Сохранить и выйти</string>
     <string name="IconPickerReplaceIcon">Замена иконки</string>
     <string name="IconPickerOriginal">Оригинал</string>
     <string name="IconPickerCurrent">Сейчас</string>

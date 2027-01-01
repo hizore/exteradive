@@ -1,5 +1,7 @@
 package app.exteraless.feed.ui;
 
+import org.telegram.tlgen.*;
+
 import static org.telegram.messenger.LocaleController.getString;
 
 import android.content.Context;
@@ -14,10 +16,12 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.CheckBoxCell;
 import org.telegram.ui.ChatActivity;
+import org.telegram.ui.NewsSettingsActivity;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
@@ -58,19 +62,21 @@ public class FeedChannelsActivity extends BaseFragment implements NotificationCe
     private static final int ID_INCLUDE_ARCHIVED = Integer.MAX_VALUE;
     private static final int ID_ADD_NEW_CHANNELS = Integer.MAX_VALUE - 3;
     private static final int ID_CREATE_CATEGORY = Integer.MAX_VALUE - 4;
+    private static final int ID_FEED_SOURCE = Integer.MAX_VALUE - 5;
+    private static final int ID_NEWS_SETTINGS = Integer.MAX_VALUE - 6;
     private static final int ID_CATEGORY_BASE = -1000;
 
-    private static final Comparator<TLRPC.Chat> BY_TITLE =
+    private static final Comparator<TLGen_Chat> BY_TITLE =
             Comparator.comparing(FeedChannelsActivity::sortKey);
 
-    private final ArrayList<TLRPC.Chat> channels = new ArrayList<>();
+    private final ArrayList<TLGen_Chat> channels = new ArrayList<>();
 
     private UniversalRecyclerView listView;
     private ActionBarMenuItem otherItem;
     private String query;
     private boolean searching;
 
-    private static String sortKey(TLRPC.Chat chat) {
+    private static String sortKey(TLGen_Chat chat) {
         return chat.title == null ? "" : chat.title.toLowerCase(Locale.ROOT);
     }
 
@@ -258,10 +264,14 @@ public class FeedChannelsActivity extends BaseFragment implements NotificationCe
             items.add(UItem.asCheck(ID_BOTTOM_TAB, getString(R.string.FeedBottomTab),
                     getString(R.string.FeedBottomTabInfo), true)
                     .setChecked(AppearanceConfig.showFeedTab()));
+            items.add(UItem.asButton(ID_FEED_SOURCE, getString(R.string.FeedSource),
+                    feedSourceTitle(AppearanceConfig.feedSource())));
+            if (getMessagesController().newsFeedAllowed()) {
+                items.add(UItem.asButton(ID_NEWS_SETTINGS, getString(R.string.FeedNewsSettings)));
+            }
             items.add(UItem.asCheck(ID_UNREAD_COUNTER, getString(R.string.FeedUnreadCounter))
                     .setChecked(AppearanceConfig.showFeedUnreadCounter()));
-            items.add(UItem.asCheck(ID_INCLUDE_ARCHIVED, getString(R.string.FeedIncludeArchived),
-                    getString(R.string.FeedIncludeArchivedInfo), true)
+            items.add(UItem.asCheck(ID_INCLUDE_ARCHIVED, getString(R.string.FeedIncludeArchived))
                     .setChecked(config.getIncludeArchived()));
             items.add(UItem.asCheck(ID_ADD_NEW_CHANNELS, getString(R.string.FeedAddNewChannels),
                     getString(config.getAddNewChannels() ? R.string.FeedAddNewChannelsOnInfo : R.string.FeedAddNewChannelsOffInfo), true)
@@ -273,7 +283,7 @@ public class FeedChannelsActivity extends BaseFragment implements NotificationCe
         ArrayList<UItem> shown = new ArrayList<>();
         ArrayList<UItem> hidden = new ArrayList<>();
         for (int i = 0; i < channels.size(); i++) {
-            TLRPC.Chat chat = channels.get(i);
+            TLGen_Chat chat = channels.get(i);
             if (!noQuery && (chat.title == null || !chat.title.toLowerCase(Locale.ROOT).contains(query))) {
                 continue;
             }
@@ -294,7 +304,7 @@ public class FeedChannelsActivity extends BaseFragment implements NotificationCe
             items.addAll(hidden);
         }
         if (noQuery && !(shown.isEmpty() && hidden.isEmpty())) {
-            items.add(UItem.asShadow(getString(R.string.FeedChannelsInfo)));
+            items.add(UItem.asShadow((CharSequence) null));
         }
     }
 
@@ -330,6 +340,12 @@ public class FeedChannelsActivity extends BaseFragment implements NotificationCe
             update();
             NotificationCenter.getInstance(currentAccount)
                     .postNotificationName(NotificationCenter.feedTabVisibleToggled);
+            NotificationCenter.getInstance(currentAccount)
+                    .postNotificationName(NotificationCenter.dialogsNeedReload);
+        } else if (item.id == ID_FEED_SOURCE) {
+            showFeedSourcePicker();
+        } else if (item.id == ID_NEWS_SETTINGS) {
+            presentFragment(new NewsSettingsActivity(null));
         } else if (item.id == ID_UNREAD_COUNTER) {
             AppearanceConfig.showFeedUnreadCounter.toggleConfigBool();
             update();
@@ -346,19 +362,51 @@ public class FeedChannelsActivity extends BaseFragment implements NotificationCe
             FeedConfig config = FeedConfig.getInstance(currentAccount);
             config.setIncludeArchived(!config.getIncludeArchived());
             reloadChannels();
-        } else if (item.object instanceof TLRPC.Chat) {
-            TLRPC.Chat chat = (TLRPC.Chat) item.object;
+        } else if (item.object instanceof TLGen_Chat) {
+            TLGen_Chat chat = (TLGen_Chat) item.object;
             boolean checked = !item.checked;
             FeedConfig.getInstance(currentAccount).setExcluded(-chat.id, !checked);
             setCheckedAndRefresh(item, checked);
         }
     }
 
+    private String feedSourceTitle(int source) {
+        if (source == AppearanceConfig.FEED_SOURCE_LOCAL) {
+            return getString(R.string.FeedSourceLocal);
+        }
+        if (source == AppearanceConfig.FEED_SOURCE_TELEGRAM) {
+            return getString(R.string.FeedSourceTelegram);
+        }
+        return getString(R.string.FeedSourceAuto);
+    }
+
+    private void showFeedSourcePicker() {
+        if (getParentActivity() == null) {
+            return;
+        }
+        CharSequence[] labels = new CharSequence[]{
+                getString(R.string.FeedSourceAuto),
+                getString(R.string.FeedSourceLocal),
+                getString(R.string.FeedSourceTelegram)
+        };
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), getResourceProvider());
+        builder.setTitle(getString(R.string.FeedSource));
+        builder.setItems(labels, (dialog, which) -> {
+            AppearanceConfig.feedSource.setConfigInt(which);
+            update();
+            NotificationCenter.getInstance(currentAccount)
+                    .postNotificationName(NotificationCenter.feedTabVisibleToggled);
+            NotificationCenter.getInstance(currentAccount)
+                    .postNotificationName(NotificationCenter.dialogsNeedReload);
+        });
+        showDialog(builder.create());
+    }
+
     public boolean onLongClick(UItem item, View view, int position, float x, float y) {
-        if (!(item.object instanceof TLRPC.Chat)) {
+        if (!(item.object instanceof TLGen_Chat)) {
             return false;
         }
-        final TLRPC.Chat chat = (TLRPC.Chat) item.object;
+        final TLGen_Chat chat = (TLGen_Chat) item.object;
         final FeedConfig config = FeedConfig.getInstance(currentAccount);
         final boolean hidden = config.isHiddenFromAll(-chat.id);
         ItemOptions.makeOptions(this, view)

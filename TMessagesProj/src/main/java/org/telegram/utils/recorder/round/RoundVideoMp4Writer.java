@@ -33,6 +33,7 @@ final class RoundVideoMp4Writer {
     private final boolean splitMdat;
     private final RoundVideoDiagnostics diagnostics;
     private final Listener listener;
+    private volatile RoundVideoDisplayLog displayLog;
     private final ArrayList<PendingSample> pendingSamples = new ArrayList<>();
     private final TrackTimeline videoTimeline = new TrackTimeline(33_333L);
     private final TrackTimeline audioTimeline = new TrackTimeline(21_333L);
@@ -44,8 +45,6 @@ final class RoundVideoMp4Writer {
     private int audioTrack = -1;
     private long availableSize;
     private long videoSamples;
-    private long firstVideoPtsUs = Long.MAX_VALUE;
-    private long lastVideoPtsUs = Long.MIN_VALUE;
     private long audioSamples;
     private long liveSegmentOffsetUs = Long.MIN_VALUE;
     private long liveSegmentBaseUs;
@@ -97,6 +96,27 @@ final class RoundVideoMp4Writer {
         initializeIfReady();
     }
 
+    /** Places the display events on this file's timeline as their frames are written. */
+    void setDisplayLog(@Nullable RoundVideoDisplayLog log) {
+        displayLog = log;
+    }
+
+    /** Width of the video frames: the encoder's, once its format is known. */
+    synchronized int getFrameWidth() {
+        if (videoFormat != null && videoFormat.containsKey(MediaFormat.KEY_WIDTH)) {
+            return videoFormat.getInteger(MediaFormat.KEY_WIDTH);
+        }
+        return outputSize;
+    }
+
+    /** Height of the video frames: the encoder's, once its format is known. */
+    synchronized int getFrameHeight() {
+        if (videoFormat != null && videoFormat.containsKey(MediaFormat.KEY_HEIGHT)) {
+            return videoFormat.getInteger(MediaFormat.KEY_HEIGHT);
+        }
+        return outputSize;
+    }
+
     /** Records the frame rate the video encoder was configured with, for re-encoding later. */
     synchronized void setEncoderFrameRate(int frameRate) {
         encoderFrameRate = frameRate;
@@ -121,6 +141,10 @@ final class RoundVideoMp4Writer {
     ) throws IOException {
         if (finished || !video && !includeAudio || sourceInfo.size <= 0) return;
         MediaCodec.BufferInfo info = copyInfo(video, sourceInfo, timelineOffsetUs);
+        final RoundVideoDisplayLog log = displayLog;
+        if (video && log != null) {
+            log.onVideoSample(sourceInfo.presentationTimeUs, info.presentationTimeUs);
+        }
         if (builder == null) {
             ByteBuffer copy = ByteBuffer.allocateDirect(sourceInfo.size);
             source.position(sourceInfo.offset);
@@ -157,7 +181,6 @@ final class RoundVideoMp4Writer {
             diagnostics.log("MP4 finalized: file=" + file.getName()
                     + ", size=" + file.length()
                     + ", videoSamples=" + videoSamples
-                    + ", videoFpsFromPts=" + RoundVideoFps.fromVideoSamples(videoSamples, firstVideoPtsUs, lastVideoPtsUs)
                     + ", audioSamples=" + audioSamples
                     + ", elapsedMs=" + elapsedMs(startedNs));
         } catch (Exception e) {
@@ -178,13 +201,15 @@ final class RoundVideoMp4Writer {
         if (videoFormat == null || includeAudio && audioFormat == null) return;
         Mp4Movie movie = new Mp4Movie();
         movie.setCacheFile(file);
-        movie.setSize(outputSize, outputSize);
+        final int width = getFrameWidth();
+        final int height = getFrameHeight();
+        movie.setSize(width, height);
         try {
             builder = new MP4Builder().createMovie(movie, splitMdat, false);
             videoTrack = builder.addTrack(videoFormat, false);
             if (includeAudio) audioTrack = builder.addTrack(audioFormat, true);
             diagnostics.log("MP4 initialized: file=" + file.getName()
-                    + ", output=" + outputSize + "x" + outputSize
+                    + ", output=" + width + "x" + height
                     + ", includeAudio=" + includeAudio
                     + ", splitMdat=" + splitMdat
                     + ", pendingSamples=" + pendingSamples.size());
@@ -227,13 +252,8 @@ final class RoundVideoMp4Writer {
                     sampleInfo,
                     writeLength
             );
-            if (video) {
-                videoSamples++;
-                firstVideoPtsUs = Math.min(firstVideoPtsUs, sampleInfo.presentationTimeUs);
-                lastVideoPtsUs = Math.max(lastVideoPtsUs, sampleInfo.presentationTimeUs);
-            } else {
-                audioSamples++;
-            }
+            if (video) videoSamples++;
+            else audioSamples++;
             if (size > 0) notifyAvailable(size);
         } catch (Exception e) {
             String details = video

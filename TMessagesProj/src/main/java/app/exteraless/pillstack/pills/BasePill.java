@@ -94,7 +94,7 @@ public abstract class BasePill extends FrameLayout {
 
     private void scheduleNextUpdate() {
         removeCallbacks(autoRefreshRunnable);
-        if (!stackVisible) {
+        if (!stackVisible || getVisibility() != VISIBLE || !isAttachedToWindow()) {
             return;
         }
         long interval = getRefreshInterval();
@@ -110,7 +110,25 @@ public abstract class BasePill extends FrameLayout {
         stackVisible = visible;
         if (!visible) {
             removeCallbacks(autoRefreshRunnable);
-        } else if (getRefreshInterval() > 0) {
+        } else if (getVisibility() == VISIBLE && getRefreshInterval() > 0) {
+            if (isRefreshDue()) {
+                onUpdateData(false);
+            }
+            scheduleNextUpdate();
+        }
+    }
+
+    @Override
+    public void setVisibility(int visibility) {
+        final boolean wasVisible = getVisibility() == VISIBLE;
+        super.setVisibility(visibility);
+        final boolean visible = visibility == VISIBLE;
+        if (wasVisible == visible) {
+            return;
+        }
+        if (!visible) {
+            removeCallbacks(autoRefreshRunnable);
+        } else if (stackVisible && isAttachedToWindow() && getRefreshInterval() > 0) {
             if (isRefreshDue()) {
                 onUpdateData(false);
             }
@@ -202,7 +220,7 @@ public abstract class BasePill extends FrameLayout {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (!stackVisible) {
+        if (!stackVisible || getVisibility() != VISIBLE) {
             return;
         }
         long interval = getRefreshInterval();

@@ -1,5 +1,7 @@
 package com.radolyn.ayugram.ui;
 
+import org.telegram.tlgen.*;
+
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.getString;
 
@@ -41,7 +43,6 @@ import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
-import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
@@ -168,12 +169,12 @@ public class AyuMessageHistory extends NekoDelegateFragment {
     public View createView(Context context) {
         long dialogId = messageObject.messageOwner.dialog_id;
         var peer = getMessagesController().getUserOrChat(dialogId);
-        int currentAccount = UserConfig.selectedAccount;
+        int currentAccount = getCurrentAccount();
 
         String name = switch (peer) {
             case null -> getString(R.string.EditsHistoryMenuText);
-            case TLRPC.User user -> user.first_name;
-            case TLRPC.Chat chat -> chat.title;
+            case TLGen_User user -> user.first_name;
+            case TLGen_Chat chat -> chat.title;
             default -> getString(R.string.EditsHistoryMenuText);
         };
 
@@ -348,8 +349,8 @@ public class AyuMessageHistory extends NekoDelegateFragment {
     public boolean onFragmentCreate() {
         super.onFragmentCreate();
 
-        NotificationCenter.getInstance(UserConfig.selectedAccount).addObserver(this, AyuConstants.MESSAGE_EDITED_NOTIFICATION);
-        NotificationCenter.getInstance(UserConfig.selectedAccount).addObserver(this, NotificationCenter.voiceTranscriptionUpdate);
+        getNotificationCenter().addObserver(this, AyuConstants.MESSAGE_EDITED_NOTIFICATION);
+        getNotificationCenter().addObserver(this, NotificationCenter.voiceTranscriptionUpdate);
 
         return true;
     }
@@ -358,8 +359,8 @@ public class AyuMessageHistory extends NekoDelegateFragment {
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
 
-        NotificationCenter.getInstance(UserConfig.selectedAccount).removeObserver(this, AyuConstants.MESSAGE_EDITED_NOTIFICATION);
-        NotificationCenter.getInstance(UserConfig.selectedAccount).removeObserver(this, NotificationCenter.voiceTranscriptionUpdate);
+        getNotificationCenter().removeObserver(this, AyuConstants.MESSAGE_EDITED_NOTIFICATION);
+        getNotificationCenter().removeObserver(this, NotificationCenter.voiceTranscriptionUpdate);
         if (scrimPopupWindow != null) {
             scrimPopupWindow.dismiss();
             scrimPopupWindow = null;
@@ -495,9 +496,9 @@ public class AyuMessageHistory extends NekoDelegateFragment {
             final int pos = position;
             cell.setOnClickListener(v1 -> {
                 if (option == OPTION_DELETE) {
-                    EditedMessage edited = filteredMessages.get(pos);
-                    Utilities.globalQueue.postRunnable(() -> AyuMessagesController.getInstance().deleteRevision(edited.fakeId));
                     if (pos >= 0 && pos < filteredMessages.size()) {
+                        EditedMessage edited = filteredMessages.get(pos);
+                        AyuMessagesController.getInstance().deleteRevision(edited.fakeId);
                         filteredMessages.remove(pos);
                         int allIndex = messages.indexOf(edited);
                         if (allIndex >= 0) {
@@ -948,7 +949,8 @@ public class AyuMessageHistory extends NekoDelegateFragment {
                 TLRPC.TL_documentAttributeVideo videoAttr = new TLRPC.TL_documentAttributeVideo();
                 videoAttr.supports_streaming = true;
                 // extract video dimensions and duration from file
-                try (MediaMetadataRetriever retriever = new MediaMetadataRetriever()) {
+                MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+                try {
                     retriever.setDataSource(filePath);
                     String width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
                     String height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
@@ -964,6 +966,11 @@ public class AyuMessageHistory extends NekoDelegateFragment {
                     }
                 } catch (Exception e) {
                     FileLog.e(e);
+                } finally {
+                    try {
+                        retriever.release();
+                    } catch (Throwable ignore) {
+                    }
                 }
                 mediaDocument.document.attributes.add(videoAttr);
             }

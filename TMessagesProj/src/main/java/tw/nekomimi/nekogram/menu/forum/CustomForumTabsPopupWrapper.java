@@ -1,5 +1,7 @@
 package tw.nekomimi.nekogram.menu.forum;
 
+import org.telegram.tlgen.*;
+
 import static org.telegram.messenger.LocaleController.getString;
 
 import android.content.Context;
@@ -55,7 +57,6 @@ public class CustomForumTabsPopupWrapper {
         if (swipeBackLayout != null) {
             var backItem = ActionBarMenuItem.addItem(windowLayout, R.drawable.msg_arrow_back, getString(R.string.Back), false, resourcesProvider);
             backItem.setOnClickListener(view -> swipeBackLayout.closeForeground());
-            ActionBarMenuItem.addColoredGap(windowLayout, resourcesProvider);
         }
 
         defaultItem = ActionBarMenuItem.addItem(windowLayout, 0, getString(R.string.Default), true, resourcesProvider);
@@ -99,7 +100,7 @@ public class CustomForumTabsPopupWrapper {
         storage.getStorageQueue().postRunnable(() -> storage.isForumCacheInvalidate(dialogId));
 
         long chatId = -dialogId;
-        TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(chatId);
+        TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(chatId);
         if (chat == null) {
             return;
         }
@@ -114,7 +115,7 @@ public class CustomForumTabsPopupWrapper {
         if (!(f instanceof TopicsFragment)) {
             return false;
         }
-        TLRPC.Chat chat = ((TopicsFragment) f).getCurrentChat();
+        TLGen_Chat chat = ((TopicsFragment) f).getCurrentChat();
         return chat != null && chat.id == chatId;
     }
 

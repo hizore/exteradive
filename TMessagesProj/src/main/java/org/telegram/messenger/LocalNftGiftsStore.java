@@ -8,6 +8,8 @@
 
 package org.telegram.messenger;
 
+import org.telegram.tlgen.*;
+
 import android.content.SharedPreferences;
 
 import org.telegram.tgnet.ConnectionsManager;
@@ -64,7 +66,7 @@ public class LocalNftGiftsStore {
                     SerializedData data2 = new SerializedData(data);
                     int count = data2.readInt32(false);
                     for (int i = 0; i < count && data2.getPosition() < data.length; i++) {
-                        TL_stars.SavedStarGift saved = TL_stars.SavedStarGift.TLdeserialize(data2, data2.readInt32(false), false);
+                        TLGen_SavedStarGift saved = TLGen_SavedStarGift.TLdeserialize(data2, data2.readInt32(false), false);
                         if (saved != null && saved.gift instanceof TL_stars.TL_starGiftUnique) {
                             gifts.add((TL_stars.TL_starGiftUnique) saved.gift);
                         }
@@ -90,7 +92,7 @@ public class LocalNftGiftsStore {
             SerializedData data = new SerializedData();
             data.writeInt32(gifts.size());
             for (TL_stars.TL_starGiftUnique gift : gifts) {
-                TL_stars.TL_savedStarGift saved = new TL_stars.TL_savedStarGift();
+                TLGen_SavedStarGift_savedStarGift saved = new TLGen_SavedStarGift_savedStarGift();
                 saved.gift = gift;
                 saved.date = ConnectionsManager.getInstance(UserConfig.selectedAccount).getCurrentTime();
                 saved.serializeToStream(data);
@@ -145,9 +147,9 @@ public class LocalNftGiftsStore {
         } catch (Throwable t) {
             FileLog.e(t);
         }
-        TLRPC.User me = UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser();
+        TLGen_User me = UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser();
         if (me != null) {
-            TLRPC.TL_peerUser peer = new TLRPC.TL_peerUser();
+            TLGen_Peer_peerUser peer = new TLGen_Peer_peerUser();
             peer.user_id = me.id;
             gift.owner_id = peer;
             gift.owner_name = UserObject.getUserName(me);

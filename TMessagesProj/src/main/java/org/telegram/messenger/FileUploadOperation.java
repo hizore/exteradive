@@ -17,8 +17,8 @@ import android.util.SparseIntArray;
 
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.NativeByteBuffer;
-import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.TLMethod;
+import org.telegram.tlgen.*;
 
 import java.io.File;
 import java.io.FileDescriptor;
@@ -74,7 +74,7 @@ public class FileUploadOperation {
     private ArrayList<byte[]> freeRequestIvs;
     private int requestNum;
     private String uploadingFilePath;
-    private int state;
+    private volatile int state;
     private byte[] readBuffer;
     private FileUploadOperationDelegate delegate;
     public final SparseIntArray requestTokens = new SparseIntArray();
@@ -109,9 +109,11 @@ public class FileUploadOperation {
     protected long lastProgressUpdateTime;
 
     public volatile boolean caughtPremiumFloodWait;
+    // The speed-limit toast skips its hourly throttle once per large file (FileLoader.PREMIUM_FLOOD_WAIT_FORCE_SIZE).
+    public boolean premiumFloodWaitForced;
 
     public interface FileUploadOperationDelegate {
-        void didFinishUploadingFile(FileUploadOperation operation, TLRPC.InputFile inputFile, TLRPC.InputEncryptedFile inputEncryptedFile, byte[] key, byte[] iv);
+        void didFinishUploadingFile(FileUploadOperation operation, TLGen_InputFile inputFile, TLGen_InputEncryptedFile inputEncryptedFile, byte[] key, byte[] iv);
         void didFailedUploadingFile(FileUploadOperation operation);
         void didChangedUploadProgress(FileUploadOperation operation, long uploadedSize, long totalSize);
     }
@@ -127,6 +129,10 @@ public class FileUploadOperation {
 
     public long getTotalFileSize() {
         return totalFileSize;
+    }
+
+    public long getKnownSize() {
+        return Math.max(totalFileSize, estimatedSize);
     }
 
     public void setDelegate(FileUploadOperationDelegate fileUploadOperationDelegate) {
@@ -207,19 +213,29 @@ public class FileUploadOperation {
         AndroidUtilities.runOnUIThread(() -> uiRequestTokens.clear());
     }
 
-    public void cancel() {
-        if (state == 3) {
-            return;
+    private synchronized boolean switchState(int expected, int newState) {
+        if (state != expected) {
+            return false;
         }
-        state = 2;
+        state = newState;
+        return true;
+    }
+
+    public void cancel() {
+        synchronized (this) {
+            if (state == 2 || state == 3 || state == 4) {
+                return;
+            }
+            state = 2;
+        }
         Utilities.stageQueue.postRunnable(() -> {
             for (int a = 0; a < requestTokens.size(); a++) {
                 ConnectionsManager.getInstance(currentAccount).cancelRequest(requestTokens.valueAt(a), true);
             }
+            cleanup();
         });
         AutoDeleteMediaTask.unlockFile(uploadingFilePath);
         delegate.didFailedUploadingFile(this);
-        cleanup();
     }
 
     private void cleanup() {
@@ -232,7 +248,7 @@ public class FileUploadOperation {
                 remove(fileKey + "_id").
                 remove(fileKey + "_iv").
                 remove(fileKey + "_key").
-                remove(fileKey + "_ivc").commit();
+                remove(fileKey + "_ivc").apply();
         try {
             if (stream != null) {
                 stream.close();
@@ -311,11 +327,12 @@ public class FileUploadOperation {
             return;
         }
 
-        final TLObject finalRequest;
+        final TLMethod<?> finalRequest;
         final int currentRequestPartNum;
 
         final int currentRequestBytes;
         final byte[] currentRequestIv;
+        NativeByteBuffer requestBuffer = null;
         try {
             started = true;
             if (stream == null) {
@@ -499,6 +516,10 @@ public class FileUploadOperation {
                 }
             }
 
+            if (currentUploadRequetsCount >= maxRequestsCount) {
+                return;
+            }
+
             if (estimatedSize != 0) {
                 if (readBytesCount + uploadChunkSize > availableSize) {
                     return;
@@ -524,6 +545,7 @@ public class FileUploadOperation {
                 toAdd += 16 - currentRequestBytes % 16;
             }
             NativeByteBuffer sendBuffer = new NativeByteBuffer(currentRequestBytes + toAdd);
+            requestBuffer = sendBuffer;
             if (nextPartFirst || currentRequestBytes != uploadChunkSize || estimatedSize == 0 && totalPartsCount == currentPartNum + 1) {
                 if (uploadFirstPartLater) {
                     nextPartFirst = true;
@@ -538,14 +560,13 @@ public class FileUploadOperation {
                     sendBuffer.writeByte(0);
                 }
                 Utilities.aesIgeEncryption(sendBuffer.buffer, key, ivChange, true, true, 0, currentRequestBytes + toAdd);
-                currentRequestIv = freeRequestIvs.get(0);
+                currentRequestIv = freeRequestIvs.isEmpty() ? new byte[32] : freeRequestIvs.remove(0);
                 System.arraycopy(ivChange, 0, currentRequestIv, 0, 32);
-                freeRequestIvs.remove(0);
             } else {
                 currentRequestIv = null;
             }
             if (isBigFile) {
-                TLRPC.TL_upload_saveBigFilePart req = new TLRPC.TL_upload_saveBigFilePart();
+                TLMethod_upload_saveBigFilePart req = new TLMethod_upload_saveBigFilePart();
                 req.file_part = currentRequestPartNum = currentPartNum;
                 req.file_id = currentFileId;
                 if (estimatedSize != 0) {
@@ -556,7 +577,7 @@ public class FileUploadOperation {
                 req.bytes = sendBuffer;
                 finalRequest = req;
             } else {
-                TLRPC.TL_upload_saveFilePart req = new TLRPC.TL_upload_saveFilePart();
+                TLMethod_upload_saveFilePart req = new TLMethod_upload_saveFilePart();
                 req.file_part = currentRequestPartNum = currentPartNum;
                 req.file_id = currentFileId;
                 req.bytes = sendBuffer;
@@ -570,7 +591,12 @@ public class FileUploadOperation {
             readBytesCount += currentRequestBytes;
         } catch (Exception e) {
             FileLog.e(e);
-            state = 4;
+            if (requestBuffer != null) {
+                requestBuffer.reuse();
+            }
+            if (!switchState(1, 4)) {
+                return;
+            }
             delegate.didFailedUploadingFile(this);
             cleanup();
             return;
@@ -578,7 +604,7 @@ public class FileUploadOperation {
         currentPartNum++;
         currentUploadRequetsCount++;
         final int requestNumFinal = requestNum++;
-        final long currentRequestBytesOffset = currentRequestPartNum + currentRequestBytes;
+        final long currentRequestBytesOffset = readBytesCount;
         final int requestSize = finalRequest.getObjectSize() + 4;
         final int currentOperationGuid = operationGuid;
 
@@ -628,7 +654,7 @@ public class FileUploadOperation {
             }
             requestTokens.delete(requestNumFinal);
             AndroidUtilities.runOnUIThread(() -> uiRequestTokens.remove((Integer) requestToken[0]));
-            if (response instanceof TLRPC.TL_boolTrue) {
+            if (TLGen_Bool.boolTrue.is(response)) {
                 if (state != 1) {
                     return;
                 }
@@ -641,14 +667,13 @@ public class FileUploadOperation {
                 }
                 delegate.didChangedUploadProgress(FileUploadOperation.this, uploadedBytesCount, size);
                 currentUploadRequetsCount--;
-                if (isLastPart && currentUploadRequetsCount == 0 && state == 1) {
-                    state = 3;
+                if (isLastPart && currentUploadRequetsCount == 0 && switchState(1, 3)) {
                     if (key == null) {
-                        TLRPC.InputFile result;
+                        TLGen_InputFile result;
                         if (isBigFile) {
-                            result = new TLRPC.TL_inputFileBig();
+                            result = new TLGen_InputFile_inputFileBig();
                         } else {
-                            result = new TLRPC.TL_inputFile();
+                            result = new TLGen_InputFile_inputFile();
                             result.md5_checksum = "";
                         }
                         result.parts = currentPartNum;
@@ -657,11 +682,11 @@ public class FileUploadOperation {
                         delegate.didFinishUploadingFile(FileUploadOperation.this, result, null, null, null);
                         cleanup();
                     } else {
-                        TLRPC.InputEncryptedFile result;
+                        TLGen_InputEncryptedFile result;
                         if (isBigFile) {
-                            result = new TLRPC.TL_inputEncryptedFileBigUploaded();
+                            result = new TLGen_InputEncryptedFile_inputEncryptedFileBigUploaded();
                         } else {
-                            result = new TLRPC.TL_inputEncryptedFileUploaded();
+                            result = new TLGen_InputEncryptedFile_inputEncryptedFileUploaded();
                             result.md5_checksum = "";
                         }
                         result.parts = currentPartNum;
@@ -705,7 +730,7 @@ public class FileUploadOperation {
                                 if (isEncrypted) {
                                     editor.putString(fileKey + "_ivc", Utilities.bytesToHex(ivToSave));
                                 }
-                                editor.commit();
+                                editor.apply();
                             }
                         } else {
                             UploadCachedResult result = new UploadCachedResult();
@@ -721,7 +746,9 @@ public class FileUploadOperation {
                     startUploadRequests();
                 }
             } else {
-                state = 4;
+                if (!switchState(1, 4)) {
+                    return;
+                }
                 delegate.didFailedUploadingFile(FileUploadOperation.this);
                 cleanup();
             }

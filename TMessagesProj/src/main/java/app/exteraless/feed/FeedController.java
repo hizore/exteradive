@@ -1,5 +1,7 @@
 package app.exteraless.feed;
 
+import org.telegram.tlgen.*;
+
 import android.util.SparseArray;
 import android.util.SparseIntArray;
 
@@ -79,6 +81,7 @@ public class FeedController implements NotificationCenter.NotificationCenterDele
     private int heldLoadIndex;
     private int uiActiveClients;
     private int resumedUiClients;
+    private boolean trimmedWhileHidden;
 
     private boolean hasChannels;
     private boolean hasIncludedChannels;
@@ -90,7 +93,7 @@ public class FeedController implements NotificationCenter.NotificationCenterDele
     private boolean badgeRefreshPending;
 
     public interface ChannelsCallback {
-        void onChannels(ArrayList<TLRPC.Chat> channels, int includedCount);
+        void onChannels(ArrayList<TLGen_Chat> channels, int includedCount);
     }
 
     public static final class SavedScrollPosition {
@@ -158,7 +161,7 @@ public class FeedController implements NotificationCenter.NotificationCenterDele
      * Канал годится для ленты, если это именно канал (не супергруппа и не сообщество)
      * и пользователь из него не вышел.
      */
-    public static boolean isEligibleChannel(TLRPC.Chat chat) {
+    public static boolean isEligibleChannel(TLGen_Chat chat) {
         return chat != null
                 && ChatObject.isChannelAndNotMegaGroup(chat)
                 && !ChatObject.isCommunity(chat)
@@ -172,7 +175,23 @@ public class FeedController implements NotificationCenter.NotificationCenterDele
         notificationCenter.addObserver(this, NotificationCenter.messagesDeleted);
         notificationCenter.addObserver(this, NotificationCenter.historyCleared);
         notificationCenter.addObserver(this, NotificationCenter.didReceiveNewMessages);
+        notificationCenter.addObserver(this, NotificationCenter.replaceMessagesObjects);
         FeedChannelRegistry.getInstance(account).addListener(this::onFeedChannelsChanged);
+    }
+
+    public static void onAppDidLogout(int account) {
+        FeedConfig.getInstance(account).reset();
+        FeedController controller = Instance[account];
+        if (controller == null) {
+            return;
+        }
+        controller.clear(false);
+        controller.loader.invalidateChannelCache();
+        controller.hasChannels = false;
+        controller.hasIncludedChannels = false;
+        controller.cachedIncludedChannelCount = 0;
+        controller.initialUnreadScrollPending = true;
+        controller.badgeRefreshPending = false;
     }
 
     private static int getInactiveCacheCap() {
@@ -231,15 +250,15 @@ public class FeedController implements NotificationCenter.NotificationCenterDele
         return true;
     }
 
-    private ArrayList<MessageObject> createMessageObjects(ArrayList<TLRPC.Message> messages, ArrayList<TLRPC.User> users, ArrayList<TLRPC.Chat> chats) {
-        HashMap<Long, TLRPC.User> usersMap = new HashMap<>();
-        HashMap<Long, TLRPC.Chat> chatsMap = new HashMap<>();
+    private ArrayList<MessageObject> createMessageObjects(ArrayList<TLRPC.Message> messages, ArrayList<TLGen_User> users, ArrayList<TLGen_Chat> chats) {
+        HashMap<Long, TLGen_User> usersMap = new HashMap<>();
+        HashMap<Long, TLGen_Chat> chatsMap = new HashMap<>();
         for (int a = 0, N = users.size(); a < N; a++) {
-            TLRPC.User user = users.get(a);
+            TLGen_User user = users.get(a);
             usersMap.put(user.id, user);
         }
         for (int a = 0, N = chats.size(); a < N; a++) {
-            TLRPC.Chat chat = chats.get(a);
+            TLGen_Chat chat = chats.get(a);
             chatsMap.put(chat.id, chat);
         }
         ArrayList<MessageObject> result = new ArrayList<>(messages.size());
@@ -329,7 +348,7 @@ public class FeedController implements NotificationCenter.NotificationCenterDele
     private void pruneStaleExclusions(FeedConfig config, MessagesController messagesController) {
         HashSet<Long> stale = null;
         for (Long dialogId : config.getExcludedSnapshot()) {
-            TLRPC.Chat chat = messagesController.getChat(-dialogId);
+            TLGen_Chat chat = messagesController.getChat(-dialogId);
             if (chat != null && !isEligibleChannel(chat)) {
                 if (stale == null) {
                     stale = new HashSet<>();
@@ -344,7 +363,7 @@ public class FeedController implements NotificationCenter.NotificationCenterDele
         HashSet<Long> staleMembers = null;
         for (FeedConfig.Category category : config.getCategories()) {
             for (Long dialogId : category.getChannels()) {
-                TLRPC.Chat chat = messagesController.getChat(-dialogId);
+                TLGen_Chat chat = messagesController.getChat(-dialogId);
                 if (chat != null && !isEligibleChannel(chat)) {
                     if (staleMembers == null) {
                         staleMembers = new HashSet<>();
@@ -663,23 +682,23 @@ public class FeedController implements NotificationCenter.NotificationCenterDele
         }
     }
 
-    private void updateReplies(LongSparseArray<SparseArray<TLRPC.MessageReplies>> repliesArray, boolean added, ArrayList<MessageObject> updated) {
+    private void updateReplies(LongSparseArray<SparseArray<TLGen_MessageReplies>> repliesArray, boolean added, ArrayList<MessageObject> updated) {
         if (repliesArray == null) {
             return;
         }
         for (int a = 0; a < repliesArray.size(); a++) {
             long dialogId = repliesArray.keyAt(a);
-            SparseArray<TLRPC.MessageReplies> values = repliesArray.valueAt(a);
+            SparseArray<TLGen_MessageReplies> values = repliesArray.valueAt(a);
             for (int b = 0; b < values.size(); b++) {
                 MessageObject messageObject = getMessage(dialogId, values.keyAt(b));
-                TLRPC.MessageReplies update = values.valueAt(b);
+                TLGen_MessageReplies update = values.valueAt(b);
                 if (messageObject == null || update == null) {
                     continue;
                 }
                 TLRPC.Message owner = messageObject.messageOwner;
                 if (added) {
                     if (owner.replies == null) {
-                        owner.replies = new TLRPC.TL_messageReplies();
+                        owner.replies = new TLGen_MessageReplies_messageReplies();
                     }
                     owner.replies.replies += update.replies;
                     for (int c = 0; c < update.recent_repliers.size(); c++) {
@@ -722,10 +741,15 @@ public class FeedController implements NotificationCenter.NotificationCenterDele
     }
 
     public void clear() {
+        clear(true);
+    }
+
+    private void clear(boolean flushPendingReads) {
         sessionGeneration++;
         configGeneration = FeedConfig.getInstance(currentAccount).getGeneration();
-        unreadTracker.clear();
+        unreadTracker.clear(flushPendingReads);
         store.clear();
+        trimmedWhileHidden = false;
         loading = false;
         loadingNewer = false;
         olderPagingBoundsDirty = false;
@@ -800,6 +824,11 @@ public class FeedController implements NotificationCenter.NotificationCenterDele
                 return;
             }
             scheduleClosedRefresh();
+        } else if (id == NotificationCenter.replaceMessagesObjects) {
+            if (isUiActive()) {
+                return;
+            }
+            FeedMessageUtils.createReplacements(currentAccount, (Long) args[0], (ArrayList<MessageObject>) args[1]);
         }
     }
 
@@ -855,10 +884,18 @@ public class FeedController implements NotificationCenter.NotificationCenterDele
     }
 
     public boolean isIncludedChannelPost(long dialogId) {
-        if (!DialogObject.isChatDialog(dialogId) || FeedConfig.getInstance(currentAccount).isExcluded(dialogId)) {
+        FeedConfig config = FeedConfig.getInstance(currentAccount);
+        if (!DialogObject.isChatDialog(dialogId) || config.isExcluded(dialogId)) {
             return false;
         }
-        return isEligibleChannel(MessagesController.getInstance(currentAccount).getChat(-dialogId));
+        MessagesController messagesController = MessagesController.getInstance(currentAccount);
+        if (!config.getIncludeArchived()) {
+            TLGen_Dialog dialog = messagesController.dialogs_dict.get(dialogId);
+            if (dialog != null && dialog.folder_id == 1) {
+                return false;
+            }
+        }
+        return isEligibleChannel(messagesController.getChat(-dialogId));
     }
 
     public void loadChannels(ChannelsCallback callback) {
@@ -1036,7 +1073,25 @@ public class FeedController implements NotificationCenter.NotificationCenterDele
             resumedUiClients++;
         } else if (resumedUiClients > 0) {
             resumedUiClients--;
+            if (resumedUiClients == 0) {
+                trimForHiddenUi();
+            }
         }
+    }
+
+    public void trimForHiddenUi() {
+        if (resumedUiClients > 0 || store.isEmpty()) {
+            return;
+        }
+        if (store.trim(getInactiveCacheCap() * 2)) {
+            trimmedWhileHidden = true;
+        }
+    }
+
+    public boolean consumeHiddenTrim() {
+        boolean trimmed = trimmedWhileHidden;
+        trimmedWhileHidden = false;
+        return trimmed;
     }
 
     public void trimForInactiveCache() {
@@ -1047,7 +1102,7 @@ public class FeedController implements NotificationCenter.NotificationCenterDele
     }
 
     public ArrayList<MessageObject> updateViews(LongSparseArray<SparseIntArray> views, LongSparseArray<SparseIntArray> forwards,
-                                                LongSparseArray<SparseArray<TLRPC.MessageReplies>> replies, boolean addedReplies) {
+                                                LongSparseArray<SparseArray<TLGen_MessageReplies>> replies, boolean addedReplies) {
         ArrayList<MessageObject> updated = new ArrayList<>();
         updateCounters(views, true, updated);
         updateCounters(forwards, false, updated);

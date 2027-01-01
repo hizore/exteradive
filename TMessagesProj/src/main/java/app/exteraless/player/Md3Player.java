@@ -1,5 +1,7 @@
 package app.exteraless.player;
 
+import org.telegram.tlgen.*;
+
 import android.app.Dialog;
 import android.content.Context;
 import android.os.Bundle;
@@ -64,8 +66,8 @@ public final class Md3Player {
         if (id != 0) {
             if (id == UserConfig.getInstance(message.currentAccount).getClientUserId()) return LocaleController.getString(R.string.FromYou);
             TLObject peer = MessagesController.getInstance(message.currentAccount).getUserOrChat(id);
-            if (peer instanceof TLRPC.User) return UserObject.getUserName((TLRPC.User) peer);
-            if (peer instanceof TLRPC.Chat) return ((TLRPC.Chat) peer).title;
+            if (peer instanceof TLGen_User) return UserObject.getUserName((TLGen_User) peer);
+            if (peer instanceof TLGen_Chat) return ((TLGen_Chat) peer).title;
         }
         String name = message.messageOwner.fwd_from == null ? null : message.messageOwner.fwd_from.from_name;
         return android.text.TextUtils.isEmpty(name) ? LocaleController.getString(R.string.AudioUnknownArtist) : name;

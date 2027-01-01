@@ -1202,7 +1202,7 @@ public class RecordedAudioPlayerView extends View {
                 setPlaying(false);
                 if (newStyleDelegate != null) newStyleDelegate.onTrimmingChanged(true);
                 try {
-                    performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP, android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                    tw.nekomimi.nekogram.utils.AndroidUtil.hapticTap(this, android.view.HapticFeedbackConstants.KEYBOARD_TAP, android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
                 } catch (Exception ignore) {}
             } else {
                 playPressed = true;

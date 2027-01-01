@@ -1,5 +1,7 @@
 package app.exteraless.plugins.ui.components;
 
+import org.telegram.tlgen.*;
+
 import android.text.TextUtils;
 
 import org.telegram.messenger.FileLog;
@@ -31,10 +33,43 @@ public final class PluginFileViewer {
     }
 
     public static boolean canOpen(File file) {
-        if (file == null || !file.isFile() || file.length() > MAX_SIZE) {
+        if (file == null || !file.isFile() || file.length() > MAX_SIZE || file.length() == 0) {
             return false;
         }
-        return readSource(file) != null;
+        return isZip(file) ? hasSourceEntry(file) : looksLikeText(file);
+    }
+
+    private static boolean hasSourceEntry(File file) {
+        try (ZipFile archive = new ZipFile(file)) {
+            Enumeration<? extends ZipEntry> entries = archive.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                if (!entry.isDirectory() && entry.getName().endsWith(".py") && entry.getSize() <= MAX_SIZE) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean looksLikeText(File file) {
+        try (FileInputStream stream = new FileInputStream(file)) {
+            byte[] head = new byte[4096];
+            int read = stream.read(head);
+            if (read <= 0) {
+                return false;
+            }
+            for (int a = 0; a < read; a++) {
+                if (head[a] == 0) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     public static boolean open(BaseFragment fragment, File file, String fileName) {
@@ -103,7 +138,12 @@ public final class PluginFileViewer {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 byte[] buffer = new byte[8192];
                 int read;
+                long total = 0;
                 while ((read = stream.read(buffer)) > 0) {
+                    total += read;
+                    if (total > MAX_SIZE) {
+                        return null;
+                    }
                     out.write(buffer, 0, read);
                 }
                 return best.getName() + "\n\n"
@@ -130,12 +170,12 @@ public final class PluginFileViewer {
 
     private static MessageObject createMessageObject(File file, String fileName, String source) {
         try {
-            TL_iv.TL_page page = new TL_iv.TL_page();
+            TLGen_Page_page page = new TLGen_Page_page();
             page.local = file;
             page.url = fileName;
             MarkdownUtils.appendPreformattedBlocks(page.blocks, source, "python", CHUNK_SIZE);
 
-            TLRPC.TL_webPage webPage = new TLRPC.TL_webPage();
+            TLGen_WebPage_webPage webPage = new TLGen_WebPage_webPage();
             webPage.id = file.getAbsolutePath().hashCode();
             webPage.url = fileName;
             webPage.display_url = fileName;
@@ -149,10 +189,10 @@ public final class PluginFileViewer {
             message.date = (int) (System.currentTimeMillis() / 1000);
             message.message = fileName;
             message.out = true;
-            TLRPC.TL_peerUser peer = new TLRPC.TL_peerUser();
+            TLGen_Peer_peerUser peer = new TLGen_Peer_peerUser();
             peer.user_id = selfId;
             message.peer_id = peer;
-            TLRPC.TL_peerUser from = new TLRPC.TL_peerUser();
+            TLGen_Peer_peerUser from = new TLGen_Peer_peerUser();
             from.user_id = selfId;
             message.from_id = from;
             TLRPC.TL_messageMediaWebPage media = new TLRPC.TL_messageMediaWebPage();

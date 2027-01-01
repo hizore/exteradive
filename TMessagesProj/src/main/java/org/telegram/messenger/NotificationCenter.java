@@ -64,6 +64,8 @@ public class NotificationCenter {
     public static final int contactsImported = totalEvents++;
     public static final int hasNewContactsToImport = totalEvents++;
     public static final int channelNewsUpdated = totalEvents++;
+    public static final int newsSettingsUpdated = totalEvents++;
+    public static final int newsFeedRead = totalEvents++;
     public static final int chatDidCreated = totalEvents++;
     public static final int chatDidFailCreate = totalEvents++;
     public static final int chatInfoDidLoad = totalEvents++;
@@ -240,6 +242,9 @@ public class NotificationCenter {
     public static final int storiesLimitUpdate = totalEvents++;
     public static final int storiesSendAsUpdate = totalEvents++;
     public static final int unconfirmedAuthUpdate = totalEvents++;
+    public static final int simBindStateChanged = totalEvents++;
+    public static final int simBindUnfrozen = totalEvents++;
+    public static final int simBindSuggest = totalEvents++;
     public static final int dialogPhotosUpdate = totalEvents++;
     public static final int channelRecommendationsLoaded = totalEvents++;
     public static final int savedMessagesDialogsUpdate = totalEvents++;
@@ -291,6 +296,7 @@ public class NotificationCenter {
     public static final int updatedChatRanks = totalEvents++;
     public static final int joinedGroup = totalEvents++;
     public static final int loadedAiComposeTones = totalEvents++;
+    public static final int agentSettingsUpdated = totalEvents++;
     public static final int updatedChatbot = totalEvents++;
     public static final int walletUpdate = totalEvents++;
     public static final int walletTransactionsUpdate = totalEvents++;
@@ -548,7 +554,7 @@ public class NotificationCenter {
         }
         if (minTime != Long.MAX_VALUE) {
             long time = EXPIRE_NOTIFICATIONS_TIME - (currentTime - minTime);
-            AndroidUtilities.runOnUIThread(() -> checkForExpiredNotifications = this::checkForExpiredNotifications, Math.max(17, time));
+            AndroidUtilities.runOnUIThread(checkForExpiredNotifications = this::checkForExpiredNotifications, Math.max(17, time));
         }
     }
 

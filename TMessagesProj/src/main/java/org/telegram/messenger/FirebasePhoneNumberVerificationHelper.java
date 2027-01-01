@@ -1,4 +1,5 @@
 package org.telegram.messenger;
+import org.telegram.tlgen.*;
 
 import android.content.Context;
 
@@ -46,13 +47,13 @@ public final class FirebasePhoneNumberVerificationHelper {
         });
     }
 
-    public static Task<TLRPC.auth_Authorization> loginViaFirebasePhoneNumberVerification(
+    public static Task<TLGen_auth_Authorization> loginViaFirebasePhoneNumberVerification(
         Context context,
         int currentAccount,
         CancellationToken cancellationToken,
         @Nullable Runnable onVerifying
     ) {
-        final TaskCompletionSource<TLRPC.auth_Authorization> taskSource = new TaskCompletionSource<>(cancellationToken);
+        final TaskCompletionSource<TLGen_auth_Authorization> taskSource = new TaskCompletionSource<>(cancellationToken);
         AndroidUtilities.runOnUIThread(() -> taskSource.trySetException(new IllegalStateException("fpnv is not supported in DiveLite")));
         return taskSource.getTask();
     }

@@ -1,5 +1,7 @@
 package app.exteraless.player;
 
+import org.telegram.tlgen.*;
+
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -119,7 +121,7 @@ public final class PlayerActions {
         } else if (DialogObject.isUserDialog(did)) {
             args.putLong("user_id", did);
         } else {
-            TLRPC.Chat chat = messages.getChat(-did);
+            TLGen_Chat chat = messages.getChat(-did);
             if (chat != null && chat.migrated_to != null) {
                 args.putInt("migrated_to", (int) did);
                 args.putLong("chat_id", chat.migrated_to.channel_id);
@@ -324,19 +326,23 @@ public final class PlayerActions {
         final int account = messageObject.currentAccount;
         final TLRPC.Document document = messageObject.getDocument();
         if (document == null) {
+            final TLRPC.TL_error error = new TLRPC.TL_error();
+            error.code = 400;
+            error.text = "MEDIA_EMPTY";
+            AndroidUtilities.runOnUIThread(() -> callback.onResult(error));
             return;
         }
         final long documentId = document.id;
-        final TLRPC.TL_account_saveMusic req = new TLRPC.TL_account_saveMusic();
+        final TLMethod_account_saveMusic req = new TLMethod_account_saveMusic();
         req.unsave = !save;
-        req.id = new TLRPC.TL_inputDocument();
+        req.id = new TLGen_InputDocument_inputDocument();
         req.id.id = documentId;
         req.id.access_hash = document.access_hash;
         req.id.file_reference = document.file_reference != null ? document.file_reference : new byte[0];
         ConnectionsManager.getInstance(account).sendRequest(req, (res, err) -> {
             if (err != null && FileRefController.isFileRefError(err.text) && !triedFileRef && messageObject.getId() > 0) {
                 refetch(messageObject, fresh -> {
-                    if (fresh != null) {
+                    if (fresh != null && fresh.getDocument() != null) {
                         saveToProfile(fresh, save, callback, true);
                     } else {
                         AndroidUtilities.runOnUIThread(() -> callback.onResult(err));
@@ -351,7 +357,7 @@ public final class PlayerActions {
             AndroidUtilities.runOnUIThread(() -> {
                 MessagesController.getInstance(account).getSavedMusicIds().update(documentId, save);
                 long selfId = UserConfig.getInstance(account).getClientUserId();
-                TLRPC.UserFull userInfo = MessagesController.getInstance(account).getUserFull(selfId);
+                TLGen_UserFull userInfo = MessagesController.getInstance(account).getUserFull(selfId);
                 if (userInfo != null) {
                     if (save) {
                         userInfo.flags2 |= TLObject.FLAG_21;
@@ -375,21 +381,21 @@ public final class PlayerActions {
     private static void refetch(MessageObject messageObject, MessageCallback callback) {
         final int account = messageObject.currentAccount;
         final int msgId = messageObject.getId();
-        TLObject request;
+        org.telegram.tgnet.TLMethod<?> request;
         if (messageObject.getDialogId() >= 0) {
-            TLRPC.TL_messages_getMessages req = new TLRPC.TL_messages_getMessages();
-            req.id.add(msgId);
+            TLMethod_messages_getMessages req = new TLMethod_messages_getMessages();
+            req.id.add(org.telegram.messenger.utils.tlutils.TLInputMessageHelper.of(msgId));
             request = req;
         } else {
-            TLRPC.TL_channels_getMessages req = new TLRPC.TL_channels_getMessages();
+            TLMethod_channels_getMessages req = new TLMethod_channels_getMessages();
             req.channel = MessagesController.getInstance(account).getInputChannel(-messageObject.getDialogId());
-            req.id.add(msgId);
+            req.id.add(org.telegram.messenger.utils.tlutils.TLInputMessageHelper.of(msgId));
             request = req;
         }
         ConnectionsManager.getInstance(account).sendRequest(request, (res, err) -> {
             MessageObject fresh = null;
-            if (res instanceof TLRPC.messages_Messages) {
-                TLRPC.messages_Messages r = (TLRPC.messages_Messages) res;
+            if (res instanceof TLGen_messages_Messages) {
+                TLGen_messages_Messages r = (TLGen_messages_Messages) res;
                 for (int i = 0; i < r.messages.size(); i++) {
                     if (r.messages.get(i).id == msgId) {
                         fresh = new MessageObject(account, r.messages.get(i), false, true);

@@ -8,6 +8,8 @@
 
 package org.telegram.ui.Components;
 
+import org.telegram.tlgen.*;
+
 import static org.telegram.messenger.AndroidUtilities.dp;
 
 import android.Manifest;
@@ -156,8 +158,8 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
     private boolean initialCameraFront = true;
     private volatile boolean cameraReady;
     private AnimatorSet muteAnimation;
-    private TLRPC.InputFile file;
-    private TLRPC.InputEncryptedFile encryptedFile;
+    private TLGen_InputFile file;
+    private TLGen_InputEncryptedFile encryptedFile;
     private byte[] key;
     private byte[] iv;
     private long size;
@@ -201,8 +203,7 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
     private final boolean useCameraX = cameraType == app.exteraless.chats.ChatsConfig.CAMERA_TYPE_CAMERA_X;
     private final boolean useCamera2 = !useCameraX
             && (cameraType == app.exteraless.chats.ChatsConfig.CAMERA_TYPE_CAMERA_2
-                || cameraType == app.exteraless.chats.ChatsConfig.CAMERA_TYPE_TELEGRAM
-                 || SharedConfig.isUsingCamera2());
+                || cameraType == app.exteraless.chats.ChatsConfig.CAMERA_TYPE_TELEGRAM);
     /** Зум у Camera2 и CameraX — кратность (min..max), у Camera1 — доля 0..1. */
     private final boolean useRatioZoom = useCamera2 || useCameraX;
     private CameraSession cameraSession;
@@ -210,7 +211,6 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
     private Camera2Session[] camera2Sessions = new Camera2Session[2];
     private Camera2Session camera2SessionCurrent;
     private volatile app.exteraless.camera.CameraXSession cameraXSession;
-    private float cameraXRearLensRatio = Float.NaN;
     private app.exteraless.camera.CameraXSession.CameraLifecycle camLifecycle;
     private boolean needDrawFlickerStub;
     private volatile long legacyCameraSwitchStartedNs;
@@ -371,7 +371,6 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
         zoomSlider = new app.exteraless.camera.InstantCameraZoomSlider(context, resourcesProvider);
         zoomSlider.setOpenAlpha(0f);
         zoomSlider.setOnCameraZoomChangeListener(this::onZoomSliderChanged);
-        zoomSlider.setOnRearLensChangeListener(this::selectCameraXRearLens);
         addView(zoomSlider, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
 
 
@@ -696,8 +695,8 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
         if (id == NotificationCenter.fileUploaded) {
             final String location = (String) args[0];
             if (cameraFile != null && cameraFile.getAbsolutePath().equals(location)) {
-                file = (TLRPC.InputFile) args[1];
-                encryptedFile = (TLRPC.InputEncryptedFile) args[2];
+                file = (TLGen_InputFile) args[1];
+                encryptedFile = (TLGen_InputEncryptedFile) args[2];
                 size = (Long) args[5];
                 if (encryptedFile != null) {
                     key = (byte[]) args[3];
@@ -861,7 +860,6 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
         cameraReady = false;
         selectedCamera = null;
         if (!fromPaused) {
-            cameraXRearLensRatio = Float.NaN;
             int cameraMode = NaConfig.INSTANCE.getCameraInVideoMessages().Int();
             if (cameraMode != 2) {
                 isFrontface = (cameraMode == 0); // 0 = front, 1 = rear
@@ -1346,21 +1344,6 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
         }
     }
 
-    private void selectCameraXRearLens(float ratio) {
-        final app.exteraless.camera.CameraXSession session = cameraXSession;
-        if (cameraThread == null || flipAnimationInProgress || session == null || !session.canSelectRearLens(ratio)) return;
-        resetZoomOnCameraSwitch();
-        if (ratio == session.getRearLensRatio()) {
-            final float base = session.getBaseZoomRatio();
-            zoomSlider.setCameraXZoomRatio(base);
-            pinchScale = base;
-            return;
-        }
-        zoomSlider.beginCameraSwitch();
-        cameraReady = false;
-        session.selectRearLens(ratio);
-    }
-
     private void releaseCameraXSession() {
         final app.exteraless.camera.CameraXSession session = cameraXSession;
         if (session == null) {
@@ -1578,9 +1561,6 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
 
     @Deprecated // used for old Camera1 API only
     private boolean allowBigSizeCamera() {
-        if (SharedConfig.bigCameraForRound) {
-            return true;
-        }
         if (SharedConfig.deviceIsAboveAverage()) {
             return true;
         }
@@ -1638,7 +1618,7 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                     final app.exteraless.camera.CameraXSession session =
                             new app.exteraless.camera.CameraXSession(camLifecycle, surfaceProvider);
                     cameraXSession = session;
-                    session.initCamera(getContext(), isFrontface, bothCameras, cameraXRearLensRatio, () -> {
+                    session.initCamera(getContext(), isFrontface, bothCameras, () -> {
                         if (cameraXSession != session) {
                             return;
                         }
@@ -1649,7 +1629,6 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                             cameraThread.flipSurfaces();
                         }
                         bothCameras = dual;
-                        if (!isFrontface && session.isReady()) cameraXRearLensRatio = session.getRearLensRatio();
                         if (cameraThread != null) {
                             cameraThread.setOrientation();
                         }
@@ -1952,9 +1931,6 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 }
                 finish();
                 return false;
-            }
-            if (useCameraX && app.exteraless.chats.ChatsConfig.extendedFramesPerSecond.Bool()) {
-                EGL14.eglSwapInterval(EGL14.eglGetCurrentDisplay(), 0);
             }
 
             updateScale();
@@ -2437,6 +2413,7 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                     } catch (Exception e) {
                         FileLog.e(e);
                         encoder.handleStopRecording(0, null);
+                        encoder.releaseFailedStart();
                         Looper.myLooper().quit();
                     }
                     break;
@@ -2523,9 +2500,11 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
         private static final int IFRAME_INTERVAL = 1;
 
         /**
-         * Configure once for the fastest requested input; the first lens may run at 30 fps
-         * and a later lens at 60. The MP4 timeline always uses the frames' timestamps.
+         * Реальная частота кадров для энкодера. Перенос из exteraGram 12.9.0,
+         * InstantCameraView.java:2429: 60 отдаётся только если драйвер подтвердил
+         * расширенный диапазон, иначе кадры снимутся в 60, а запишутся как 30.
          */
+        /** Частота, с которой энкодер реально настроен: она же уходит в VideoEditedInfo. */
         private int encoderFrameRate = FRAME_RATE;
 
         private int resolveEncoderFrameRate() {
@@ -2533,7 +2512,8 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 return FRAME_RATE;
             }
             if (useCameraX) {
-                return 60;
+                final app.exteraless.camera.CameraXSession session = cameraXSession;
+                return session != null ? session.getRecordingFrameRate() : FRAME_RATE;
             }
             if (useCamera2) {
                 final Camera2Session session = camera2SessionCurrent;
@@ -2608,7 +2588,16 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
 
         private AudioRecord audioRecorder;
 
-        private ArrayBlockingQueue<AudioBufferInfo> buffers = new ArrayBlockingQueue<>(10);
+        private static final int INITIAL_AUDIO_BUFFERS = 3;
+        private static final int MAX_AUDIO_BUFFERS = 30;
+        /** Sound kept while the first video frame is awaited (about 2 seconds); older sound is not written anyway. */
+        private static final int MAX_AUDIO_BUFFERS_BEFORE_VIDEO = 10;
+        private static final long AUDIO_STOP_TIMEOUT_MS = 3000;
+
+        private ArrayBlockingQueue<AudioBufferInfo> buffers = new ArrayBlockingQueue<>(MAX_AUDIO_BUFFERS);
+        /** Encoder thread only. */
+        private boolean audioEosQueued;
+        private long audioStopDeadline;
         private ArrayList<Bitmap> keyframeThumbs = new ArrayList<>();
         private DispatchQueue generateKeyframeThumbsQueue;
         private int frameCount;
@@ -2628,6 +2617,12 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 boolean shouldUseTimestamp = true;
                 long audioFramesRead = 0;
                 final int audioFrameBytes = 2 * Math.max(1, audioRecorder.getChannelCount());
+                int createdBuffers = INITIAL_AUDIO_BUFFERS;
+                int droppedBuffers = 0;
+                int emptyReads = 0;
+                // Read into when no buffer may be created: the sound is dropped, but the reads go on in real time
+                // and the timestamps stay right. It never leaves this thread while the recording runs.
+                AudioBufferInfo spareBuffer = new AudioBufferInfo();
 
                 while (!done) {
                     if ((!running || pauseRecorder) && audioRecorder.getRecordingState() != AudioRecord.RECORDSTATE_STOPPED) {
@@ -2640,17 +2635,26 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                             break;
                         }
                     }
-                    AudioBufferInfo buffer;
-                    if (buffers.isEmpty()) {
+                    AudioBufferInfo buffer = buffers.poll();
+                    if (buffer == null && createdBuffers < MAX_AUDIO_BUFFERS) {
                         try {
                             buffer = new AudioBufferInfo();
+                            createdBuffers++;
+                            if (BuildVars.LOGS_ENABLED) {
+                                FileLog.d("InstantCamera audio buffers created = " + createdBuffers + " of " + MAX_AUDIO_BUFFERS);
+                            }
                         } catch (OutOfMemoryError error) {
-                            System.gc();
-                            buffer = new AudioBufferInfo();
+                            // the space is taken by someone else: go on with the buffers there are
+                            FileLog.e("InstantCamera no memory for an audio buffer, created = " + createdBuffers);
                         }
-                    } else {
-                        buffer = buffers.poll();
                     }
+                    if (buffer == null) {
+                        if (spareBuffer == null) {
+                            spareBuffer = new AudioBufferInfo();
+                        }
+                        buffer = spareBuffer;
+                    }
+                    buffer.last = false;
                     buffer.lastWroteBuffer = 0;
                     buffer.results = AudioBufferInfo.MAX_SAMPLES;
                     for (int a = 0; a < AudioBufferInfo.MAX_SAMPLES; a++) {
@@ -2661,6 +2665,11 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                         ByteBuffer byteBuffer = buffer.buffer[a];
                         byteBuffer.rewind();
                         readResult = audioRecorder.read(byteBuffer, 2048);
+                        if (readResult > 0) {
+                            emptyReads = 0;
+                        } else if (running && emptyReads++ % 100 == 0) {
+                            FileLog.e("InstantCamera audio read returned " + readResult + ", empty reads = " + emptyReads + " created = " + createdBuffers + " pool = " + buffers.size());
+                        }
                         if (readResult > 0 && a % 2 == 0) {
                             byteBuffer.limit(readResult);
                             double s = 0;
@@ -2702,22 +2711,36 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                             audioPresentationTimeUs += bufferDurationUs;
                         }
                     }
-                    if (buffer.results >= 0 || buffer.last) {
-                        if (!running && buffer.results < AudioBufferInfo.MAX_SAMPLES) {
-                            done = true;
+                    final boolean stopping = !running;
+                    if (stopping && buffer.results < AudioBufferInfo.MAX_SAMPLES) {
+                        buffer.last = true;
+                        done = true;
+                    }
+                    if (buffer.results > 0 || buffer.last) {
+                        if (buffer == spareBuffer) {
+                            if (!stopping) {
+                                if (droppedBuffers++ % 25 == 0) {
+                                    FileLog.e("InstantCamera audio encoder is behind, dropped = " + droppedBuffers + " created = " + createdBuffers);
+                                }
+                                continue;
+                            }
+                            spareBuffer = null;
                         }
                         handler.sendMessage(handler.obtainMessage(MSG_AUDIOFRAME_AVAILABLE, buffer));
                     } else {
-                        if (!running) {
-                            done = true;
-                        } else {
-                            try {
-                                buffers.put(buffer);
-                            } catch (Exception ignore) {
+                        // nothing was read: keep the buffer and do not spin while the microphone gives nothing
+                        if (buffer != spareBuffer) {
+                            buffers.offer(buffer);
+                        }
+                        try {
+                            Thread.sleep(10);
+                        } catch (InterruptedException ignore) {
 
-                            }
                         }
                     }
+                }
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("InstantCamera audio thread finished, created = " + createdBuffers + " dropped = " + droppedBuffers + " pool = " + buffers.size());
                 }
                 try {
                     audioRecorder.release();
@@ -2801,8 +2824,7 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
             handler.sendMessage(handler.obtainMessage(MSG_RESUME_RECORDING));
         }
 
-        private long prevTimestamp;
-        private Integer prevInputCameraId;
+        long prevTimestamp;
         public void frameAvailable(SurfaceTexture st, Integer cameraId, long timestampInternal) {
             synchronized (sync) {
                 if (!ready) {
@@ -2832,9 +2854,7 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 }
                 timestamp -= cameraClockOffsetNs;
             }
-            if (timestamp == prevTimestamp && cameraId.equals(prevInputCameraId)) return;
             prevTimestamp = timestamp;
-            prevInputCameraId = cameraId;
             handler.removeMessages(MSG_VIDEOFRAME_AVAILABLE);
             handler.sendMessage(handler.obtainMessage(MSG_VIDEOFRAME_AVAILABLE, (int) (timestamp >> 32), (int) timestamp, cameraId));
         }
@@ -2854,18 +2874,52 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
             }
         }
 
+        private boolean isAudioStopTimedOut() {
+            final long now = SystemClock.elapsedRealtime();
+            if (audioStopDeadline == 0) {
+                audioStopDeadline = now + AUDIO_STOP_TIMEOUT_MS;
+            }
+            return now >= audioStopDeadline;
+        }
+
+        /** The end of the sound may not have reached the encoder; without it the final drain waits for nothing. */
+        private void finishAudioInput() {
+            if (audioEncoder == null || audioEosQueued || audioFirst == -1 || pauseRecorder || sendWhenDone == ENCODER_SEND_CANCEL) {
+                return;
+            }
+            try {
+                while (!isAudioStopTimedOut()) {
+                    int inputBufferIndex = audioEncoder.dequeueInputBuffer(10000);
+                    if (inputBufferIndex >= 0) {
+                        audioEncoder.queueInputBuffer(inputBufferIndex, 0, 0, Math.max(0, audioLast + audioLastDt), MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                        audioEosQueued = true;
+                        return;
+                    }
+                    drainEncoder(false);
+                }
+                FileLog.e("InstantCamera audio encoder does not take the end of the stream, buffersToWrite = " + buffersToWrite.size());
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+
         private void handleAudioFrameAvailable(AudioBufferInfo input) {
             if (pauseRecorder) {
+                buffers.offer(input);
                 return;
             }
             if (audioStopedByTime) {
+                buffers.offer(input);
                 return;
             }
             buffersToWrite.add(input);
             if (audioFirst == -1) {
                 if (videoFirst == -1) {
                     if (BuildVars.LOGS_ENABLED) {
-                        FileLog.d("InstantCamera video record not yet started");
+                        FileLog.d("InstantCamera video record not yet started, buffersToWrite = " + buffersToWrite.size());
+                    }
+                    while (buffersToWrite.size() > MAX_AUDIO_BUFFERS_BEFORE_VIDEO) {
+                        buffers.offer(buffersToWrite.remove(0));
                     }
                     return;
                 }
@@ -2900,6 +2954,7 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                             FileLog.d("InstantCamera first audio frame not found, removing buffers " + input.results);
                         }
                         buffersToWrite.remove(input);
+                        buffers.offer(input);
                     } else {
                         break;
                     }
@@ -2926,6 +2981,18 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 boolean isLast = false;
                 while (input != null) {
                     int inputBufferIndex = audioEncoder.dequeueInputBuffer(0);
+                    if (inputBufferIndex < 0) {
+                        // no room: the encoder may be waiting for its output to be taken
+                        drainEncoder(false);
+                        inputBufferIndex = audioEncoder.dequeueInputBuffer(running ? 5000 : 10000);
+                        if (inputBufferIndex < 0 && (running || isAudioStopTimedOut())) {
+                            // the rest stays in buffersToWrite and goes with the next buffer
+                            if (BuildVars.LOGS_ENABLED) {
+                                FileLog.d("InstantCamera audio encoder is busy, buffersToWrite = " + buffersToWrite.size() + " pool = " + buffers.size());
+                            }
+                            break;
+                        }
+                    }
                     if (inputBufferIndex >= 0) {
                         ByteBuffer inputBuffer;
                         inputBuffer = audioEncoder.getInputBuffer(inputBufferIndex);
@@ -2958,7 +3025,7 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                             if (a >= input.results - 1) {
                                 buffersToWrite.remove(input);
                                 if (running) {
-                                    buffers.put(input);
+                                    buffers.offer(input);
                                 }
                                 if (!buffersToWrite.isEmpty()) {
                                     input = buffersToWrite.get(0);
@@ -2977,6 +3044,9 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                         audioLastDt = time - audioLast;
                         audioLast = time;
                         audioEncoder.queueInputBuffer(inputBufferIndex, 0, inputBuffer.position(), time, isLast ? MediaCodec.BUFFER_FLAG_END_OF_STREAM : 0);
+                        if (isLast) {
+                            audioEosQueued = true;
+                        }
                     }
                 }
             } catch (Throwable e) {
@@ -3241,6 +3311,40 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
 
         private boolean sentMedia;
 
+        private void releaseEncoder(MediaCodec codec) {
+            if (codec == null) {
+                return;
+            }
+            try {
+                codec.stop();
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+            try {
+                codec.release();
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+
+        private void releaseEncoders() {
+            final MediaCodec video = videoEncoder;
+            final MediaCodec audio = audioEncoder;
+            videoEncoder = null;
+            audioEncoder = null;
+            releaseEncoder(video);
+            releaseEncoder(audio);
+        }
+
+        /** The recording did not start: the usual stop only marks it as stopped, and the looper quits right after. */
+        private void releaseFailedStart() {
+            releaseEncoders();
+            if (surface != null) {
+                surface.release();
+                surface = null;
+            }
+        }
+
         private void handleStopRecording(final int send, final SendOptions sendOptions) {
             final boolean runDone;
             if (send == ENCODER_SEND_SEND && (videoEditedInfo == null || !videoEditedInfo.needConvert()) && !delegate.isInScheduleMode()) {
@@ -3285,25 +3389,15 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
             }
             try {
                 FileLog.d("InstantCamera handleStopRecording drain encoders");
+                finishAudioInput();
                 drainEncoder(true);
             } catch (Exception e) {
                 FileLog.e(e);
             }
-            if (videoEncoder != null) {
+            final boolean hadAudioEncoder = audioEncoder != null;
+            releaseEncoders();
+            if (hadAudioEncoder) {
                 try {
-                    videoEncoder.stop();
-                    videoEncoder.release();
-                    videoEncoder = null;
-                } catch (Exception e) {
-                    FileLog.e(e);
-                }
-            }
-            if (audioEncoder != null) {
-                try {
-                    audioEncoder.stop();
-                    audioEncoder.release();
-                    audioEncoder = null;
-
                     setBluetoothScoOn(false);
                 } catch (Exception e) {
                     FileLog.e(e);
@@ -3509,6 +3603,8 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
         private void prepareEncoder(boolean fromPause) {
             setBluetoothScoOn(true);
 
+            releaseEncoders();
+
             try {
                 int recordBufferSize = AudioRecord.getMinBufferSize(audioSampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
                 if (recordBufferSize <= 0) {
@@ -3519,7 +3615,10 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                     bufferSize = ((recordBufferSize / 2048) + 1) * 2048 * 2;
                 }
                 buffers.clear();
-                for (int a = 0; a < 3; a++) {
+                buffersToWrite.clear();
+                audioEosQueued = false;
+                audioStopDeadline = 0;
+                for (int a = 0; a < INITIAL_AUDIO_BUFFERS; a++) {
                     buffers.add(new AudioBufferInfo());
                 }
 
@@ -3568,16 +3667,20 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 audioEncoder.configure(audioFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                 audioEncoder.start();
 
+                videoEncoder = MediaCodec.createEncoderByType(VIDEO_MIME_TYPE);
                 firstEncode = true;
-                if (!fromPause) encoderFrameRate = resolveEncoderFrameRate();
-                try {
-                    openVideoEncoder();
-                } catch (IOException | RuntimeException e) {
-                    if (fromPause || encoderFrameRate == FRAME_RATE) throw e;
-                    FileLog.e(e);
-                    encoderFrameRate = FRAME_RATE;
-                    openVideoEncoder();
-                }
+
+                MediaFormat format = MediaFormat.createVideoFormat(VIDEO_MIME_TYPE, videoWidth, videoHeight);
+
+                format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+                format.setInteger(MediaFormat.KEY_BIT_RATE, videoBitrate);
+                encoderFrameRate = resolveEncoderFrameRate();
+                format.setInteger(MediaFormat.KEY_FRAME_RATE, encoderFrameRate);
+                format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, IFRAME_INTERVAL);
+
+                videoEncoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                surface = videoEncoder.createInputSurface();
+                videoEncoder.start();
 
                 if (!fromPause) {
                     boolean isSdCard = ImageLoader.isSdCardPath(videoFile);
@@ -3684,27 +3787,6 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 throw new RuntimeException("eglMakeCurrent failed");
             }
             renderer.onEncoderSurfaceCreated(videoWidth, videoHeight);
-        }
-
-        private void openVideoEncoder() throws IOException {
-            MediaFormat format = MediaFormat.createVideoFormat(VIDEO_MIME_TYPE, videoWidth, videoHeight);
-            format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-            format.setInteger(MediaFormat.KEY_BIT_RATE, videoBitrate);
-            format.setInteger(MediaFormat.KEY_FRAME_RATE, encoderFrameRate);
-            format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, IFRAME_INTERVAL);
-            MediaCodec codec = MediaCodec.createEncoderByType(VIDEO_MIME_TYPE);
-            Surface input = null;
-            try {
-                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-                input = codec.createInputSurface();
-                codec.start();
-                surface = input;
-                videoEncoder = codec;
-            } catch (RuntimeException e) {
-                if (input != null) input.release();
-                codec.release();
-                throw e;
-            }
         }
 
         public Surface getInputSurface() {
@@ -3837,10 +3919,16 @@ public class InstantCameraView extends InstantCameraViewBase implements Notifica
                 }
             }
 
+            final long audioDrainDeadline = SystemClock.elapsedRealtime() + AUDIO_STOP_TIMEOUT_MS;
             while (true) {
-                int encoderStatus = audioEncoder.dequeueOutputBuffer(audioBufferInfo, 0);
+                int encoderStatus = audioEncoder.dequeueOutputBuffer(audioBufferInfo, endOfStream ? 10000 : 0);
                 if (encoderStatus == MediaCodec.INFO_TRY_AGAIN_LATER) {
                     if (!endOfStream || !running && sendWhenDone == ENCODER_SEND_CANCEL || pauseRecorder) {
+                        break;
+                    }
+                    // the end of the stream was not queued or does not come out: finish the file without it
+                    if (!audioEosQueued || SystemClock.elapsedRealtime() >= audioDrainDeadline) {
+                        FileLog.e("InstantCamera audio drain stopped without the end of the stream, queued = " + audioEosQueued);
                         break;
                     }
                 } else if (encoderStatus == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {

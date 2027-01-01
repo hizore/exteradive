@@ -33,7 +33,6 @@ public class RegexFiltersExclusionPopupWrapper {
         if (swipeBackLayout != null) {
             var backItem = ActionBarMenuItem.addItem(windowLayout, R.drawable.msg_arrow_back, getString(R.string.Back), false, resourcesProvider);
             backItem.setOnClickListener(view -> swipeBackLayout.closeForeground());
-            ActionBarMenuItem.addColoredGap(windowLayout, resourcesProvider);
         }
 
         defaultItem = ActionBarMenuItem.addItem(windowLayout, 0, getString(R.string.Default), true, resourcesProvider);
@@ -50,13 +49,12 @@ public class RegexFiltersExclusionPopupWrapper {
             updateItems();
         });
 
-        ActionBarMenuItem.addColoredGap(windowLayout, resourcesProvider);
         TextView textView = new TextView(context);
         textView.setTag(R.id.fit_width_tag, 1);
         textView.setPadding(AndroidUtilities.dp(13), AndroidUtilities.dp(8), AndroidUtilities.dp(13), AndroidUtilities.dp(8));
         textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         textView.setTextColor(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, resourcesProvider));
-        textView.setText(getString(R.string.RegexFiltersSubMenuDescription));
+        textView.setText(getString(R.string.RegexFiltersExclusionsPopupInfo));
         windowLayout.addView(textView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
     }
 

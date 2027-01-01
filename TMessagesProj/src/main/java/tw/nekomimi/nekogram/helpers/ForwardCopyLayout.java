@@ -1,5 +1,7 @@
 package tw.nekomimi.nekogram.helpers;
 
+import org.telegram.tlgen.*;
+
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
@@ -103,7 +105,7 @@ final class ForwardCopyLayout {
 
     private static Kind kindOf(MessageObject item) {
         if (MessageHelper.isWebPageMessage(item)) {
-            TLRPC.WebPage page = MessageObject.getMedia(item.messageOwner).webpage;
+            TLGen_WebPage page = MessageObject.getMedia(item.messageOwner).webpage;
             return page != null && !empty(page.url) && !empty(item.messageOwner.message) ? Kind.WEB_PREVIEW : Kind.TEXT;
         }
         if (item.isAnimatedEmoji()) return Kind.TEXT;
@@ -269,7 +271,7 @@ final class ForwardCopyLayout {
             TLRPC.MessageEntity copy;
             if (entity instanceof TLRPC.TL_messageEntityMentionName) {
                 long id = ((TLRPC.TL_messageEntityMentionName) entity).user_id;
-                TLRPC.User user = controller.getUser(id);
+                TLGen_User user = controller.getUser(id);
                 copy = profileLink(id, user != null && !encrypted ? controller.getInputUser(user) : null);
             } else {
                 copy = MessageHelper.copyMessageEntity(entity);
@@ -295,14 +297,14 @@ final class ForwardCopyLayout {
         MessagesController controller = account.getMessagesController();
         long self = account.getUserConfig().getClientUserId();
         long id = sourceId(message, self);
-        TLRPC.MessageFwdHeader fwd = message.fwd_from;
+        TLGen_MessageFwdHeader fwd = message.fwd_from;
         String forwardedName = fwd == null ? null : fwd.from_name;
         boolean addressable = !item.scheduled && !item.isQuickReply() && !DialogObject.isEncryptedDialog(item.getDialogId()) && !item.isAyuDeleted();
         ForwardSourceLink.Post post = addressable ? ForwardSourceLink.postOf(message) : null;
-        TLRPC.Chat postChat = post == null ? null : controller.getChat(post.chatId);
+        TLGen_Chat postChat = post == null ? null : controller.getChat(post.chatId);
         String postUsername = postChat == null ? null : ChatObject.getPublicUsername(postChat);
         if (id > 0) {
-            TLRPC.User user = controller.getUser(id);
+            TLGen_User user = controller.getUser(id);
             String name = user == null ? forwardedName : ContactsController.formatName(user);
             if (empty(name)) name = LocaleController.getString(R.string.HiddenName);
             String username = user == null ? null : UserObject.getPublicUsername(user);
@@ -314,7 +316,7 @@ final class ForwardCopyLayout {
             if (link != null) return header(label, name, url(link));
             if (user != null && !UserObject.isDeleted(user)) return userHeader(label, name, username, id, encrypted ? null : controller.getInputUser(user));
         } else if (id < 0) {
-            TLRPC.Chat chat = controller.getChat(-id);
+            TLGen_Chat chat = controller.getChat(-id);
             if (post != null) {
                 String title = chat != null && !empty(chat.title) ? chat.title : !empty(forwardedName) ? forwardedName : LocaleController.getString(R.string.ProfileChannel);
                 return channelHeader(label, title, postUsername, post.chatId, post.id);
@@ -325,7 +327,7 @@ final class ForwardCopyLayout {
         return header(label, empty(forwardedName) ? LocaleController.getString(R.string.AnonymousForward) : forwardedName, null);
     }
 
-    static TL_textWithEntities userHeader(String label, String name, String username, long id, TLRPC.InputUser user) {
+    static TL_textWithEntities userHeader(String label, String name, String username, long id, TLGen_InputUser user) {
         return header(label, name, empty(username) ? profileLink(id, user) : url("https://t.me/" + username + "?profile"));
     }
 
@@ -401,7 +403,7 @@ final class ForwardCopyLayout {
             } else if (e instanceof TLRPC.TL_messageEntityMentionName) {
                 if (((TLRPC.TL_messageEntityMentionName) e).user_id <= 0) return null;
             } else if (e instanceof TLRPC.TL_inputMessageEntityMentionName) {
-                TLRPC.InputUser user = ((TLRPC.TL_inputMessageEntityMentionName) e).user_id;
+                TLGen_InputUser user = ((TLRPC.TL_inputMessageEntityMentionName) e).user_id;
                 if (user == null || user.user_id <= 0) return null;
             } else {
                 return null;
@@ -418,7 +420,7 @@ final class ForwardCopyLayout {
         return false;
     }
 
-    static TLRPC.MessageEntity profileLink(long id, TLRPC.InputUser user) {
+    static TLRPC.MessageEntity profileLink(long id, TLGen_InputUser user) {
         if (user == null) return url("tg://user?id=" + id);
         TLRPC.TL_inputMessageEntityMentionName mention = new TLRPC.TL_inputMessageEntityMentionName();
         mention.user_id = user;

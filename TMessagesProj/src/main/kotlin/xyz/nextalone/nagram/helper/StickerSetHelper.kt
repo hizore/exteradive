@@ -10,9 +10,9 @@ import org.telegram.tgnet.ConnectionsManager
 import org.telegram.tgnet.TLObject
 import org.telegram.tgnet.TLRPC.TL_error
 import org.telegram.tgnet.TLRPC.TL_inputStickerSetItem
-import org.telegram.tgnet.TLRPC.TL_inputUserSelf
+import org.telegram.tlgen.TLGen_InputUser_inputUserSelf as TL_inputUserSelf
 import org.telegram.tgnet.TLRPC.TL_messages_stickerSet
-import org.telegram.tgnet.TLRPC.TL_stickers_createStickerSet
+import org.telegram.tlgen.TLMethod_stickers_createStickerSet as TL_stickers_createStickerSet
 import org.telegram.ui.Components.BulletinFactory
 
 object StickerSetHelper {

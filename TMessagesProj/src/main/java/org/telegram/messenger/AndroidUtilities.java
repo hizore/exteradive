@@ -158,6 +158,7 @@ import org.telegram.messenger.utils.DebugRecordingCanvas;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
@@ -551,7 +552,7 @@ public class AndroidUtilities {
                     }
                     sub = str.subSequence(charOf, str.length());
                 }
-                return SpannableStringBuilder.valueOf("...").append(sub);
+                return SpannableStringBuilder.valueOf("\u2026").append(sub);
             }
         } catch (Exception e) {
             FileLog.e(e);
@@ -991,7 +992,7 @@ public class AndroidUtilities {
                     String contactUri = intent.getStringExtra("com.google.android.voicesearch.extra.RECIPIENT_CONTACT_URI");
                     String id = intent.getStringExtra("com.google.android.voicesearch.extra.RECIPIENT_CONTACT_CHAT_ID");
                     long uid = Long.parseLong(id);
-                    TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(uid);
+                    TLGen_User user = MessagesController.getInstance(currentAccount).getUser(uid);
                     if (user == null) {
                         user = MessagesStorage.getInstance(currentAccount).getUserSync(uid);
                         if (user != null) {
@@ -2396,8 +2397,8 @@ public class AndroidUtilities {
         return new byte[0];
     }
 
-    public static ArrayList<TLRPC.User> loadVCardFromStream(Uri uri, int currentAccount, boolean asset, ArrayList<VcardItem> items, String name) {
-        ArrayList<TLRPC.User> result = null;
+    public static ArrayList<TLGen_User> loadVCardFromStream(Uri uri, int currentAccount, boolean asset, ArrayList<VcardItem> items, String name) {
+        ArrayList<TLGen_User> result = null;
         try {
             InputStream stream;
             if (asset) {
@@ -2559,12 +2560,12 @@ public class AndroidUtilities {
                             break;
                         }
                     }
-                    TLRPC.User user = new TLRPC.TL_userContact_old2();
+                    TLGen_User user = new TLRPC.TL_userContact_old2();
                     user.phone = phoneToUse;
                     user.first_name = vcardData.name;
                     user.last_name = "";
                     user.id = 0;
-                    TLRPC.RestrictionReason reason = new TLRPC.RestrictionReason();
+                    TLGen_RestrictionReason reason = new TLGen_RestrictionReason();
                     reason.text = vcardData.vcard.toString();
                     reason.platform = "";
                     reason.reason = "";
@@ -2579,6 +2580,14 @@ public class AndroidUtilities {
     }
 
     public static Typeface getTypeface(String assetPath) {
+        Typeface custom = app.exteraless.fonts.CustomFontManager.resolve(null);
+        if (custom != null) {
+            String path = assetPath.toLowerCase(java.util.Locale.ROOT);
+            int weight = path.contains("bold") ? 700 : path.contains("medium") ? 500 : 400;
+            boolean italic = path.contains("italic");
+            return android.os.Build.VERSION.SDK_INT >= 28 ? Typeface.create(custom, weight, italic)
+                    : Typeface.create(custom, (weight >= 500 ? Typeface.BOLD : 0) | (italic ? Typeface.ITALIC : 0));
+        }
         return typefaceCache.computeIfAbsent(assetPath, path -> {
             try {
                 if (NekoConfig.typeface.Bool()) {
@@ -2605,6 +2614,7 @@ public class AndroidUtilities {
             waitingForSms = value;
             try {
                 if (waitingForSms) {
+                    SmsReceiver.onRetrieverStart();
                     SmsRetrieverClient client = SmsRetriever.getClient(ApplicationLoader.applicationContext);
                     Task<Void> task = client.startSmsRetriever();
                     task.addOnSuccessListener(aVoid -> {
@@ -2612,9 +2622,11 @@ public class AndroidUtilities {
                             FileLog.d("sms listener registered");
                         }
                     });
+                    task.addOnFailureListener(SmsReceiver::onRetrieverError);
                 }
             } catch (Throwable e) {
                 FileLog.e(e);
+                SmsReceiver.onRetrieverError(e);
             }
         }*/
     }
@@ -3792,7 +3804,37 @@ public class AndroidUtilities {
             android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ApplicationLoader.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE);
 
             if (str instanceof Spanned) {
-                android.content.ClipData clip = android.content.ClipData.newHtmlText("label", str, CustomHtml.toHtml((Spanned) str));
+                Spanned spanned = (Spanned) str;
+                org.telegram.ui.Components.URLSpanMono[] monoSpans = spanned.getSpans(0, spanned.length(), org.telegram.ui.Components.URLSpanMono.class);
+                if (monoSpans != null && monoSpans.length > 0) {
+                    SpannableStringBuilder copy = new SpannableStringBuilder(spanned);
+                    for (int i = 0; i < monoSpans.length; i++) {
+                        int s = copy.getSpanStart(monoSpans[i]);
+                        int e = copy.getSpanEnd(monoSpans[i]);
+                        int f = copy.getSpanFlags(monoSpans[i]);
+                        copy.removeSpan(monoSpans[i]);
+                        if (s >= 0 && e > s) {
+                            boolean hasMonoStyle = false;
+                            org.telegram.ui.Components.TextStyleSpan[] styleSpans = copy.getSpans(s, e, org.telegram.ui.Components.TextStyleSpan.class);
+                            if (styleSpans != null) {
+                                for (int j = 0; j < styleSpans.length; j++) {
+                                    if ((styleSpans[j].getStyleFlags() & org.telegram.ui.Components.TextStyleSpan.FLAG_STYLE_MONO) != 0
+                                            && copy.getSpanStart(styleSpans[j]) <= s && copy.getSpanEnd(styleSpans[j]) >= e) {
+                                        hasMonoStyle = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!hasMonoStyle) {
+                                org.telegram.ui.Components.TextStyleSpan.TextStyleRun run = new org.telegram.ui.Components.TextStyleSpan.TextStyleRun();
+                                run.flags = org.telegram.ui.Components.TextStyleSpan.FLAG_STYLE_MONO;
+                                copy.setSpan(new org.telegram.ui.Components.TextStyleSpan(run), s, e, f);
+                            }
+                        }
+                    }
+                    spanned = copy;
+                }
+                android.content.ClipData clip = android.content.ClipData.newHtmlText("label", str, CustomHtml.toHtml(spanned));
                 clipboard.setPrimaryClip(clip);
                 return true;
             } else {
@@ -5147,8 +5189,8 @@ public class AndroidUtilities {
 
     public static String getWallPaperUrl(Object object) {
         String link;
-        if (object instanceof TLRPC.TL_wallPaper) {
-            TLRPC.TL_wallPaper wallPaper = (TLRPC.TL_wallPaper) object;
+        if (object instanceof TLGen_WallPaper_wallPaper) {
+            TLGen_WallPaper_wallPaper wallPaper = (TLGen_WallPaper_wallPaper) object;
             link = "https://" + MessagesController.getInstance(UserConfig.selectedAccount).linkPrefix + "/bg/" + wallPaper.slug;
             StringBuilder modes = new StringBuilder();
             if (wallPaper.settings != null) {
@@ -5428,7 +5470,13 @@ public class AndroidUtilities {
         return new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), "sharing/");
     }
 
+    private static volatile String cachedCertificateSHA256Fingerprint;
+
     public static String getCertificateSHA256Fingerprint() {
+        String cached = cachedCertificateSHA256Fingerprint;
+        if (cached != null) {
+            return cached;
+        }
         PackageManager pm = ApplicationLoader.applicationContext.getPackageManager();
         String packageName = ApplicationLoader.applicationContext.getPackageName();
         try {
@@ -5438,7 +5486,9 @@ public class AndroidUtilities {
             InputStream input = new ByteArrayInputStream(cert);
             CertificateFactory cf = CertificateFactory.getInstance("X509");
             X509Certificate c = (X509Certificate) cf.generateCertificate(input);
-            return Utilities.bytesToHex(Utilities.computeSHA256(c.getEncoded()));
+            cached = Utilities.bytesToHex(Utilities.computeSHA256(c.getEncoded()));
+            cachedCertificateSHA256Fingerprint = cached;
+            return cached;
         } catch (Throwable ignore) {
 
         }

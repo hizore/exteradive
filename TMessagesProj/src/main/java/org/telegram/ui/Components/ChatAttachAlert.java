@@ -120,6 +120,7 @@ import org.telegram.messenger.utils.ViewOutlineProviderImpl;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
@@ -265,7 +266,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
     public boolean isStickerMode;
     public boolean isPollAttach;
     private int pollAllowedLayouts;
-    public Utilities.Callback2<String, TLRPC.InputDocument> customStickerHandler;
+    public Utilities.Callback2<String, TLGen_InputDocument> customStickerHandler;
     private int currentLimit;
     private int codepointCount;
 
@@ -321,7 +322,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
 
     public boolean captionAbove;
 
-    public TLRPC.Chat getChat() {
+    public TLGen_Chat getChat() {
         if (baseFragment instanceof ChatActivity) {
             return ((ChatActivity) baseFragment).getCurrentChat();
         } else {
@@ -441,25 +442,25 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     }
 
                     @Override
-                    public void onWebAppOpenInvoice(TLRPC.InputInvoice inputInvoice, String slug, TLObject response) {
+                    public void onWebAppOpenInvoice(TLGen_InputInvoice inputInvoice, String slug, TLObject response) {
                         BaseFragment parentFragment = baseFragment;
                         PaymentFormActivity paymentFormActivity = null;
-                        if (response instanceof TLRPC.TL_payments_paymentFormStars) {
+                        if (response instanceof TLGen_payments_PaymentForm_paymentFormStars) {
                             final AlertDialog progressDialog = new AlertDialog(getContext(), AlertDialog.ALERT_TYPE_SPINNER);
                             progressDialog.showDelayed(150);
-                            StarsController.getInstance(currentAccount).openPaymentForm(null, inputInvoice, (TLRPC.TL_payments_paymentFormStars) response, () -> {
+                            StarsController.getInstance(currentAccount).openPaymentForm(null, inputInvoice, (TLGen_payments_PaymentForm_paymentFormStars) response, () -> {
                                 progressDialog.dismiss();
                             }, status -> {
                                 webViewLayout.getWebViewContainer().onInvoiceStatusUpdate(slug, status);
                             });
                             AndroidUtilities.hideKeyboard(webViewLayout);
                             return;
-                        } else if (response instanceof TLRPC.PaymentForm) {
-                            TLRPC.PaymentForm form = (TLRPC.PaymentForm) response;
+                        } else if (response instanceof TLGen_payments_PaymentForm) {
+                            TLGen_payments_PaymentForm form = (TLGen_payments_PaymentForm) response;
                             MessagesController.getInstance(currentAccount).putUsers(form.users, false);
                             paymentFormActivity = new PaymentFormActivity(form, slug, parentFragment);
-                        } else if (response instanceof TLRPC.PaymentReceipt) {
-                            paymentFormActivity = new PaymentFormActivity((TLRPC.PaymentReceipt) response);
+                        } else if (response instanceof TLGen_payments_PaymentReceipt) {
+                            paymentFormActivity = new PaymentFormActivity((TLGen_payments_PaymentReceipt) response);
                         }
 
                         if (paymentFormActivity != null) {
@@ -492,7 +493,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     }
 
                     @Override
-                    public void onWebAppSwitchInlineQuery(TLRPC.User botUser, String query, List<String> chatTypes) {
+                    public void onWebAppSwitchInlineQuery(TLGen_User botUser, String query, List<String> chatTypes) {
                         if (chatTypes.isEmpty()) {
                             if (baseFragment instanceof ChatActivity) {
                                 ((ChatActivity) baseFragment).getChatActivityEnterView().setFieldText("@" + UserObject.getPublicUsername(botUser) + " " + query);
@@ -776,7 +777,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             return null;
         }
 
-        default void didSelectBot(TLRPC.User user) {
+        default void didSelectBot(TLGen_User user) {
 
         }
 
@@ -1644,8 +1645,8 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
     }
 
     private class AttachBotButton extends AttachButtonBase {
-        private TLRPC.User currentUser;
-        private TLRPC.TL_attachMenuBot attachMenuBot;
+        private TLGen_User currentUser;
+        private TLGen_AttachMenuBot attachMenuBot;
 
         public AttachBotButton(Context context) {
             super(context);
@@ -1692,7 +1693,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             }
         }
 
-        public void setUser(TLRPC.User user) {
+        public void setUser(TLGen_User user) {
             if (user == null) {
                 return;
             }
@@ -1703,7 +1704,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             invalidate();
         }
 
-        public void setAttachBot(TLRPC.User user, TLRPC.TL_attachMenuBot bot) {
+        public void setAttachBot(TLGen_User user, TLGen_AttachMenuBot bot) {
             if (user == null || bot == null) {
                 return;
             }
@@ -2198,10 +2199,6 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             }
 
             @Override
-            public void drawBlurRect(Canvas canvas, float y, Rect rectTmp, Paint blurScrimPaint, boolean top) {
-            }
-
-            @Override
             public void setTranslationY(float translationY) {
                 if (currentSheetAnimationType == 0) {
                     initialTranslationY = translationY;
@@ -2274,7 +2271,6 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         ThemeBind.actionBarItemsBackgroundColor(actionBar, Theme.key_dialogButtonSelector, resourcesProvider, false);
         ThemeBind.actionBarTitleColor(actionBar, Theme.key_dialogTextBlack, resourcesProvider);
         actionBar.setOccupyStatusBar(true);
-        // actionBar.setDrawBlurBackground(sizeNotifierFrameLayout);
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -2753,7 +2749,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     showLayout(photoLayout);
                 } else if (num == LAYOUT_TYPE_MONEY) {
                     if (gramLayout == null && baseFragment instanceof ChatActivity) {
-                        final TLRPC.User recipient = ((ChatActivity) baseFragment).getCurrentUser();
+                        final TLGen_User recipient = ((ChatActivity) baseFragment).getCurrentUser();
                         if (isMoneyTabRecipient(recipient)) {
                             layouts[11] = gramLayout = new ChatAttachAlertGramLayout(
                                     this,
@@ -2881,7 +2877,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                 if (button.attachMenuBot != null) {
                     if (button.attachMenuBot.inactive) {
                         WebAppDisclaimerAlert.show(getContext(), (allowSendMessage) -> {
-                            TLRPC.TL_messages_toggleBotInAttachMenu botRequest = new TLRPC.TL_messages_toggleBotInAttachMenu();
+                            TLMethod_messages_toggleBotInAttachMenu botRequest = new TLMethod_messages_toggleBotInAttachMenu();
                             botRequest.bot = MessagesController.getInstance(currentAccount).getInputUser(button.attachMenuBot.bot_id);
                             botRequest.enabled = true;
                             botRequest.write_allowed = true;
@@ -3638,13 +3634,13 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                 return false;
             }
             ChatActivity chatActivity = null;
-            TLRPC.User user = null;
+            TLGen_User user = null;
             long dialogId = this.dialogId;
             MessageObject replyMessage = null;
             MessageObject replyTopMessage = null;
             if (baseFragment instanceof ChatActivity) {
                 chatActivity = (ChatActivity) baseFragment;
-                TLRPC.Chat chat = chatActivity.getCurrentChat();
+                TLGen_Chat chat = chatActivity.getCurrentChat();
                 user = chatActivity.getCurrentUser();
                 replyMessage = chatActivity.getReplyMessage();
                 replyTopMessage = chatActivity.getReplyTopMessage();
@@ -3882,9 +3878,9 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                         messageObject.isOutOwnerCached = true;
                         messageObjects.add(messageObject);
                     }
-                    ArrayList<TLRPC.User> users = contactsLayout.getSelected();
+                    ArrayList<TLGen_User> users = contactsLayout.getSelected();
                     for (int i = 0; i < users.size(); ++i) {
-                        TLRPC.User contact = users.get(i);
+                        TLGen_User contact = users.get(i);
                         hasMessageToEffect = true;
                         TLRPC.TL_message msg = new TLRPC.TL_message();
                         msg.id = id++;
@@ -4461,11 +4457,11 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         return ColorUtils.calculateLuminance(color) > 0.7f;
     }
 
-    public void onLongClickBotButton(TLRPC.TL_attachMenuBot attachMenuBot, TLRPC.User currentUser) {
+    public void onLongClickBotButton(TLGen_AttachMenuBot attachMenuBot, TLGen_User currentUser) {
         String botName = attachMenuBot != null ? attachMenuBot.short_name : UserObject.getUserName(currentUser);
         String description;
-        TLRPC.TL_attachMenuBot currentBot = null;
-        for (TLRPC.TL_attachMenuBot bot : MediaDataController.getInstance(currentAccount).getAttachMenuBots().bots) {
+        TLGen_AttachMenuBot currentBot = null;
+        for (TLGen_AttachMenuBot bot : MediaDataController.getInstance(currentAccount).getAttachMenuBots().bots) {
             if (bot.bot_id == currentUser.id) {
                 currentBot = bot;
                 break;
@@ -4477,7 +4473,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                 .setMessage(AndroidUtilities.replaceTags(attachMenuBot != null ? description : LocaleController.formatString("BotRemoveInlineFromMenu", R.string.BotRemoveInlineFromMenu, botName)))
                 .setPositiveButton(getString("OK", R.string.OK), (dialogInterface, i) -> {
                     if (attachMenuBot != null) {
-                        TLRPC.TL_messages_toggleBotInAttachMenu req = new TLRPC.TL_messages_toggleBotInAttachMenu();
+                        TLMethod_messages_toggleBotInAttachMenu req = new TLMethod_messages_toggleBotInAttachMenu();
                         req.bot = MessagesController.getInstance(currentAccount).getInputUser(currentUser);
                         req.enabled = false;
                         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -4601,8 +4597,8 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         }
         if (baseFragment instanceof ChatActivity) {
             ChatActivity chatActivity = (ChatActivity) baseFragment;
-            TLRPC.Chat chat = chatActivity.getCurrentChat();
-            TLRPC.User user = chatActivity.getCurrentUser();
+            TLGen_Chat chat = chatActivity.getCurrentChat();
+            TLGen_User user = chatActivity.getCurrentUser();
             if (user != null || ChatObject.isChannel(chat) && chat.megagroup || !ChatObject.isChannel(chat)) {
                 MessagesController.getNotificationsSettings(currentAccount).edit().putBoolean("silent_" + chatActivity.getDialogId(), !notify).apply();
             }
@@ -4777,6 +4773,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         }
         nextAttachLayout.onShow(currentAttachLayout);
         nextAttachLayout.setVisibility(View.VISIBLE);
+        onLayoutSwitchStart();
         updateCameraButtonVisibility(); // exteraGram 12.9.0, ChatAttachAlert.java:5882
         onLayoutSwitchStart();
 
@@ -6088,19 +6085,19 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             contactsLayout.setupBlurredSearchField(iBlur3FactoryLiquidGlass);
             contactsLayout.setDelegate(new ChatAttachAlertContactsLayout.PhonebookShareAlertDelegate() {
                 @Override
-                public void didSelectContact(TLRPC.User user, boolean notify, int scheduleDate, long effectId, boolean invertMedia, long payStars) {
+                public void didSelectContact(TLGen_User user, boolean notify, int scheduleDate, long effectId, boolean invertMedia, long payStars) {
                     ((ChatActivity) baseFragment).sendContact(user, notify, scheduleDate, effectId, invertMedia, payStars);
                 }
 
                 @Override
-                public void didSelectContacts(ArrayList<TLRPC.User> users, String caption, boolean notify, int scheduleDate, long effectId, boolean invertMedia, long payStars) {
+                public void didSelectContacts(ArrayList<TLGen_User> users, String caption, boolean notify, int scheduleDate, long effectId, boolean invertMedia, long payStars) {
                     ((ChatActivity) baseFragment).sendContacts(users, caption, notify, scheduleDate, effectId, invertMedia, 0);
                 }
             });
         }
         if (baseFragment instanceof ChatActivity) {
             ChatActivity chatActivity = (ChatActivity) baseFragment;
-            TLRPC.Chat currentChat = chatActivity.getCurrentChat();
+            TLGen_Chat currentChat = chatActivity.getCurrentChat();
             contactsLayout.setMultipleSelectionAllowed(!(currentChat != null && !ChatObject.hasAdminRights(currentChat) && currentChat.slowmode_enabled));
         }
         showLayout(contactsLayout);
@@ -6143,7 +6140,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         }
         if (baseFragment instanceof ChatActivity) {
             ChatActivity chatActivity = (ChatActivity) baseFragment;
-            TLRPC.Chat currentChat = chatActivity.getCurrentChat();
+            TLGen_Chat currentChat = chatActivity.getCurrentChat();
             audioLayout.setMaxSelectedFiles(currentChat != null && !ChatObject.hasAdminRights(currentChat) && currentChat.slowmode_enabled || editingMessageObject != null ? 1 : -1);
         }
         if (show) {
@@ -6217,7 +6214,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             documentLayout.setMaxSelectedFiles(1);
         } else if (baseFragment instanceof ChatActivity) {
             ChatActivity chatActivity = (ChatActivity) baseFragment;
-            TLRPC.Chat currentChat = chatActivity.getCurrentChat();
+            TLGen_Chat currentChat = chatActivity.getCurrentChat();
             documentLayout.setMaxSelectedFiles(currentChat != null && !ChatObject.hasAdminRights(currentChat) && currentChat.slowmode_enabled || editingMessageObject != null ? 1 : -1);
         } else {
             documentLayout.setMaxSelectedFiles(maxSelectedPhotos);
@@ -8046,8 +8043,8 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             botAttachLayouts.valueAt(i).setMeasureOffsetY(0);
         }
 
-        TLRPC.Chat chat = null;
-        TLRPC.User user = null;
+        TLGen_Chat chat = null;
+        TLGen_User user = null;
         if (avatarPicker != 2) {
             if (baseFragment instanceof ChatActivity) {
                 chat = ((ChatActivity) baseFragment).getCurrentChat();
@@ -8279,7 +8276,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         selectedTextView.setText(getString(R.string.ChoosePhotoOrVideo));
     }
 
-    public void enableStickerMode(Utilities.Callback2<String, TLRPC.InputDocument> customStickerHandler) {
+    public void enableStickerMode(Utilities.Callback2<String, TLGen_InputDocument> customStickerHandler) {
         selectedTextView.setText(getString(R.string.ChoosePhotoForSticker));
         typeButtonsAvailable = false;
         buttonsRecyclerViewWrapper.setVisibility(View.GONE);
@@ -8539,7 +8536,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
         return Build.VERSION.SDK_INT < 23 || ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private static boolean isMoneyTabRecipient(TLRPC.User user) {
+    private static boolean isMoneyTabRecipient(TLGen_User user) {
         return user != null
                 && !UserObject.isUserSelf(user)
                 && !UserObject.isBot(user)
@@ -8563,7 +8560,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
 
         private int attachBotsStartRow;
         private int attachBotsEndRow;
-        private List<TLRPC.TL_attachMenuBot> attachMenuBots = new ArrayList<>();
+        private List<TLGen_AttachMenuBot> attachMenuBots = new ArrayList<>();
 
         private int documentButton;
         private int moneyButton;
@@ -8595,8 +8592,8 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     return attachMenuBots.get(position - attachBotsStartRow).short_name;
                 }
                 final int index = position - buttonsCount;
-                final ArrayList<TLRPC.TL_topPeer> inlineBots = MediaDataController.getInstance(currentAccount).inlineBots;
-                final TLRPC.User user = index >= 0 && index < inlineBots.size() ? MessagesController.getInstance(currentAccount).getUser(inlineBots.get(index).peer.user_id) : null;
+                final ArrayList<TLGen_TopPeer> inlineBots = MediaDataController.getInstance(currentAccount).inlineBots;
+                final TLGen_User user = index >= 0 && index < inlineBots.size() ? MessagesController.getInstance(currentAccount).getUser(inlineBots.get(index).peer.user_id) : null;
                 return user != null ? org.telegram.messenger.ContactsController.formatName(user.first_name, user.last_name) : "";
             }
             if (position == galleryButton) return getString(R.string.ChatGallery);
@@ -8741,7 +8738,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     if (position >= attachBotsStartRow && position < attachBotsEndRow) {
                         position -= attachBotsStartRow;
                         child.setTag(position);
-                        TLRPC.TL_attachMenuBot bot = attachMenuBots.get(position);
+                        TLGen_AttachMenuBot bot = attachMenuBots.get(position);
                         child.setAttachBot(MessagesController.getInstance(currentAccount).getUser(bot.bot_id), bot);
                         naturalWidths.put(position + attachBotsStartRow, (int) child.glassTabView.measureAttachTabWidth());
                         child.glassTabView.setAdditionalWidth(getAdditionalWidth(position + attachBotsStartRow));
@@ -8841,8 +8838,8 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
                     }
                 }
             } else {
-                TLRPC.User user = baseFragment instanceof ChatActivity ? ((ChatActivity) baseFragment).getCurrentUser() : null;
-                TLRPC.Chat chat = baseFragment instanceof ChatActivity ? ((ChatActivity) baseFragment).getCurrentChat() : null;
+                TLGen_User user = baseFragment instanceof ChatActivity ? ((ChatActivity) baseFragment).getCurrentUser() : null;
+                TLGen_Chat chat = baseFragment instanceof ChatActivity ? ((ChatActivity) baseFragment).getCurrentChat() : null;
                 final boolean paidUser = user != null && ((ChatActivity) baseFragment).getMessagesController().getSendPaidMessagesStars(user.id) > 0;
                 galleryButton = buttonsCount++;
                 documentButton = buttonsCount++;
@@ -8877,7 +8874,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
 
                         attachBotsStartRow = buttonsCount;
                         attachMenuBots.clear();
-                        for (TLRPC.TL_attachMenuBot bot : MediaDataController.getInstance(currentAccount).getAttachMenuBots().bots) {
+                        for (TLGen_AttachMenuBot bot : MediaDataController.getInstance(currentAccount).getAttachMenuBots().bots) {
                             if (bot.show_in_attach_menu && MediaDataController.canShowAttachMenuBot(bot, chatActivity.getCurrentChat() != null ? chatActivity.getCurrentChat() : chatActivity.getCurrentUser())) {
                                 attachMenuBots.add(bot);
                             }

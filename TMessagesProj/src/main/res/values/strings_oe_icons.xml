@@ -35,6 +35,10 @@
     <string name="IconPackEditIcons">Replace Icons</string>
     <string name="IconPackEditIconsHint">Open any screen and tap the floating button to replace the icons you see.</string>
     <string name="IconPickerFinish">Finish</string>
+    <string name="IconPickerAllIcons">All icons</string>
+    <string name="IconPickerReplacedIcons">Replaced icons</string>
+    <string name="IconPickerNotReplacedIcons">Not replaced icons</string>
+    <string name="IconPickerSaveAndExit">Save and exit</string>
     <string name="IconPickerReplaceIcon">Replace Icon</string>
     <string name="IconPickerOriginal">Original</string>
     <string name="IconPickerCurrent">Current</string>

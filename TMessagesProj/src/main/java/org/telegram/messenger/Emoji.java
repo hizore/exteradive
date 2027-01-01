@@ -30,6 +30,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.AnimatedEmojiSpan;
 import org.telegram.ui.Components.ColoredImageSpan;
@@ -709,14 +710,18 @@ public class Emoji {
         if (cs == null || cs.length() == 0) {
             return cs;
         }
+        boolean hasAppleLogo = EmojiHelper.containsAppleLogo(cs);
+        ArrayList<EmojiSpanRange> emojis = parseEmojis(cs, emojiOnly);
+        if (!hasAppleLogo && emojis.isEmpty()) {
+            return MessageHelper.zalgoFilter(cs);
+        }
         Spannable s;
         if (!createNew && cs instanceof Spannable) {
             s = (Spannable) cs;
         } else {
             s = Spannable.Factory.getInstance().newSpannable(cs);
         }
-        boolean replacedAppleLogo = EmojiHelper.replaceAppleLogo(s, fontMetrics);
-        ArrayList<EmojiSpanRange> emojis = parseEmojis(s, emojiOnly);
+        boolean replacedAppleLogo = hasAppleLogo && EmojiHelper.replaceAppleLogo(s, fontMetrics);
         if (emojis.isEmpty()) {
             // exteraGram фильтрует зальго на обоих выходах replaceEmoji
             // (12.9.0:Emoji.java:887,920) — то есть во всём приложении, а не
@@ -802,7 +807,7 @@ public class Emoji {
             return replacedAppleLogo ? s : cs;
         }
         final int currentAccount = UserConfig.selectedAccount;
-        TLRPC.InputStickerSet inputStickerSet = new TLRPC.TL_inputStickerSetShortName();
+        TLGen_InputStickerSet inputStickerSet = new TLGen_InputStickerSet_inputStickerSetShortName();
         inputStickerSet.short_name = "RestrictedEmoji";
         TLRPC.TL_messages_stickerSet set = MediaDataController.getInstance(currentAccount).getStickerSet(inputStickerSet, 0, false, true, update == null ? null : s1 -> update.run());
         ArrayList<EmojiSpanRange> emojis = parseEmojis(s, null);

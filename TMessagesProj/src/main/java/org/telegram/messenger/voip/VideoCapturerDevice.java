@@ -43,7 +43,7 @@ public class VideoCapturerDevice {
     private int currentWidth;
     private int currentHeight;
 
-    private long nativePtr;
+    private volatile long nativePtr;
 
     private static VideoCapturerDevice[] instance = new VideoCapturerDevice[2];
     private CapturerObserver nativeCapturerObserver;
@@ -162,10 +162,11 @@ public class VideoCapturerDevice {
                     currentHeight = size.y;
                     videoCapturerSurfaceTextureHelper = SurfaceTextureHelper.create("ScreenCapturerThread", eglBase.getEglBaseContext());
                     handler.post(() -> {
-                        if (videoCapturerSurfaceTextureHelper == null || nativePtr == 0) {
+                        long capturerPtr = nativePtr;
+                        if (videoCapturerSurfaceTextureHelper == null || capturerPtr == 0) {
                             return;
                         }
-                        nativeCapturerObserver = nativeGetJavaVideoCapturerObserver(nativePtr);
+                        nativeCapturerObserver = nativeGetJavaVideoCapturerObserver(capturerPtr);
                         videoCapturer.initialize(videoCapturerSurfaceTextureHelper, ApplicationLoader.applicationContext, nativeCapturerObserver);
                         FileLog.d("VideoCapturerDevice init(" + ptr + "): videoCapturer.startCapture SCREEN");
                         videoCapturer.startCapture(size.x, size.y, CAPTURE_FPS);
@@ -224,7 +225,8 @@ public class VideoCapturerDevice {
                     });
                     videoCapturerSurfaceTextureHelper = SurfaceTextureHelper.create("VideoCapturerThread", eglBase.getEglBaseContext());
                     handler.post(() -> {
-                        if (videoCapturerSurfaceTextureHelper == null) {
+                        long capturerPtr = nativePtr;
+                        if (videoCapturerSurfaceTextureHelper == null || capturerPtr == 0) {
                             return;
                         }
                         nativeCapturerObserver = nativeGetJavaVideoCapturerObserver(nativePtr);

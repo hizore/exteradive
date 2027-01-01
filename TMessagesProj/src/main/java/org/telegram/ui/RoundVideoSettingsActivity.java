@@ -1,5 +1,6 @@
 package org.telegram.ui;
 
+import java.util.Locale;
 import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
@@ -25,7 +26,6 @@ import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
-import org.telegram.ui.Components.RoundVideoSettings;
 import org.telegram.utils.recorder.round.RoundVideoSession;
 
 /** Configures round-video recording. */
@@ -128,7 +128,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
             showChoice(
                     R.string.RoundVideoFrameRate,
                     new CharSequence[]{"30 FPS", "60 FPS"},
-                    index -> RoundVideoSettings.setFrameRate(index == 0
+                    index -> SharedSettings.roundVideoFrameRate.set(index == 0
                             ? RoundVideoSession.FrameRate.FPS_30
                             : RoundVideoSession.FrameRate.FPS_60)
             );
@@ -163,7 +163,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
             return (bitrate / 1_000_000) + " Mbps";
         }
         if (bitrate > 1_000_000) {
-            return String.format(java.util.Locale.US, "%.1f Mbps", bitrate / 1_000_000f);
+            return String.format(Locale.US, "%.1f Mbps", bitrate / 1_000_000f);
         }
         return (bitrate / 1_000) + " kbps";
     }
@@ -256,7 +256,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
                 } else if (position == ROW_FRAME_RATE) {
                     cell.setTextAndValue(
                             LocaleController.getString(R.string.RoundVideoFrameRate),
-                            RoundVideoSettings.getFrameRate().getValue() + " FPS",
+                            SharedSettings.roundVideoFrameRate.get().getValue() + " FPS",
                             true
                     );
                 } else {
@@ -269,7 +269,7 @@ public class RoundVideoSettingsActivity extends BaseFragment {
             } else {
                 TextInfoPrivacyCell cell = (TextInfoPrivacyCell) holder.itemView;
                 cell.setText(position == ROW_GENERAL_INFO
-                        ? LocaleController.getString(R.string.RoundVideoPerLensFpsInfo)
+                        ? LocaleController.getString(R.string.RoundVideoGeneralInfo)
                         : LocaleController.getString(R.string.RoundVideoCompositionInfo));
             }
         }

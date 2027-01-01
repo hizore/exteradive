@@ -32,6 +32,7 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
@@ -90,6 +91,19 @@ public class HashtagActivity extends BaseFragment implements NotificationCenter.
         getMessagesController().getStoriesController().attachedSearchLists.remove(storiesList);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.storiesListUpdated);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.hashtagSearchUpdated);
+        if (transitAnimator != null) {
+            transitAnimator.removeAllListeners();
+            transitAnimator.cancel();
+            transitAnimator = null;
+        }
+        if (contentViewAnimator != null) {
+            contentViewAnimator.removeAllListeners();
+            contentViewAnimator.cancel();
+            contentViewAnimator = null;
+        }
+        if (sharedMediaLayout != null) {
+            sharedMediaLayout.onDestroy();
+        }
         super.onFragmentDestroy();
     }
 
@@ -192,7 +206,7 @@ public class HashtagActivity extends BaseFragment implements NotificationCenter.
                 return false;
             }
             @Override
-            public TLRPC.Chat getCurrentChat() {
+            public TLGen_Chat getCurrentChat() {
                 return null;
             }
             @Override

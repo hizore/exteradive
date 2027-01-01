@@ -8,8 +8,8 @@ import org.telegram.tgnet.ConnectionsManager
 import org.telegram.tgnet.TLObject
 import org.telegram.tgnet.TLRPC
 import org.telegram.tgnet.TLRPC.TL_error
-import org.telegram.tgnet.TLRPC.TL_messages_translateResult
-import org.telegram.tgnet.TLRPC.TL_messages_translateText
+import org.telegram.tlgen.TLGen_messages_TranslatedText as TL_messages_translateResult
+import org.telegram.tlgen.TLMethod_messages_translateText as TL_messages_translateText
 import org.telegram.ui.Components.TranslateAlert2
 import tw.nekomimi.nekogram.translate.HTMLKeeper
 import tw.nekomimi.nekogram.translate.Translator
@@ -43,25 +43,33 @@ object TelegramAPITranslator : Translator {
             req.to_lang = to
 
             try {
-                ConnectionsManager.getInstance(UserConfig.selectedAccount)
+                val connectionsManager = ConnectionsManager.getInstance(UserConfig.selectedAccount)
+                val reqId = connectionsManager
                     .sendRequest(req) { res: TLObject?, err: TL_error? ->
+                        if (!continuation.isActive) {
+                            return@sendRequest
+                        }
                         if (res is TL_messages_translateResult && res.result.isNotEmpty()) {
                             val apiResult = res.result[0]
 
-                            var finalText = TLRPC.TL_textWithEntities()
+                            val result = runCatching {
+                                var finalText = TLRPC.TL_textWithEntities()
 
-                            if (entities.isNotEmpty()) {
-                                val resultPair =
-                                    HTMLKeeper.htmlToEntities(apiResult.text, entities, false)
-                                finalText.text = resultPair.first
-                                finalText.entities = resultPair.second
+                                if (entities.isNotEmpty()) {
+                                    val resultPair =
+                                        HTMLKeeper.htmlToEntities(apiResult.text, entities, false)
+                                    finalText.text = resultPair.first
+                                    finalText.entities = resultPair.second
 
-                                finalText = TranslateAlert2.preprocess(originalText, finalText)
-                            } else {
-                                finalText.text = apiResult.text
+                                    finalText = TranslateAlert2.preprocess(originalText, finalText)
+                                } else {
+                                    finalText.text = apiResult.text
+                                }
+                                finalText
                             }
 
-                            continuation.resume(finalText)
+                            result.onSuccess { continuation.resume(it) }
+                                .onFailure { continuation.resumeWithException(it) }
                         } else {
                             if (err?.text != null && err.text!!.isNotEmpty()) {
                                 FileLog.e(err.text)
@@ -69,9 +77,14 @@ object TelegramAPITranslator : Translator {
                             continuation.resumeWithException(RuntimeException("An unexpected error occurred during Telegram API call: ${err?.text ?: "Unknown error"}"))
                         }
                     }
+                continuation.invokeOnCancellation {
+                    connectionsManager.cancelRequest(reqId, true)
+                }
             } catch (e: Exception) {
                 FileLog.e(e)
-                continuation.resumeWithException(e)
+                if (continuation.isActive) {
+                    continuation.resumeWithException(e)
+                }
             }
         }
     }

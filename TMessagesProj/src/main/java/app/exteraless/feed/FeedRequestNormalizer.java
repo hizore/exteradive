@@ -1,5 +1,7 @@
 package app.exteraless.feed;
 
+import org.telegram.tlgen.*;
+
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.tgnet.TLObject;
@@ -91,6 +93,10 @@ public abstract class FeedRequestNormalizer {
         if (field == null || Modifier.isStatic(field.getModifiers())) {
             return false;
         }
+        Class<?> type = field.getType();
+        if (type != int.class && type != Integer.class && type != ArrayList.class) {
+            return false;
+        }
         String name = field.getName();
         return "id".equals(name) || "msg_id".equals(name) || name.endsWith("_msg_id");
     }
@@ -112,8 +118,8 @@ public abstract class FeedRequestNormalizer {
         }
         try {
             Object value = field.get(request);
-            if (value instanceof TLRPC.InputPeer) {
-                return DialogObject.getPeerDialogId((TLRPC.InputPeer) value);
+            if (value instanceof TLGen_InputPeer) {
+                return DialogObject.getPeerDialogId((TLGen_InputPeer) value);
             }
         } catch (Exception ignored) {
         }
@@ -122,13 +128,13 @@ public abstract class FeedRequestNormalizer {
 
     private static long getChannelDialogId(Field field, Object request) {
         Object value = getFieldValue(field, request);
-        if (value instanceof TLRPC.InputChannel) {
-            return getInputChannelDialogId((TLRPC.InputChannel) value);
+        if (value instanceof TLGen_InputChannel) {
+            return getInputChannelDialogId((TLGen_InputChannel) value);
         }
         return 0L;
     }
 
-    private static long getInputChannelDialogId(TLRPC.InputChannel inputChannel) {
+    private static long getInputChannelDialogId(TLGen_InputChannel inputChannel) {
         if (inputChannel == null || inputChannel.channel_id == 0) {
             return 0L;
         }
@@ -170,7 +176,7 @@ public abstract class FeedRequestNormalizer {
     }
 
     private static void normalizeInvoice(int currentAccount, FeedController feedController, Object invoice) {
-        if (invoice instanceof TLRPC.TL_inputInvoiceMessage) {
+        if (invoice instanceof TLGen_InputInvoice_inputInvoiceMessage) {
             normalizeMessageIds(currentAccount, feedController, invoice);
         }
     }
@@ -180,6 +186,10 @@ public abstract class FeedRequestNormalizer {
     }
 
     private static void normalizeMessageIds(int currentAccount, FeedController feedController, Object request, ClassMetadata metadata) {
+        long resolvedDialogId = normalizeMessageIdFields(feedController, request, metadata);
+        if (resolvedDialogId == 0) {
+            return;
+        }
         Field requestPeerField = metadata.requestPeerField;
         long requestDialogId = getDialogId(requestPeerField, request);
         if (requestDialogId == 0) {
@@ -188,8 +198,7 @@ public abstract class FeedRequestNormalizer {
         if (requestDialogId == 0) {
             requestDialogId = getChannelDialogId(metadata.channelField, request);
         }
-        long resolvedDialogId = normalizeMessageIdFields(feedController, request, metadata);
-        if (resolvedDialogId == 0 || resolvedDialogId == requestDialogId) {
+        if (resolvedDialogId == requestDialogId) {
             return;
         }
         if (requestPeerField != null) {
@@ -212,16 +221,37 @@ public abstract class FeedRequestNormalizer {
 
     private static long normalizeMessageIdField(FeedController feedController, Object request, Field field) {
         try {
-            Object value = field.get(request);
-            if (value instanceof Integer) {
-                int syntheticId = (Integer) value;
+            Class<?> type = field.getType();
+            if (type == int.class || type == Integer.class) {
+                int syntheticId;
+                if (type == int.class) {
+                    syntheticId = field.getInt(request);
+                } else {
+                    Object boxed = field.get(request);
+                    if (!(boxed instanceof Integer)) {
+                        return 0L;
+                    }
+                    syntheticId = (Integer) boxed;
+                }
+                if (!FeedMessageIdentityMap.isPossiblyGenerated(syntheticId)) {
+                    return 0L;
+                }
                 long dialogId = feedController.resolveRealDialogId(syntheticId);
                 if (dialogId == 0) {
                     return 0L;
                 }
-                field.setInt(request, feedController.resolveRealMessageId(dialogId, syntheticId));
+                int realId = feedController.resolveRealMessageId(dialogId, syntheticId);
+                if (realId == syntheticId) {
+                    return 0L;
+                }
+                if (type == int.class) {
+                    field.setInt(request, realId);
+                } else {
+                    field.set(request, realId);
+                }
                 return dialogId;
             }
+            Object value = field.get(request);
             if (!(value instanceof ArrayList)) {
                 return 0L;
             }
@@ -234,10 +264,16 @@ public abstract class FeedRequestNormalizer {
                         continue;
                     }
                     int syntheticId = (Integer) id;
+                    if (!FeedMessageIdentityMap.isPossiblyGenerated(syntheticId)) {
+                        continue;
+                    }
                     long dialogId = feedController.resolveRealDialogId(syntheticId);
                     if (dialogId != 0) {
-                        setListInteger(ids, i, feedController.resolveRealMessageId(dialogId, syntheticId));
-                        resolvedDialogId = mergeResolvedDialogIds(resolvedDialogId, dialogId);
+                        int realId = feedController.resolveRealMessageId(dialogId, syntheticId);
+                        if (realId != syntheticId) {
+                            setListInteger(ids, i, realId);
+                            resolvedDialogId = mergeResolvedDialogIds(resolvedDialogId, dialogId);
+                        }
                     }
                 } catch (Exception ignored) {
                     return resolvedDialogId;
@@ -254,7 +290,7 @@ public abstract class FeedRequestNormalizer {
             return;
         }
         try {
-            TLRPC.InputChannel inputChannel = MessagesController.getInstance(currentAccount).getInputChannel(-dialogId);
+            TLGen_InputChannel inputChannel = MessagesController.getInstance(currentAccount).getInputChannel(-dialogId);
             if (inputChannel != null) {
                 field.set(request, inputChannel);
             }
@@ -267,7 +303,7 @@ public abstract class FeedRequestNormalizer {
             return;
         }
         try {
-            TLRPC.InputPeer inputPeer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
+            TLGen_InputPeer inputPeer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
             if (inputPeer != null) {
                 field.set(request, inputPeer);
             }

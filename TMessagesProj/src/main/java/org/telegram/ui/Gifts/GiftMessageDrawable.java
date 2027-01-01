@@ -31,7 +31,7 @@ import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.R;
 import org.telegram.messenger.utils.DrawableUtils;
 import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.AnimatedEmojiSpan;
@@ -63,6 +63,8 @@ public class GiftMessageDrawable extends Drawable {
     private float textDrawX;
     private float textDrawY;
     private AnimatedEmojiSpan.EmojiGroupedSpans emojiGroupedSpans;
+    private Layout emojiLayout;
+    private boolean emojiDetached;
     private View parentView;
 
     private int lastMeasuredWidth;
@@ -102,13 +104,13 @@ public class GiftMessageDrawable extends Drawable {
         hasAvatar = user != null;
         if (hasAvatar) {
             avatarDrawable.setInfo(user);
-            if (user instanceof TLRPC.User) {
+            if (user instanceof TLGen_User) {
                 avatarReceiver.setImage(
-                        ImageLocation.getForUser((TLRPC.User) user, ImageLocation.TYPE_SMALL),
+                        ImageLocation.getForUser((TLGen_User) user, ImageLocation.TYPE_SMALL),
                         "48_48", avatarDrawable, null, null, 0);
-            } else if (user instanceof TLRPC.Chat) {
+            } else if (user instanceof TLGen_Chat) {
                 avatarReceiver.setImage(
-                        ImageLocation.getForChat((TLRPC.Chat) user, ImageLocation.TYPE_SMALL),
+                        ImageLocation.getForChat((TLGen_Chat) user, ImageLocation.TYPE_SMALL),
                         "48_48", avatarDrawable, null, null, 0);
             } else {
                 avatarReceiver.setImageBitmap(avatarDrawable);
@@ -119,12 +121,27 @@ public class GiftMessageDrawable extends Drawable {
 
     public void attach() {
         avatarReceiver.onAttachedToWindow();
+        emojiDetached = false;
+        emojiLayout = null;
+        updateEmojis();
     }
 
     public void detach() {
         avatarReceiver.onDetachedFromWindow();
         AnimatedEmojiSpan.release(null, emojiGroupedSpans);
         emojiGroupedSpans = null;
+        emojiLayout = null;
+        emojiDetached = true;
+    }
+
+    private void updateEmojis() {
+        if (emojiDetached || emojiLayout == textLayout || textLayout == null || parentView == null || !(message instanceof android.text.Spanned)) {
+            return;
+        }
+        emojiLayout = textLayout;
+        emojiGroupedSpans = AnimatedEmojiSpan.update(
+                AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, parentView, false,
+                emojiGroupedSpans, textLayout);
     }
 
     private int getTextLeftPadding() {
@@ -250,10 +267,8 @@ public class GiftMessageDrawable extends Drawable {
             canvas.translate(bounds.left + textDrawX, bounds.top + textDrawY);
             textLayout.draw(canvas);
 
-            if (parentView != null && message instanceof android.text.Spanned) {
-                emojiGroupedSpans = AnimatedEmojiSpan.update(
-                        AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, parentView, false,
-                        emojiGroupedSpans, textLayout);
+            updateEmojis();
+            if (emojiGroupedSpans != null && parentView != null && message instanceof android.text.Spanned) {
                 AnimatedEmojiSpan.drawAnimatedEmojis(canvas, textLayout,
                         emojiGroupedSpans, 0, null, 0, 0, 0, 1f, null);
             }

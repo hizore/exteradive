@@ -128,6 +128,8 @@ public class PlayerMiniView extends FrameLayout implements NotificationCenter.No
     private ValueAnimator dockAnimator;
     private ValueAnimator liftAnimator;
     private float lift;
+    private float transitionFactor = 1f;
+    private ValueAnimator transitionAnimator;
 
     public PlayerMiniView(Context context, BaseFragment fragment, Theme.ResourcesProvider resourcesProvider) {
         this(context, fragment, resourcesProvider, false, false);
@@ -547,6 +549,46 @@ public class PlayerMiniView extends FrameLayout implements NotificationCenter.No
         }
     }
 
+    /**
+     * exteradive: the host screen's open/close transition. A bottom player of a screen opened over a chat
+     * (whose player is at the top) fades and slides in with the screen instead of popping in, and out
+     * again when it closes. Only the look: the host's insets keep following {@link #getVisibleOffset}.
+     */
+    public void animateTransition(boolean in, boolean fromHidden) {
+        if (transitionAnimator != null) {
+            transitionAnimator.cancel();
+            transitionAnimator = null;
+        }
+        final float target = in ? 1f : 0f;
+        final float from = in && fromHidden ? 0f : transitionFactor;
+        if (inline || preview || !shown || !isAttachedToWindow() || from == target) {
+            setTransitionFactor(target);
+            return;
+        }
+        setTransitionFactor(from);
+        final ValueAnimator animator = ValueAnimator.ofFloat(from, target);
+        animator.addUpdateListener(a -> setTransitionFactor((float) a.getAnimatedValue()));
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (transitionAnimator == animation) {
+                    transitionAnimator = null;
+                }
+            }
+        });
+        animator.setDuration(in ? 320 : 200);
+        animator.setInterpolator(in ? CubicBezierInterpolator.EASE_OUT_QUINT : CubicBezierInterpolator.EASE_OUT);
+        transitionAnimator = animator;
+        animator.start();
+    }
+
+    private void setTransitionFactor(float value) {
+        if (transitionFactor != value) {
+            transitionFactor = value;
+            applyTransform();
+        }
+    }
+
     public void setTransitionHidden(boolean hidden) {
         card.setAlpha(hidden ? 0f : 1f);
     }
@@ -747,7 +789,7 @@ public class PlayerMiniView extends FrameLayout implements NotificationCenter.No
     private void applyTransform() {
         if (inline) return; // The context panel owns visibility, position and its appearance animation.
         boolean top = atTop();
-        float p = showProgress * visibility();
+        float p = showProgress * visibility() * transitionFactor;
         float direction = top ? 1f - 2f * Utilities.clamp01(dockProgress) : 1f;
         setTranslationX(top ? topShift : 0f);
         setTranslationY((top ? dockTranslation() : baseTranslation) + dragOffset + dp(24) * (1f - p) * direction);
@@ -799,6 +841,12 @@ public class PlayerMiniView extends FrameLayout implements NotificationCenter.No
             liftAnimator.cancel();
             liftAnimator = null;
         }
+        if (transitionAnimator != null) {
+            final ValueAnimator animator = transitionAnimator;
+            transitionAnimator = null;
+            animator.cancel();
+        }
+        transitionFactor = 1f;
         if (dragging) {
             dragging = false;
             dragOffset = 0f;

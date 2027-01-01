@@ -1,20 +1,13 @@
 """Run the actual spring math on the JVM, without initializing Android animations."""
-import re
-import subprocess
-from pathlib import Path
+from test_chat_profile_transition_frames import UI, run_java, spring_source
 
 
 def test_menu_springs_settle_without_an_endpoint_jump(tmp_path):
-    root = Path(__file__).resolve().parents[1]
-    source = (root / "TMessagesProj/src/main/java/org/telegram/ui/ActionBar/ContextMenuMotion.java").read_text(encoding="utf-8")
-    curves = source[source.index("    static float spring("):source.index("    @FunctionalInterface")]
-    opening = re.search(r"OPEN = t -> spring\(t, ([^)]+)\)", source)[1]
-    closing = re.search(r"CLOSE = t -> spring\(t, ([^)]+)\)", source)[1]
-    java = """
+    run_java(tmp_path, "MenuSpringTest", """
 class MenuSpringTest {
     CURVES
-    static float opening(float t) { return spring(t, OPEN_ARGS); }
-    static float closing(float t) { return spring(t, CLOSE_ARGS); }
+    static float opening(float t) { return OPEN.getInterpolation(t); }
+    static float closing(float t) { return CLOSE.getInterpolation(t); }
     public static void main(String[] args) {
         if (opening(-.01f) != 0 || opening(1.01f) != 1 || closing(0) != 0 || closing(1) != 1) {
             throw new AssertionError("wrong endpoint");
@@ -33,8 +26,47 @@ class MenuSpringTest {
         }
     }
 }
-""".replace("CURVES", curves).replace("OPEN_ARGS", opening).replace("CLOSE_ARGS", closing)
-    path = tmp_path / "MenuSpringTest.java"
-    path.write_text(java, encoding="utf-8")
-    subprocess.run(["javac", str(path)], check=True, capture_output=True, text=True)
-    subprocess.run(["java", "-cp", str(tmp_path), "MenuSpringTest"], check=True, capture_output=True, text=True)
+""".replace("CURVES", spring_source()))
+
+
+def test_profile_overflow_keeps_both_header_buttons_on_the_bar(tmp_path):
+    bar = (UI / "ActionBar/SimpleActionBar.java").read_text(encoding="utf-8")
+    overlay = (UI / "ActionBar/SimpleActionBarMenuOverlay.java").read_text(encoding="utf-8")
+    profile = (UI / "ProfileActivity.java").read_text(encoding="utf-8")
+    pinned = profile[profile.index("public boolean keepsMenuAnchorVisible("):]
+    assert "return item != null && item == otherItem;" in pinned.split("}", 1)[0]
+    assert "glassMenu.setAlpha(getGlassAlphaUnderMenu(pillInOverlay," in bar
+    assert "child == menu && isMenuPillInOverlay()" in bar
+    assert "if (!keepAnchor && !startFromPill && item != null)" in overlay
+    assert "canvas.clipRect(0, startRect.bottom, getWidth(), getHeight());" in overlay
+    pill = bar[bar.index("    private boolean isMenuPillInOverlay("):bar.index("    /** The menu of the title")]
+    alpha = bar[bar.index("    private int getGlassAlphaUnderMenu("):bar.index("    private final RectF menuPillRect")]
+    run_java(tmp_path, "ProfileMenuGlassTest", """
+class ProfileMenuGlassTest {
+    final Object menu = new Object();
+    final Item profileOverflow = new Item();
+    class Item { Object getParent() { return menu; } }
+    Item openMenuItem;
+    boolean keepsMenuAnchorVisible(Item item) { return item == profileOverflow; }
+    static class Overlay {
+        float alpha;
+        float getGlassAlpha() { return alpha; }
+    }
+    Overlay openMenuOverlay = new Overlay();
+    PILL
+    ALPHA_METHOD
+    static void require(boolean yes) { if (!yes) throw new AssertionError(); }
+    public static void main(String[] args) {
+        var bar = new ProfileMenuGlassTest();
+        for (float alpha : new float[]{0f, .3f, 1f, 1f, .3f, 0f}) {
+            bar.openMenuOverlay.alpha = alpha;
+            bar.openMenuItem = bar.profileOverflow;
+            require(!bar.isMenuPillInOverlay());
+            require(bar.getGlassAlphaUnderMenu(bar.isMenuPillInOverlay(), 196) == 196);
+            bar.openMenuItem = bar.new Item();
+            require(bar.isMenuPillInOverlay());
+            require(bar.getGlassAlphaUnderMenu(bar.isMenuPillInOverlay(), 196) == (alpha == 1f ? 1 : 196));
+        }
+    }
+}
+""".replace("PILL", pill).replace("ALPHA_METHOD", alpha))

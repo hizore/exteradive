@@ -33,8 +33,10 @@ import app.exteraless.chats.ChatsConfig;
 /**
  * Ползунок зума для кружка: перенос {@code InstantCameraZoomSlider} из exteraGram 12.9.0.
  *
- * Компактные кнопки Camera2/CameraX выбирают доступные задние объективы. Развёрнутая
- * шкала управляет зумом активного потока, не меняя его конфигурацию.
+ * Привязывается к любому из трёх бэкендов камеры и берёт у него настоящие пределы зума,
+ * поэтому «.5» на делениях — это реальный ширик, а не цифровое увеличение. У Camera1 зум
+ * задаётся индексом в таблице кратностей, у Camera2 — числом, у CameraX — через
+ * {@link ZoomState}, за которым вид следит подпиской.
  *
  * Сессия готова не сразу, поэтому привязка повторяется до 25 раз с шагом 100 мс; пока
  * пределы неизвестны, вид скрыт.
@@ -44,10 +46,6 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
 
     public interface OnCameraZoomChangeListener {
         void onCameraZoomChanged(float zoom, boolean fromUser);
-    }
-
-    public interface OnRearLensChangeListener {
-        void onRearLensSelected(float ratio);
     }
 
     public static final AnimationProperties.FloatProperty<InstantCameraZoomSlider> OPEN_ALPHA =
@@ -67,8 +65,7 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
         NONE,
         CAMERA_1,
         CAMERA_2,
-        CAMERA_X,
-        ROUND_VIDEO
+        CAMERA_X
     }
 
     private static final int MAX_BIND_RETRIES = 25;
@@ -84,7 +81,6 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
     private Camera2Session camera2Session;
     private CameraSession camera1Session;
     private LiveData<ZoomState> cameraXZoomState;
-    private int roundVideoFrameRate;
 
     private float[] camera1ZoomRatios = new float[0];
     private int camera1ZoomIndex = -1;
@@ -95,7 +91,6 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
     private float displayOneZoom = 1f;
 
     private OnCameraZoomChangeListener cameraZoomChangeListener;
-    private OnRearLensChangeListener rearLensChangeListener;
     private BlurredBackgroundDrawable blurBackground;
     private float blurCornerRadius = -1f;
 
@@ -302,8 +297,6 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
             frameRate = cameraXSession.getRecordingFrameRate();
         } else if (backend == Backend.CAMERA_2 && camera2Session != null) {
             frameRate = camera2Session.getRecordingFrameRate();
-        } else if (backend == Backend.ROUND_VIDEO) {
-            frameRate = roundVideoFrameRate;
         }
         if (frameRate <= 0) {
             frameRate = 30;
@@ -360,9 +353,6 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
                 }
                 reported = camera1LinearZoom;
                 break;
-            case ROUND_VIDEO:
-                // The host sends the relative zoom to the active round-video lens.
-                break;
             default:
                 return;
         }
@@ -414,9 +404,6 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
     }
 
     public float getCameraXResetZoom() {
-        if (cameraXSession != null && cameraXSession.hasRearEndpoint()) {
-            return cameraXSession.getBaseZoomRatio();
-        }
         final boolean front = cameraXSession != null && cameraXSession.isActiveCameraFrontface();
         return !ChatsConfig.startWithWideAngleCamera.Bool() || front ? defaultZoom : wideZoom;
     }
@@ -516,24 +503,6 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
         resetBinding(true);
     }
 
-    public void bindRoundVideoZoom(float min, float max, float current, int frameRate, boolean front, float[] rearLenses) {
-        boolean lensChoices = !front && rearLenses.length > 1;
-        boolean showRuler = ChatsConfig.zoomSlider.Bool();
-        boolean useLensStops = !front && rearLenses.length > 0;
-        boolean supported = lensChoices || (showRuler && max > min);
-        boolean morph = supported && switchingCamera;
-        switchingCamera = false;
-        resetBinding(!morph);
-        if (!supported) return;
-        backend = Backend.ROUND_VIDEO;
-        roundVideoFrameRate = frameRate;
-        setDisplayNormalizationFactor(1f);
-        setZoomConfiguration(min, max, useLensStops ? rearLenses : buildToggleStops(front, min, max),
-                buildRulerStops(min, max), current, morph, useLensStops ? min : Float.NaN, showRuler);
-        if (!morph) setExpanded(false, false);
-        showAnimated();
-    }
-
     public void beginCameraSwitch() {
         if (backend != Backend.NONE && getVisibility() == VISIBLE && isLaidOut()) {
             switchingCamera = true;
@@ -593,7 +562,6 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
         float minRatio;
         float maxRatio;
         boolean frontFace = false;
-        float[] rearLenses = null;
 
         switch (backend) {
             case CAMERA_X: {
@@ -606,10 +574,9 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
                     retryBinding();
                     return;
                 }
-                minRatio = cameraXSession.getMinZoomRatio();
-                maxRatio = cameraXSession.getMaxZoomRatio();
+                minRatio = state.getMinZoomRatio();
+                maxRatio = state.getMaxZoomRatio();
                 frontFace = cameraXSession.isActiveCameraFrontface();
-                rearLenses = cameraXSession.getRearLensRatios();
                 break;
             }
             case CAMERA_2: {
@@ -641,11 +608,7 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
                 return;
         }
 
-        final boolean useLensStops = rearLenses != null && rearLenses.length > 0;
-        final boolean lensChoices = useLensStops && rearLenses.length > 1;
-        final boolean showRuler = ChatsConfig.zoomSlider.Bool();
-        if (!Float.isFinite(minRatio) || !Float.isFinite(maxRatio) || minRatio <= 0f
-                || maxRatio < minRatio || (!lensChoices && (!showRuler || maxRatio == minRatio))) {
+        if (!Float.isFinite(minRatio) || !Float.isFinite(maxRatio) || minRatio <= 0f || maxRatio <= minRatio) {
             animateNextConfiguration = false;
             cancelZoomConfigurationTransition();
             setEnabled(true);
@@ -655,13 +618,12 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
 
         // Фронталка: её минимум — полный сенсор, а не другая линза (Pixel: 0.9×), и это
         // штатный угол. Подписываем его как «1×» и от него же считаем «2×».
-        displayOneZoom = useLensStops ? cameraXSession.getBaseZoomRatio() / cameraXSession.getRearLensRatio()
-                : frontFace ? minRatio : 1f;
-        defaultZoom = clamp(useLensStops ? cameraXSession.getBaseZoomRatio() : displayOneZoom, minRatio, maxRatio);
+        displayOneZoom = frontFace ? minRatio : 1f;
+        defaultZoom = clamp(displayOneZoom, minRatio, maxRatio);
         wideZoom = minRatio;
         setDisplayNormalizationFactor(displayOneZoom);
 
-        final float[] opticalToggles = frontFace || backend != Backend.CAMERA_2 ? null : CameraLensStops.buildToggleStops(minRatio, maxRatio,
+        final float[] opticalToggles = frontFace ? null : CameraLensStops.buildToggleStops(minRatio, maxRatio,
             CameraLensStops.opticalZoomRatios(getContext(), activeCameraId(), minRatio));
         final float[] toggles = opticalToggles != null ? opticalToggles : buildToggleStops(frontFace, minRatio, maxRatio, displayOneZoom);
         final float[] ruler = opticalToggles != null ? CameraLensStops.buildRulerStops(minRatio, maxRatio, opticalToggles) : buildRulerStops(minRatio, maxRatio, displayOneZoom);
@@ -673,8 +635,7 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
 
         final boolean morph = animateNextConfiguration;
         animateNextConfiguration = false;
-        setZoomConfiguration(minRatio, maxRatio, useLensStops ? rearLenses : toggles, ruler, current, morph,
-                useLensStops ? cameraXSession.getRearLensRatio() : Float.NaN, showRuler);
+        setZoomConfiguration(minRatio, maxRatio, toggles, ruler, current, morph);
         if (!morph) {
             setExpanded(false, false);
         }
@@ -688,7 +649,7 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
     // ---------- жесты снаружи ----------
 
     public void beginExternalZoomGesture() {
-        if (backend != Backend.CAMERA_X && backend != Backend.ROUND_VIDEO) {
+        if (backend != Backend.CAMERA_X) {
             return;
         }
         discardPendingZoom();
@@ -741,6 +702,10 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
 
     private void showAnimated() {
         setEnabled(true);
+        if (!app.exteraless.chats.ChatsConfig.zoomSlider.Bool()) {
+            hideImmediately();
+            return;
+        }
         if (getVisibility() != VISIBLE) {
             setVisibility(VISIBLE);
         }
@@ -795,16 +760,6 @@ public class InstantCameraZoomSlider extends CameraZoomSliderView {
 
     public void setOnCameraZoomChangeListener(OnCameraZoomChangeListener listener) {
         cameraZoomChangeListener = listener;
-    }
-
-    public void setOnRearLensChangeListener(OnRearLensChangeListener listener) {
-        rearLensChangeListener = listener;
-    }
-
-    @Override
-    protected void onLensStopSelected(float ratio) {
-        resetZoomThrottle();
-        if (rearLensChangeListener != null) rearLensChangeListener.onRearLensSelected(ratio);
     }
 
     public void setBlurBackground(BlurredBackgroundDrawable drawable) {

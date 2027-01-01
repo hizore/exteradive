@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.Shader;
 import android.graphics.drawable.GradientDrawable;
@@ -28,6 +29,11 @@ public final class ProfileBackdrop extends GradientDrawable {
     private int pointInset, bottomColor;
     private int lastMuted, lastForeground, readableMuted;
     private boolean hasReadableMuted;
+    private static final float REVEAL_INNER_RADIUS = .54f;
+    private Paint revealPaint;
+    private Matrix revealMatrix;
+    private RadialGradient revealShade;
+    private int revealBase;
 
     public ProfileBackdrop() {
         setOrientation(LocaleController.isRTL ? Orientation.TR_BL : Orientation.TL_BR);
@@ -120,6 +126,53 @@ public final class ProfileBackdrop extends GradientDrawable {
         Rect b = getBounds();
         fieldPaint.setAlpha(getAlpha());
         canvas.drawRoundRect(b.left, b.top, b.right, b.bottom, getCornerRadius(), getCornerRadius(), fieldPaint);
+    }
+
+    /** Uncover the existing wash from the avatar, with a feathered edge and no per-frame bitmap. */
+    public void drawOpeningReveal(Canvas canvas, int base, float x, float y, float progress, int alpha) {
+        final Rect b = getBounds();
+        if (b.isEmpty() || alpha <= 0) return;
+        if (progress >= 1f) {
+            setAlpha(alpha);
+            draw(canvas);
+            return;
+        }
+        if (revealPaint == null) {
+            revealPaint = new Paint(Paint.DITHER_FLAG);
+            revealMatrix = new Matrix();
+        }
+        base |= 0xff000000;
+        if (progress <= 0f) {
+            revealPaint.setShader(null);
+            revealPaint.setColor(ColorUtils.setAlphaComponent(base, alpha));
+            canvas.drawRect(b, revealPaint);
+            return;
+        }
+
+        if (revealShade == null || revealBase != base) {
+            revealBase = base;
+            revealShade = new RadialGradient(0, 0, 1f,
+                    new int[] {base & 0xffffff, base & 0xffffff, ColorUtils.setAlphaComponent(base, 128), base},
+                    new float[] {0f, REVEAL_INNER_RADIUS, .78f, 1f}, Shader.TileMode.CLAMP);
+        }
+        final float radius = openingRevealRadius(progress, Math.max(x - b.left, b.right - x), Math.max(y - b.top, b.bottom - y));
+        revealMatrix.setScale(radius, radius);
+        revealMatrix.postTranslate(x, y);
+        revealShade.setLocalMatrix(revealMatrix);
+        revealPaint.setShader(revealShade);
+        revealPaint.setAlpha(255);
+
+        // The chat-to-profile header can still be translucent. Apply its opacity to the composed wash, not twice.
+        final int layer = alpha < 255 ? canvas.saveLayerAlpha(b.left, b.top, b.right, b.bottom, alpha) : -1;
+        setAlpha(255);
+        draw(canvas);
+        canvas.drawRect(b, revealPaint);
+        if (layer >= 0) canvas.restoreToCount(layer);
+    }
+
+    static float openingRevealRadius(float progress, float farX, float farY) {
+        final float grow = progress * (.18f + .82f * progress);
+        return Math.max(1f, (float) Math.hypot(farX, farY) * grow / REVEAL_INNER_RADIUS);
     }
 
     private void setTones(int start, int shoulder, int middle, int end) {

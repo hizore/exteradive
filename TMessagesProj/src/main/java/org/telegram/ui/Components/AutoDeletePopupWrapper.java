@@ -38,7 +38,6 @@ public class AutoDeletePopupWrapper {
             backItem.setOnClickListener(view -> {
                 swipeBackLayout.closeForeground();
             });
-            ActionBarMenuItem.addColoredGap(windowLayout, resourcesProvider);
         }
 
         ActionBarMenuSubItem item = ActionBarMenuItem.addItem(windowLayout, R.drawable.msg_autodelete_1d, LocaleController.getString(R.string.AutoDelete1Day), false, resourcesProvider);
@@ -82,12 +81,6 @@ public class AutoDeletePopupWrapper {
         }
 
         if (type != TYPE_GROUP_CREATE) {
-            // a gap of the popup: menus on glass recolor it (ItemOptions.setGapBackgroundColor)
-            ActionBarPopupWindow.GapView gap = new ActionBarPopupWindow.GapView(context, resourcesProvider);
-            ThemeBind.backgroundColor(gap, Theme.key_actionBarDefaultSubmenuSeparator, resourcesProvider);
-            gap.setTag(R.id.fit_width_tag, 1);
-            windowLayout.addView(gap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
-
             textView = new LinkSpanDrawable.LinksTextView(context);
             textView.setTag(R.id.fit_width_tag, 1);
             textView.setPadding(AndroidUtilities.dp(13), 0, AndroidUtilities.dp(13), AndroidUtilities.dp(8));

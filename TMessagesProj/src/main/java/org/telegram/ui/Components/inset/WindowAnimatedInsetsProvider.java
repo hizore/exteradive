@@ -87,6 +87,12 @@ public class WindowAnimatedInsetsProvider extends WindowInsetsAnimationCompat.Ca
         }
     }
 
+    /**
+     * Forgets the running animations (a window removed while one ran may never get its end): the next animation starts
+     * from none.
+     */
+    
+
     private static Field windowInsetsAnimationCountField;
     private static boolean windowInsetsAnimationCountFieldResolved;
 

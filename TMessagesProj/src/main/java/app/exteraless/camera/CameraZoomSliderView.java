@@ -31,8 +31,6 @@ import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.LocaleController;
-import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 
@@ -70,7 +68,6 @@ public abstract class CameraZoomSliderView extends View {
     private static final int TOGGLE_SIZE_DP = 48;
     private static final int EXPANDED_BACKGROUND_WIDTH_DP = 288;
     private static final int EXPANDED_RULER_WIDTH_DP = 258;
-    private static final int SELECT_LENS_ACTION_BASE = 0x7e010000;
     private static final long AUTO_COLLAPSE_DELAY = 1500L;
     private static final long MORPH_DURATION = 217L;
 
@@ -161,6 +158,13 @@ public abstract class CameraZoomSliderView extends View {
     private final RectF rulerTouchBounds = new RectF();
     private final RectF selectorBounds = new RectF();
     private final RectF bubbleBounds = new RectF();
+    private LinearGradient edgeFadeGradient;
+    private float edgeFadeLeft = Float.NaN;
+    private float edgeFadeRight = Float.NaN;
+    private final float[] bubbleCacheValues = {Float.NaN, Float.NaN};
+    private final String[] bubbleCacheTexts = new String[2];
+    private Locale bubbleCacheLocale;
+    private int bubbleCacheNext;
 
     private final SparseArray<String> primaryLabels = new SparseArray<>();
     private final int touchSlop;
@@ -172,9 +176,6 @@ public abstract class CameraZoomSliderView extends View {
     private float zoom = 1f;
     private float[] toggleStops = {0.5f, 1f, 2f, 5f};
     private float[] rulerStops = {0.5f, 1f, 2f, 5f, 10f, 30f};
-    private float activeLensStop = Float.NaN;
-    private boolean rulerEnabled = true;
-    private String[] lensLabels = new String[0];
     private int[] primaryTickIndices = new int[0];
     private int oneXTick = -1;
     private int intervalCount;
@@ -220,7 +221,7 @@ public abstract class CameraZoomSliderView extends View {
     private final Runnable longPressRunnable = new Runnable() {
         @Override
         public void run() {
-            if (!rulerEnabled || !compactGestureDown || movedPastSlop || expanded) {
+            if (!compactGestureDown || movedPastSlop || expanded) {
                 return;
             }
             dragStartedFromCompact = true;
@@ -380,7 +381,6 @@ public abstract class CameraZoomSliderView extends View {
     }
 
     private int findToggleSegment(float value) {
-        if (hasLensStops()) return Arrays.binarySearch(toggleStops, activeLensStop);
         if (toggleStops.length == 0) {
             return -1;
         }
@@ -455,7 +455,25 @@ public abstract class CameraZoomSliderView extends View {
     }
 
     private String formatBubble(float value) {
-        return formatZoomNumber(value) + "×";
+        final Locale locale = Locale.getDefault();
+        if (!locale.equals(bubbleCacheLocale)) {
+            bubbleCacheLocale = locale;
+            bubbleCacheValues[0] = Float.NaN;
+            bubbleCacheValues[1] = Float.NaN;
+            bubbleCacheTexts[0] = null;
+            bubbleCacheTexts[1] = null;
+        }
+        final float normalized = normalizeDisplayZoom(value);
+        for (int i = 0; i < 2; i++) {
+            if (bubbleCacheValues[i] == normalized && bubbleCacheTexts[i] != null) {
+                return bubbleCacheTexts[i];
+            }
+        }
+        final String text = formatZoomNumber(value) + "×";
+        bubbleCacheValues[bubbleCacheNext] = normalized;
+        bubbleCacheTexts[bubbleCacheNext] = text;
+        bubbleCacheNext = 1 - bubbleCacheNext;
+        return text;
     }
 
     private String formatRuler(float value) {
@@ -467,26 +485,10 @@ public abstract class CameraZoomSliderView extends View {
     }
 
     private String getToggleLabel(int index) {
-        if (hasLensStops()) return lensLabels[index];
         if (index == selectedToggleIndex) {
             return formatBubble(selectedShowsStopValue ? toggleStops[index] : zoom);
         }
         return formatToggle(toggleStops[index]);
-    }
-
-    protected final boolean hasLensStops() {
-        return Float.isFinite(activeLensStop);
-    }
-
-    private static String formatLensStop(float ratio) {
-        float rounded = Math.round(ratio * 10f) / 10f;
-        String pattern = ratio != 1f && rounded == 1f ? "%.2f×" : rounded % 1f == 0f ? "%.0f×" : "%.1f×";
-        return String.format(Locale.getDefault(), pattern, ratio);
-    }
-
-    private void refreshLensLabels() {
-        lensLabels = new String[hasLensStops() ? toggleStops.length : 0];
-        for (int i = 0; i < lensLabels.length; i++) lensLabels[i] = formatLensStop(toggleStops[i]);
     }
 
     // ---------- размеры ----------
@@ -593,17 +595,28 @@ public abstract class CameraZoomSliderView extends View {
             && drawPillBackground(canvas, controlBounds, AndroidUtilities.dp(24f));
         final float compactAlpha = clamp(1f - expandedProgress, 0f, 1f);
         final float expandedAlpha = clamp(expandedProgress, 0f, 1f);
-        final int layer = canvas.saveLayer(0f, 0f, getWidth(), getHeight(), null);
+        final float contentTop = Math.max(0f, controlBounds.top - AndroidUtilities.dp(8f) - getBubbleHeight() - AndroidUtilities.dp(1f));
+        final int layer = canvas.saveLayer(0f, contentTop, getWidth(), getHeight(), null);
         if (compactAlpha > 0.001f) {
-            final int save = canvas.saveLayerAlpha(0f, 0f, getWidth(), getHeight(), Math.round(compactAlpha * 255f));
+            final int compactLayerAlpha = Math.round(compactAlpha * 255f);
+            final int save = compactLayerAlpha < 255
+                ? canvas.saveLayerAlpha(0f, compactBounds.top, getWidth(), compactBounds.bottom, compactLayerAlpha)
+                : -1;
             drawToggleRow(canvas, 1f);
-            canvas.restoreToCount(save);
+            if (save != -1) {
+                canvas.restoreToCount(save);
+            }
         }
         if (expandedAlpha > 0.001f) {
-            final int save = canvas.saveLayerAlpha(0f, 0f, getWidth(), getHeight(), Math.round(expandedAlpha * 255f));
+            final int expandedLayerAlpha = Math.round(expandedAlpha * 255f);
+            final int save = expandedLayerAlpha < 255
+                ? canvas.saveLayerAlpha(0f, contentTop, getWidth(), Math.max(controlBounds.bottom, rulerBounds.bottom), expandedLayerAlpha)
+                : -1;
             drawBubble(canvas, 1f);
             drawRuler(canvas, 1f);
-            canvas.restoreToCount(save);
+            if (save != -1) {
+                canvas.restoreToCount(save);
+            }
         }
         if (!pillDrawn) {
             drawProtectionBackground(canvas);
@@ -689,9 +702,14 @@ public abstract class CameraZoomSliderView extends View {
         markerPaint.setStrokeWidth(AndroidUtilities.dp(4f));
         canvas.drawLine(centerX, markerBottom - AndroidUtilities.dp(12f), centerX, markerBottom, markerPaint);
 
-        edgeFadePaint.setShader(new LinearGradient(rulerBounds.left, 0f, rulerBounds.right, 0f,
-            new int[]{0x33000000, 0xff000000, 0xff000000, 0x33000000},
-            new float[]{0f, 1f / 3f, 2f / 3f, 1f}, Shader.TileMode.CLAMP));
+        if (edgeFadeGradient == null || edgeFadeLeft != rulerBounds.left || edgeFadeRight != rulerBounds.right) {
+            edgeFadeGradient = new LinearGradient(rulerBounds.left, 0f, rulerBounds.right, 0f,
+                new int[]{0x33000000, 0xff000000, 0xff000000, 0x33000000},
+                new float[]{0f, 1f / 3f, 2f / 3f, 1f}, Shader.TileMode.CLAMP);
+            edgeFadeLeft = rulerBounds.left;
+            edgeFadeRight = rulerBounds.right;
+        }
+        edgeFadePaint.setShader(edgeFadeGradient);
         edgeFadePaint.setXfermode(DST_IN_XFERMODE);
         canvas.drawRect(rulerBounds.left, controlBounds.top, rulerBounds.right, controlBounds.bottom, edgeFadePaint);
         edgeFadePaint.setShader(null);
@@ -720,10 +738,13 @@ public abstract class CameraZoomSliderView extends View {
         bubblePaint.setColor(secondaryFixedColor);
         bubbleTextPaint.setColor(onSecondaryFixedColor);
         final float baseline = bubbleBounds.top + AndroidUtilities.dp(6f) - metrics.ascent;
-        final int save = canvas.saveLayerAlpha(0f, 0f, getWidth(), getHeight(), Math.round(bubbleAlpha * 255f));
+        final int bubbleLayerAlpha = Math.round(bubbleAlpha * 255f);
+        final int save = bubbleLayerAlpha < 255 ? canvas.saveLayerAlpha(bubbleBounds, bubbleLayerAlpha) : -1;
         canvas.drawRoundRect(bubbleBounds, halfHeight, halfHeight, bubblePaint);
         canvas.drawText(text, bubbleBounds.centerX(), baseline, bubbleTextPaint);
-        canvas.restoreToCount(save);
+        if (save != -1) {
+            canvas.restoreToCount(save);
+        }
     }
 
     @Override
@@ -904,20 +925,14 @@ public abstract class CameraZoomSliderView extends View {
         if (index < 0 || index >= toggleStops.length) {
             return;
         }
-        if (hasLensStops()) {
-            // The optical stops are independent of this lens's digital zoom range.
-            stopZoomAnimator();
-            onLensStopSelected(toggleStops[index]);
+        if (index == selectedToggleIndex && selectedShowsStopValue) {
             return;
         }
         animateZoomTo(toggleStops[index], true, index);
     }
 
-    protected void onLensStopSelected(float ratio) { }
-
     private void updateAccessibilityDescription() {
-        setContentDescription(!expanded && selectedToggleIndex >= 0 && hasLensStops()
-            ? lensLabels[selectedToggleIndex] : formatBubble(zoom));
+        setContentDescription(formatBubble(zoom));
     }
 
     private void resetAutoCollapseTimeout() {
@@ -1112,7 +1127,7 @@ public abstract class CameraZoomSliderView extends View {
             obtainVelocityTracker(event);
             if (expanded) {
                 beginDrag(downX);
-            } else if (rulerEnabled) {
+            } else {
                 postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout());
             }
             return true;
@@ -1139,7 +1154,7 @@ public abstract class CameraZoomSliderView extends View {
             if (!movedPastSlop && Math.hypot(dx, dy) > touchSlop) {
                 movedPastSlop = true;
                 removeCallbacks(longPressRunnable);
-                if (rulerEnabled && Math.abs(dx) >= Math.abs(dy)) {
+                if (Math.abs(dx) >= Math.abs(dy)) {
                     dragStartedFromCompact = true;
                     beginDrag(downX);
                     setExpanded(true, true);
@@ -1161,9 +1176,10 @@ public abstract class CameraZoomSliderView extends View {
                 clearTouchState();
             } else {
                 final int index = findToggleIndexAt(event.getX());
-                final boolean selected = compactBounds.contains(event.getX(), event.getY()) && index == pressedToggleIndex;
+                if (compactBounds.contains(event.getX(), event.getY()) && index == pressedToggleIndex) {
+                    selectToggle(index);
+                }
                 clearTouchState();
-                if (selected) selectToggle(index);
                 performClick();
             }
             recycleVelocityTracker();
@@ -1223,8 +1239,6 @@ public abstract class CameraZoomSliderView extends View {
         tickSpacing = Math.max(1f, Math.round(AndroidUtilities.dp(8f)));
         configurePaints();
         rebuildScale();
-        refreshLensLabels();
-        updateAccessibilityDescription();
         settleTransientAnimationValues();
         requestLayout();
         invalidate();
@@ -1241,14 +1255,9 @@ public abstract class CameraZoomSliderView extends View {
     public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
         info.setClassName(getAccessibilityClassName());
+        info.setContentDescription(formatBubble(zoom));
         if (!expanded) {
-            if (rulerEnabled) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
-            if (hasLensStops() && isEnabled()) {
-                for (int i = 0; i < lensLabels.length; i++) {
-                    info.addAction(new AccessibilityNodeInfo.AccessibilityAction(SELECT_LENS_ACTION_BASE + i,
-                        LocaleController.formatString(R.string.RoundVideoSwitchRearLens, lensLabels[i])));
-                }
-            }
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
             return;
         }
         info.setScrollable(true);
@@ -1261,12 +1270,6 @@ public abstract class CameraZoomSliderView extends View {
 
     @Override
     public boolean performAccessibilityAction(int action, Bundle arguments) {
-        if (!isEnabled()) return super.performAccessibilityAction(action, arguments);
-        if (hasLensStops() && action >= SELECT_LENS_ACTION_BASE && action < SELECT_LENS_ACTION_BASE + lensLabels.length) {
-            selectToggle(action - SELECT_LENS_ACTION_BASE);
-            return true;
-        }
-        if (!rulerEnabled) return super.performAccessibilityAction(action, arguments);
         if (action == AccessibilityNodeInfo.ACTION_CLICK) {
             setExpanded(!expanded, true);
             return true;
@@ -1342,7 +1345,6 @@ public abstract class CameraZoomSliderView extends View {
     }
 
     public void setExpanded(boolean value, boolean animated) {
-        value &= rulerEnabled;
         final float progress = value ? 1f : 0f;
         final float width = value ? getExpandedBackgroundWidth() : getCompactWidth();
         if (expanded == value
@@ -1415,12 +1417,7 @@ public abstract class CameraZoomSliderView extends View {
 
     public void setZoomConfiguration(float min, float max, float[] toggles, float[] ruler,
                                      float current, boolean animated) {
-        setZoomConfiguration(min, max, toggles, ruler, current, animated, Float.NaN, true);
-    }
-
-    protected final void setZoomConfiguration(float min, float max, float[] toggles, float[] ruler,
-                                              float current, boolean animated, float lensStop, boolean showRuler) {
-        if (!Float.isFinite(min) || !Float.isFinite(max) || min <= 0f || max < min) {
+        if (!Float.isFinite(min) || !Float.isFinite(max) || min <= 0f || max <= min) {
             return;
         }
         final float selectorX = pendingConfigurationSelectorX;
@@ -1429,13 +1426,9 @@ public abstract class CameraZoomSliderView extends View {
 
         minZoom = min;
         maxZoom = max;
-        activeLensStop = lensStop;
-        rulerEnabled = showRuler && max > min;
-        toggleStops = hasLensStops() ? sanitizeStops(toggles, Float.MIN_NORMAL, Float.MAX_VALUE)
-            : sanitizeStops(toggles, min, max);
+        toggleStops = sanitizeStops(toggles, min, max);
         rulerStops = sanitizeStops(ruler, min, max);
         zoom = clamp(current, min, max);
-        refreshLensLabels();
         rebuildScale();
 
         if (morph) {
@@ -1451,7 +1444,6 @@ public abstract class CameraZoomSliderView extends View {
             syncSelectedToggle(false);
             updateTargetControlWidth(false);
         }
-        if (!rulerEnabled) setExpanded(false, false);
         updateAccessibilityDescription();
         requestLayout();
         invalidate();

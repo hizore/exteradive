@@ -104,9 +104,14 @@ public class PillStackView extends FrameLayout {
     }
 
     public void clearPills() {
-        cancelInteraction();
-        for (int i = selectedStart; i < selectedEnd; i++) {
-            pills.get(i).onPillUnselected();
+        ValueAnimator animator = currentAnimator;
+        currentAnimator = null;
+        if (animator != null) {
+            animator.cancel();
+        }
+        resetSwipeState();
+        if (!pills.isEmpty() && currentIndex < pills.size()) {
+            pills.get(currentIndex).onPillUnselected();
         }
         pills.clear();
         removeAllViews();
@@ -114,6 +119,14 @@ public class PillStackView extends FrameLayout {
         selectedStart = selectedEnd = 0;
         currentIndex = 0;
     }
+
+    private void resetSwipeState() {
+        removeCallbacks(longPressRunnable);
+        swipeAxis = Axis.NONE;
+        swipeProgress = 0f;
+    }
+
+    
 
     public void setCurrentIndex(int index) {
         if (index < 0 || index >= pills.size() || index == currentIndex) {

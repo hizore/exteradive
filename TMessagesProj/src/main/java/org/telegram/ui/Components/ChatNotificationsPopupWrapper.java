@@ -80,7 +80,6 @@ public class ChatNotificationsPopupWrapper {
                 swipeBackLayout.closeForeground();
             });
         }
-        windowLayout.addView(new ActionBarPopupWindow.GapView(context, resourcesProvider), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
 
         soundToggle = ActionBarMenuItem.addItem(windowLayout, R.drawable.msg_tone_on, LocaleController.getString(R.string.SoundOn), false, resourcesProvider);
         soundToggle.setOnClickListener(view -> {

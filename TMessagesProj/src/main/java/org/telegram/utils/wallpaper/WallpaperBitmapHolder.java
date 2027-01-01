@@ -14,14 +14,14 @@ public class WallpaperBitmapHolder {
     public final Bitmap bitmap;
 
     public final @Nullable List<WallpaperGiftPatternPosition> giftPatternPositions;
-
+    
     public WallpaperBitmapHolder(Bitmap bitmap, int mode) {
         this(bitmap, mode, null);
     }
-
+    
     public WallpaperBitmapHolder(
-        Bitmap bitmap,
-        int mode,
+        Bitmap bitmap, 
+        int mode, 
         @Nullable List<WallpaperGiftPatternPosition> giftPatternPositions
     ) {
         this.giftPatternPositions = giftPatternPositions;

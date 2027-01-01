@@ -1,5 +1,7 @@
 package tw.nekomimi.nekogram.helpers;
 
+import org.telegram.tlgen.*;
+
 import android.os.Bundle;
 import android.text.style.CharacterStyle;
 import android.text.style.URLSpan;
@@ -24,13 +26,11 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.Vector;
-import org.telegram.tgnet.tl.TL_forum;
 import org.telegram.tgnet.tl.TL_keyboard;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.Forum.ForumUtilities;
-import org.telegram.ui.ProfileActivity;
 
 /** A single tap. Resolve access with the receiving account before putting a chat on the stack. */
 public final class ForwardSourceNavigator {
@@ -82,7 +82,7 @@ public final class ForwardSourceNavigator {
             openAuthor();
         } else if (link.isPost()) {
             cachedPeer(-link.chatId, peer -> {
-                TLRPC.Chat known = peer instanceof TLRPC.Chat ? (TLRPC.Chat) peer : null;
+                TLGen_Chat known = peer instanceof TLGen_Chat ? (TLGen_Chat) peer : null;
                 broadcast = ChatObject.isChannelAndNotMegaGroup(known);
                 if (ChatObject.isChannel(known) && !known.min && !inaccessible(known)) {
                     getPost(known);
@@ -96,8 +96,8 @@ public final class ForwardSourceNavigator {
                 }
             });
         } else if (link.isOwner(self)) {
-            TLRPC.TL_messages_getMessages req = new TLRPC.TL_messages_getMessages();
-            req.id.add(link.messageId);
+            TLMethod_messages_getMessages req = new TLMethod_messages_getMessages();
+            req.id.add(org.telegram.messenger.utils.tlutils.TLInputMessageHelper.of(link.messageId));
             messages(req, res -> {
                 for (TLRPC.Message m : res.messages) {
                     if (link.isOwnersMessage(m)) { openMessage(m); return; }
@@ -134,8 +134,8 @@ public final class ForwardSourceNavigator {
     private void history(long dialog) {
         if (dialog == 0) { unavailable(); return; }
         cachedPeer(dialog, peer -> {
-            TLRPC.TL_messages_getHistory req = new TLRPC.TL_messages_getHistory();
-            req.peer = dialog > 0 ? controller.getInputPeer(dialog) : new TLRPC.TL_inputPeerChat();
+            TLMethod_messages_getHistory req = new TLMethod_messages_getHistory();
+            req.peer = dialog > 0 ? controller.getInputPeer(dialog) : new TLGen_InputPeer_inputPeerChat();
             if (dialog < 0) req.peer.chat_id = -dialog;
             req.offset_date = link.date == Integer.MAX_VALUE ? link.date : link.date + 1;
             req.limit = 100;
@@ -148,8 +148,8 @@ public final class ForwardSourceNavigator {
         });
     }
 
-    private void missingGroupMessage(long chatId, TLRPC.messages_Messages result) {
-        for (TLRPC.Chat chat : result.chats) {
+    private void missingGroupMessage(long chatId, TLGen_messages_Messages result) {
+        for (TLGen_Chat chat : result.chats) {
             if (chat.id == chatId) {
                 if (inaccessible(chat)) unavailable(); else error(R.string.MessageNotFound);
                 return;
@@ -157,11 +157,11 @@ public final class ForwardSourceNavigator {
         }
         // Empty histories may omit chats. A stale local membership must not turn a deleted
         // message into a profile redirect (or conceal the fallback after leaving a group).
-        TLRPC.TL_messages_getChats req = new TLRPC.TL_messages_getChats();
+        TLMethod_messages_getChats req = new TLMethod_messages_getChats();
         req.id.add(chatId);
         request(req, response -> {
-            if (response instanceof TLRPC.messages_Chats) {
-                for (TLRPC.Chat chat : ((TLRPC.messages_Chats) response).chats) {
+            if (response instanceof TLGen_messages_Chats) {
+                for (TLGen_Chat chat : ((TLGen_messages_Chats) response).chats) {
                     if (chat.id == chatId && !inaccessible(chat)) { error(R.string.MessageNotFound); return; }
                 }
             }
@@ -169,13 +169,13 @@ public final class ForwardSourceNavigator {
         });
     }
 
-    private void getChannelById(TLRPC.Chat known) {
+    private void getChannelById(TLGen_Chat known) {
         if (link.chatId == 0) { unavailable(); return; }
-        TLRPC.TL_channels_getChannels req = new TLRPC.TL_channels_getChannels();
+        TLMethod_channels_getChannels req = new TLMethod_channels_getChannels();
         req.id.add(inputChannel(link.chatId, known));
         request(req, res -> {
-            if (res instanceof TLRPC.messages_Chats) {
-                for (TLRPC.Chat chat : ((TLRPC.messages_Chats) res).chats) {
+            if (res instanceof TLGen_messages_Chats) {
+                for (TLGen_Chat chat : ((TLGen_messages_Chats) res).chats) {
                     if (chat.id != link.chatId) continue;
                     controller.putChat(chat, false);
                     getPost(chat);
@@ -186,26 +186,26 @@ public final class ForwardSourceNavigator {
         });
     }
 
-    private TLRPC.InputChannel inputChannel(long id, TLRPC.Chat known) {
+    private TLGen_InputChannel inputChannel(long id, TLGen_Chat known) {
         if (known != null && known.access_hash == 0 && known.fromMessageId != 0 && known.fromMessageDialogId != 0) {
-            TLRPC.TL_inputChannelFromMessage entry = new TLRPC.TL_inputChannelFromMessage();
+            TLGen_InputChannel_inputChannelFromMessage entry = new TLGen_InputChannel_inputChannelFromMessage();
             entry.channel_id = id;
             entry.peer = controller.getInputPeer(known.fromMessageDialogId);
             entry.msg_id = known.fromMessageId;
             return entry;
         }
-        TLRPC.TL_inputChannel entry = new TLRPC.TL_inputChannel();
+        TLGen_InputChannel_inputChannel entry = new TLGen_InputChannel_inputChannel();
         entry.channel_id = id;
         entry.access_hash = known == null ? 0 : known.access_hash;
         return entry;
     }
 
-    private void getPost(TLRPC.Chat chat) {
+    private void getPost(TLGen_Chat chat) {
         if (chat != null) broadcast = ChatObject.isChannelAndNotMegaGroup(chat);
         if (!ChatObject.isChannel(chat) || inaccessible(chat)) { unavailable(); return; }
-        TLRPC.TL_channels_getMessages req = new TLRPC.TL_channels_getMessages();
+        TLMethod_channels_getMessages req = new TLMethod_channels_getMessages();
         req.channel = inputChannel(chat.id, chat);
-        req.id.add(link.messageId);
+        req.id.add(org.telegram.messenger.utils.tlutils.TLInputMessageHelper.of(link.messageId));
         messages(req, res -> {
             for (TLRPC.Message m : res.messages) {
                 if (ForwardSourceLink.isMessage(m) && m.peer_id.channel_id == chat.id && m.id == link.messageId) {
@@ -217,15 +217,15 @@ public final class ForwardSourceNavigator {
         });
     }
 
-    private boolean inaccessible(TLRPC.Chat chat) {
+    private boolean inaccessible(TLGen_Chat chat) {
         return chat == null || ChatObject.isKickedFromChat(chat) || chat.left && !ChatObject.isPublic(chat)
                 || controller.getRestrictionReason(chat.restriction_reason) != null;
     }
 
-    private void messages(TLObject req, Utilities.Callback<TLRPC.messages_Messages> callback) {
+    private void messages(org.telegram.tgnet.TLMethod<?> req, Utilities.Callback<TLGen_messages_Messages> callback) {
         request(req, response -> {
-            if (!(response instanceof TLRPC.messages_Messages)) { unavailable(); return; }
-            TLRPC.messages_Messages res = (TLRPC.messages_Messages) response;
+            if (!(response instanceof TLGen_messages_Messages)) { unavailable(); return; }
+            TLGen_messages_Messages res = (TLGen_messages_Messages) response;
             controller.putUsers(res.users, false);
             controller.putChats(res.chats, false);
             storage.putUsersAndChats(res.users, res.chats, true, true);
@@ -235,7 +235,7 @@ public final class ForwardSourceNavigator {
 
     private void openMessage(TLRPC.Message message) {
         long did = MessageObject.getDialogId(message);
-        TLRPC.Chat chat = did < 0 ? controller.getChat(-did) : null;
+        TLGen_Chat chat = did < 0 ? controller.getChat(-did) : null;
         if (did < 0 && inaccessible(chat)) { unavailable(); return; }
         Bundle args = new Bundle();
         args.putLong(did < 0 ? "chat_id" : "user_id", Math.abs(did));
@@ -256,12 +256,12 @@ public final class ForwardSourceNavigator {
             if (cached != null && cached.topicStartMessage != null) {
                 present(ForumUtilities.getChatActivityForTopic(fragment, -did, cached, message.id, args));
             } else {
-                TL_forum.TL_messages_getForumTopicsByID req = new TL_forum.TL_messages_getForumTopicsByID();
+                TLMethod_messages_getForumTopicsByID req = new TLMethod_messages_getForumTopicsByID();
                 req.peer = controller.getInputPeer(did);
                 req.topics.add((int) topic);
                 request(req, response -> {
-                    if (!(response instanceof TLRPC.TL_messages_forumTopics)) { unavailable(); return; }
-                    TLRPC.TL_messages_forumTopics res = (TLRPC.TL_messages_forumTopics) response;
+                    if (!(response instanceof TLGen_messages_ForumTopics)) { unavailable(); return; }
+                    TLGen_messages_ForumTopics res = (TLGen_messages_ForumTopics) response;
                     controller.putUsers(res.users, false);
                     controller.putChats(res.chats, false);
                     LongSparseArray<TLRPC.Message> byId = new LongSparseArray<>();
@@ -283,10 +283,10 @@ public final class ForwardSourceNavigator {
 
     private void openAuthor() {
         cachedPeer(link.authorId, peer -> {
-            if (peer instanceof TLRPC.User && !((TLRPC.User) peer).min) { profile((TLRPC.User) peer); return; }
+            if (peer instanceof TLGen_User && !((TLGen_User) peer).min) { openUserChat((TLGen_User) peer); return; }
             if (link.authorUsername != null) {
                 resolveName(link.authorUsername, did -> {
-                    if (did > 0 && (link.authorId == 0 || link.authorId == did)) profile(controller.getUser(did));
+                    if (did > 0 && (link.authorId == 0 || link.authorId == did)) openUserChat(controller.getUser(did));
                     else getUserById(); // The username may have changed hands.
                 });
             } else getUserById();
@@ -295,18 +295,18 @@ public final class ForwardSourceNavigator {
 
     private void getUserById() {
         if (link.authorId == 0) { error(R.string.NoUsernameFound2); return; }
-        TLRPC.TL_users_getUsers req = new TLRPC.TL_users_getUsers();
-        TLRPC.User known = controller.getUser(link.authorId);
-        TLRPC.InputUser input = known != null ? controller.getInputUser(known) : new TLRPC.TL_inputUser();
+        TLMethod_users_getUsers req = new TLMethod_users_getUsers();
+        TLGen_User known = controller.getUser(link.authorId);
+        TLGen_InputUser input = known != null ? controller.getInputUser(known) : new TLGen_InputUser_inputUser();
         input.user_id = link.authorId;
         req.id.add(input);
         request(req, res -> {
             if (res instanceof Vector) {
                 for (Object item : ((Vector<?>) res).objects) {
-                    if (item instanceof TLRPC.User && ((TLRPC.User) item).id == link.authorId) {
-                        TLRPC.User user = (TLRPC.User) item;
+                    if (item instanceof TLGen_User && ((TLGen_User) item).id == link.authorId) {
+                        TLGen_User user = (TLGen_User) item;
                         controller.putUser(user, false);
-                        profile(user);
+                        openUserChat(user);
                         return;
                     }
                 }
@@ -315,11 +315,15 @@ public final class ForwardSourceNavigator {
         });
     }
 
-    private void profile(TLRPC.User user) {
+    private void openUserChat(TLGen_User user) {
         if (user == null || UserObject.isDeleted(user)) { error(R.string.NoUsernameFound2); return; }
+        if (fragment.getDialogId() == user.id && fragment.getChatMode() == ChatActivity.MODE_DEFAULT && !fragment.isThreadChat()) {
+            finish();
+            return;
+        }
         Bundle args = new Bundle();
         args.putLong("user_id", user.id);
-        if (controller.checkCanOpenChat(args, fragment)) present(new ProfileActivity(args)); else finish();
+        if (controller.checkCanOpenChat(args, fragment)) present(new ChatActivity(args)); else finish();
     }
 
     private void present(BaseFragment target) {
@@ -336,19 +340,19 @@ public final class ForwardSourceNavigator {
             TLObject peer = did > 0 ? storage.getUser(did) : storage.getChat(-did);
             AndroidUtilities.runOnUIThread(() -> {
                 if (!active()) return;
-                if (peer instanceof TLRPC.Chat) controller.putChat((TLRPC.Chat) peer, true);
-                if (peer instanceof TLRPC.User) controller.putUser((TLRPC.User) peer, true);
+                if (peer instanceof TLGen_Chat) controller.putChat((TLGen_Chat) peer, true);
+                if (peer instanceof TLGen_User) controller.putUser((TLGen_User) peer, true);
                 callback.run(controller.getUserOrChat(did));
             });
         });
     }
 
     private void resolveName(String name, Utilities.Callback<Long> callback) {
-        TLRPC.TL_contacts_resolveUsername req = new TLRPC.TL_contacts_resolveUsername();
+        TLMethod_contacts_resolveUsername req = new TLMethod_contacts_resolveUsername();
         req.username = name;
         request(req, response -> {
-            if (!(response instanceof TLRPC.TL_contacts_resolvedPeer)) { callback.run(0L); return; }
-            TLRPC.TL_contacts_resolvedPeer res = (TLRPC.TL_contacts_resolvedPeer) response;
+            if (!(response instanceof TLGen_contacts_ResolvedPeer)) { callback.run(0L); return; }
+            TLGen_contacts_ResolvedPeer res = (TLGen_contacts_ResolvedPeer) response;
             controller.putUsers(res.users, false);
             controller.putChats(res.chats, false);
             storage.putUsersAndChats(res.users, res.chats, true, true);
@@ -356,12 +360,12 @@ public final class ForwardSourceNavigator {
         });
     }
 
-    private void request(TLObject req, Utilities.Callback<TLObject> callback) {
+    private void request(org.telegram.tgnet.TLMethod<?> req, Utilities.Callback<TLObject> callback) {
         ConnectionsManager cm = fragment.getConnectionsManager();
         requestId = cm.sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
             requestId = 0;
             if (!active()) return;
-            if (err != null && (req instanceof TLRPC.TL_messages_getMessages || req instanceof TLRPC.TL_channels_getMessages)
+            if (err != null && (req instanceof TLMethod_messages_getMessages || req instanceof TLMethod_channels_getMessages)
                     && ("MESSAGE_ID_INVALID".equals(err.text) || "MSG_ID_INVALID".equals(err.text))) {
                 error(R.string.MessageNotFound);
             } else if (err != null && err.code != 400 && err.code != 403) {

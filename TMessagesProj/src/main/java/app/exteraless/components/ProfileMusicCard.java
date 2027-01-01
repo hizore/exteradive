@@ -221,16 +221,15 @@ public class ProfileMusicCard extends FrameLayout implements Theme.Colorable {
     }
 
     private void extractColors(Bitmap bitmap) {
-        if (bitmap == null || bitmap.isRecycled() || paletteToken == imageToken) {
-            return;
-        }
+        if (bitmap == null || bitmap.isRecycled() || paletteToken == imageToken) return;
         final Bitmap sample = PlayerColors.sample(bitmap);
         if (sample == null) return;
         final long token = paletteToken = imageToken;
         final int fallback = PlayerColors.fallbackSeed(resourcesProvider);
         Utilities.globalQueue.postRunnable(() -> {
-            final int seed = PlayerColors.seedFromSample(sample, fallback);
-            sample.recycle();
+            final int seed;
+            try { seed = PlayerColors.seedFromSample(sample, fallback); }
+            finally { sample.recycle(); }
             AndroidUtilities.runOnUIThread(() -> {
                 if (token != imageToken) return;
                 coverSeed = seed;

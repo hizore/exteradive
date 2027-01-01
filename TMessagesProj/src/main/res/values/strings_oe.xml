@@ -2,10 +2,10 @@
 <!-- ╨б╤В╤А╨╛╨║╨╕ ╤Д╨╕╤З, ╨┐╨╡╤А╨╡╨╜╨╡╤Б╤С╨╜╨╜╤Л╤Е ╨╕╨╖ exteraGram. -->
 <resources>
     <string name="OpenExtera" translatable="false">exteradive</string>
-    <string name="OpenExteraInfo">Make the client truly yours</string>
+    <string name="OpenExteraInfo">Fine-tune your Telegram</string>
 
 
-    <string name="OpenExteraChats">Chats</string>
+    <string name="OpenExteraChats">Chats and Media</string>
     <string name="AddCommaAfterMention">Add Comma after Mention</string>
 
 
@@ -13,7 +13,9 @@
     <string name="OpenExteraBasedOn">Based on exteraless.</string>
     <string name="OpenExteraGeneral">General</string>
     <string name="OpenExteraAppearance">Appearance</string>
-    <string name="OpenExteraOther">Other</string>
+    <string name="OpenExteraPrivacy">Privacy and AyuMoments</string>
+    <string name="OpenExteraAiAndTranslate">AI and Translation</string>
+    <string name="OpenExteraOther">Data and Diagnostics</string>
 
     <string name="OpenExteraLinks">Links</string>
     <string name="OpenExteraIconAuthor">Icon designer</string>
@@ -82,6 +84,7 @@
     <string name="MainTabsHideCallsSettings">Hide Calls tab</string>
     <string name="MainTabsHideProfile">Hide Profile tab</string>
     <string name="OEBotWebViewUpdate">Update WebView</string>
+    <string name="OEBotWebViewInitFailed">WebView failed to start. Try restarting the app.\n\n%1$s\n%2$s</string>
     <string name="OEProfilerStart">Start jank profiler</string>
     <string name="OEProfilerStop">Stop profiler and share report</string>
     <string name="OEProfilerStarted">Profiler is running. Use the app as usual, then stop it here.</string>

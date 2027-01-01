@@ -9,6 +9,10 @@
 
 package com.radolyn.ayugram.messages;
 
+import org.telegram.tlgen.*;
+
+
+import android.os.Looper;
 
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.MessageObject;
@@ -23,6 +27,7 @@ import tw.nekomimi.nekogram.NekoConfig;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import xyz.nextalone.nagram.NaConfig;
 
@@ -96,22 +101,26 @@ public class AyuSavePreferences {
                 return !fromUser.bot || NaConfig.INSTANCE.getSaveDeletedMessageForBotUser().Bool();
             } else {
                 final MessagesStorage messagesStorage = MessagesStorage.getInstance(accountId);
-                final TLRPC.User[] user = {null};
+                TLGen_User storedUser = null;
                 if (Thread.currentThread() == messagesStorage.getStorageQueue()) {
-                    user[0] = messagesStorage.getUser(userId);
-                } else {
+                    storedUser = messagesStorage.getUser(userId);
+                } else if (Looper.myLooper() != Looper.getMainLooper()) {
                     final CountDownLatch countDownLatch = new CountDownLatch(1);
+                    final TLGen_User[] user = {null};
                     messagesStorage.getStorageQueue().postRunnable(() -> {
                         user[0] = messagesStorage.getUser(userId);
                         countDownLatch.countDown();
                     });
                     try {
-                        countDownLatch.await();
-                    } catch (Exception ignored) {
+                        if (countDownLatch.await(2, TimeUnit.SECONDS)) {
+                            storedUser = user[0];
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
                     }
                 }
-                if (user[0] != null) {
-                    return !user[0].bot || NaConfig.INSTANCE.getSaveDeletedMessageForBotUser().Bool();
+                if (storedUser != null) {
+                    return !storedUser.bot || NaConfig.INSTANCE.getSaveDeletedMessageForBotUser().Bool();
                 }
             }
         }
@@ -142,7 +151,7 @@ public class AyuSavePreferences {
             return true;
         }
         try {
-            TLRPC.Dialog dialog = MessagesController.getInstance(accountId).dialogs_dict.get(dialogId);
+            TLGen_Dialog dialog = MessagesController.getInstance(accountId).dialogs_dict.get(dialogId);
             return dialog == null || dialog.folder_id != 1;
         } catch (Exception e) {
             return true;

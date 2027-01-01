@@ -102,6 +102,7 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.InputSerializedData;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
@@ -1496,7 +1497,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
             if (DialogObject.isEncryptedDialog(did)) {
                 TLRPC.EncryptedChat encryptedChat = MessagesController.getInstance(currentAccount).getEncryptedChat(DialogObject.getEncryptedChatId(did));
                 if (encryptedChat != null) {
-                    TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(encryptedChat.user_id);
+                    TLGen_User user = MessagesController.getInstance(currentAccount).getUser(encryptedChat.user_id);
                     if (user != null) {
                         actionBar.setTitle(ContactsController.formatName(user.first_name, user.last_name));
                     }
@@ -1508,12 +1509,12 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
                     actionBar.setTitle(LocaleController.getString(R.string.SavedMessages));
                 }
             } else if (DialogObject.isUserDialog(did)) {
-                TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(did);
+                TLGen_User user = MessagesController.getInstance(currentAccount).getUser(did);
                 if (user != null) {
                     actionBar.setTitle(ContactsController.formatName(user.first_name, user.last_name));
                 }
             } else {
-                TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-did);
+                TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-did);
                 if (chat != null) {
                     actionBar.setTitle(chat.title);
                 }
@@ -1901,7 +1902,28 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
         } else if (id == 2) {
             share(messageObject);
         } else if (id == 4) {
-            showInChat(messageObject);
+            if (UserConfig.selectedAccount != currentAccount) {
+                selectPlayerAccount();
+            }
+            
+            Bundle args = new Bundle();
+            long did = messageObject.getDialogId();
+            if (DialogObject.isEncryptedDialog(did)) {
+                args.putInt("enc_id", DialogObject.getEncryptedChatId(did));
+            } else if (DialogObject.isUserDialog(did)) {
+                args.putLong("user_id", did);
+            } else {
+                TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-did);
+                if (chat != null && chat.migrated_to != null) {
+                    args.putLong("migrated_to", did);
+                    did = -chat.migrated_to.channel_id;
+                }
+                args.putLong("chat_id", -did);
+            }
+            args.putInt("message_id", messageObject.getId());
+            NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.closeChats);
+            presentPlayerFragment(new ChatActivity(args), false);
+            dismiss();
         } else if (id == 5) {
             saveToMusic(messageObject);
         } else if (id == 6) {
@@ -1925,8 +1947,8 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
                 final TLRPC.Document document = audio.getDocument();
                 if (document == null) return;
                 if (document.id != 0) {
-                    final TLRPC.TL_account_saveMusic req = new TLRPC.TL_account_saveMusic();
-                    req.id = new TLRPC.TL_inputDocument();
+                    final TLMethod_account_saveMusic req = new TLMethod_account_saveMusic();
+                    req.id = new TLGen_InputDocument_inputDocument();
                     req.id.id = document.id;
                     req.id.access_hash = document.access_hash;
                     req.id.file_reference = document.file_reference;
@@ -1948,7 +1970,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
                         progressDialog.dismiss();
                         return;
                     }
-                    final TLRPC.TL_messages_uploadMedia req = new TLRPC.TL_messages_uploadMedia();
+                    final TLMethod_messages_uploadMedia req = new TLMethod_messages_uploadMedia();
                     req.peer = MessagesController.getInstance(currentAccount).getInputPeer(UserConfig.getInstance(currentAccount).getClientUserId());
                     req.media = new TLRPC.TL_inputMediaUploadedDocument();
                     req.media.file = file;
@@ -1959,8 +1981,8 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
                         if (res instanceof TLRPC.TL_messageMediaDocument) {
                             final TLRPC.TL_messageMediaDocument r = (TLRPC.TL_messageMediaDocument) res;
 
-                            final TLRPC.TL_account_saveMusic req2 = new TLRPC.TL_account_saveMusic();
-                            req2.id = new TLRPC.TL_inputDocument();
+                            final TLMethod_account_saveMusic req2 = new TLMethod_account_saveMusic();
+                            req2.id = new TLGen_InputDocument_inputDocument();
                             req2.id.id = r.document.id;
                             req2.id.access_hash = r.document.access_hash;
                             req2.id.file_reference = r.document.file_reference;
@@ -2893,9 +2915,9 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
             return;
         }
         final long documentId = document.id;
-        final TLRPC.TL_account_saveMusic req = new TLRPC.TL_account_saveMusic();
+        final TLMethod_account_saveMusic req = new TLMethod_account_saveMusic();
         req.unsave = !save;
-        req.id = new TLRPC.TL_inputDocument();
+        req.id = new TLGen_InputDocument_inputDocument();
         req.id.id = documentId;
         req.id.access_hash = document.access_hash;
         req.id.file_reference = document.file_reference;
@@ -2913,11 +2935,11 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
                 }
                 if (messageObject.getDialogId() >= 0) {
                     final int msg_id = messageObject.getId();
-                    final TLRPC.TL_messages_getMessages fileRefReq = new TLRPC.TL_messages_getMessages();
-                    fileRefReq.id.add(msg_id);
+                    final TLMethod_messages_getMessages fileRefReq = new TLMethod_messages_getMessages();
+                    fileRefReq.id.add(MessagesController.getInputMessage(msg_id));
                     ConnectionsManager.getInstance(currentAccount).sendRequest(fileRefReq, (res1, err1) -> {
-                        if (res1 instanceof TLRPC.messages_Messages) {
-                            final TLRPC.messages_Messages r = (TLRPC.messages_Messages) res1;
+                        if (res1 instanceof TLGen_messages_Messages) {
+                            final TLGen_messages_Messages r = (TLGen_messages_Messages) res1;
                             TLRPC.Message message = null;
                             for (int i = 0; i < r.messages.size(); ++i) {
                                 if (r.messages.get(i).id == msg_id) {
@@ -2943,12 +2965,12 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
                     });
                 } else {
                     final int msg_id = messageObject.getId();
-                    final TLRPC.TL_channels_getMessages fileRefReq = new TLRPC.TL_channels_getMessages();
+                    final TLMethod_channels_getMessages fileRefReq = new TLMethod_channels_getMessages();
                     fileRefReq.channel = MessagesController.getInstance(currentAccount).getInputChannel(-messageObject.getDialogId());
-                    fileRefReq.id.add(msg_id);
+                    fileRefReq.id.add(MessagesController.getInputMessage(msg_id));
                     ConnectionsManager.getInstance(currentAccount).sendRequest(fileRefReq, (res1, err1) -> {
-                        if (res1 instanceof TLRPC.messages_Messages) {
-                            final TLRPC.messages_Messages r = (TLRPC.messages_Messages) res1;
+                        if (res1 instanceof TLGen_messages_Messages) {
+                            final TLGen_messages_Messages r = (TLGen_messages_Messages) res1;
                             TLRPC.Message message = null;
                             for (int i = 0; i < r.messages.size(); ++i) {
                                 if (r.messages.get(i).id == msg_id) {
@@ -2986,7 +3008,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
                     .getSavedMusicIds()
                     .update(documentId, save);
                 final long selfId = UserConfig.getInstance(currentAccount).getClientUserId();
-                final TLRPC.UserFull userInfo = MessagesController.getInstance(currentAccount).getUserFull(selfId);
+                final TLGen_UserFull userInfo = MessagesController.getInstance(currentAccount).getUserFull(selfId);
                 if (userInfo != null) {
                     if (save) {
                         userInfo.flags2 |= TLObject.FLAG_21;
@@ -3130,7 +3152,30 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
                 o.dismiss();
                 share(messageObject);
             });
-            o.addIf(messageObject.getId() > 0, R.drawable.msg_view_file, getString(R.string.ShowInChat), () -> showInChat(messageObject));
+            o.addIf(messageObject.getId() > 0, R.drawable.msg_view_file, getString(R.string.ShowInChat), () -> {
+                if (UserConfig.selectedAccount != currentAccount) {
+                    selectPlayerAccount();
+                }
+
+                Bundle args = new Bundle();
+                long did = messageObject.getDialogId();
+                if (DialogObject.isEncryptedDialog(did)) {
+                    args.putInt("enc_id", DialogObject.getEncryptedChatId(did));
+                } else if (DialogObject.isUserDialog(did)) {
+                    args.putLong("user_id", did);
+                } else {
+                    TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-did);
+                    if (chat != null && chat.migrated_to != null) {
+                        args.putLong("migrated_to", did);
+                        did = -chat.migrated_to.channel_id;
+                    }
+                    args.putLong("chat_id", -did);
+                }
+                args.putInt("message_id", messageObject.getId());
+                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.closeChats);
+                presentPlayerFragment(new ChatActivity(args), false);
+                dismiss();
+            });
         }
 
         o.setGravity(LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT);

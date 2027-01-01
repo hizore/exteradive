@@ -268,67 +268,52 @@ def java_method(source, signature):
     raise AssertionError(signature)
 
 
-def test_compact_lens_taps_work_at_fixed_zoom_and_for_the_current_lens(tmp_path):
-    # Exercise the same selection and label methods as the Android slider, without a View runtime.
+def test_extera_zoom_stops_are_bounded_and_taps_select_the_requested_zoom(tmp_path):
     source = (CAMERA / "CameraZoomSliderView.java").read_text(encoding="utf-8")
     methods = "\n".join(java_method(source, signature) for signature in (
         "private int findToggleSegment(", "private void selectToggle(",
-        "private static String formatLensStop(", "protected final boolean hasLensStops(",
+        "private static float[] sanitizeStops(",
     ))
-    compile_java(tmp_path, [], {"LensTaps.java": """
+    compile_java(tmp_path, [], {"ZoomTaps.java": """
         import java.util.*;
-        class LensTaps {
-            float[] toggleStops = {.63f, 1f, 3f};
-            float activeLensStop = .63f;
-            float minZoom = .63f, maxZoom = .63f;
-            int selectedToggleIndex = 0;
+        class ZoomTaps {
+            float[] toggleStops = {.5f, 1f, 3f};
+            int selectedToggleIndex = 1;
             boolean selectedShowsStopValue = true;
             final List<Float> taps = new ArrayList<>();
-            boolean stopZoomAnimator() { return true; }
-            void onLensStopSelected(float ratio) { taps.add(ratio); }
-            void animateZoomTo(float zoom, boolean notify, int index) { throw new AssertionError("Used digital zoom"); }
+            void animateZoomTo(float zoom, boolean notify, int index) { taps.add(zoom); }
             METHODS
             public static void main(String[] args) {
-                Locale.setDefault(Locale.ENGLISH);
-                var slider = new LensTaps();
-                slider.selectToggle(1);  // 1x is outside the current lens's [min, max].
-                slider.activeLensStop = 1f;
-                slider.selectedToggleIndex = 1;
-                slider.selectToggle(1);  // Re-tap 1x after zooming in on the main lens.
+                var slider = new ZoomTaps();
+                slider.selectToggle(-1);
+                slider.selectToggle(3);
+                slider.selectToggle(1);
+                assert slider.taps.isEmpty();
                 slider.selectToggle(0);
                 slider.selectToggle(2);
-                if (!slider.taps.equals(List.of(1f, 1f, .63f, 3f))) throw new AssertionError(slider.taps);
-                if (slider.findToggleSegment(2.5f) != 1) throw new AssertionError("Crop selected a different lens");
-                if (!formatLensStop(.63f).equals("0.6×") || !formatLensStop(1f).equals("1×")) {
-                    throw new AssertionError("Wrong button labels");
-                }
+                slider.selectedShowsStopValue = false;
+                slider.selectToggle(1);
+                assert slider.taps.equals(List.of(.5f, 3f, 1f));
+                assert slider.findToggleSegment(2.5f) == 1;
+                assert Arrays.equals(sanitizeStops(new float[]{3, 1, 1, Float.NaN, -1, .5f, 99}, .5f, 3), new float[]{.5f, 1, 3});
+                assert sanitizeStops(null, 1, 3).length == 0;
             }
         }
     """.replace("METHODS", methods)})
-    run("java", "-cp", tmp_path, "LensTaps")
+    run("java", "-ea", "-cp", tmp_path, "ZoomTaps")
 
 
-def test_fixed_zoom_does_not_hide_lens_buttons_and_taps_reach_both_recorders():
-    view = (CAMERA / "CameraZoomSliderView.java").read_text(encoding="utf-8")
-    config = java_method(view, "protected final void setZoomConfiguration(")
-    assert "max < min" in config
-    assert "rulerEnabled = showRuler && max > min" in config
-    assert "hasLensStops() ? sanitizeStops(toggles, Float.MIN_NORMAL, Float.MAX_VALUE)" in config
-    assert "if (selected) selectToggle(index)" in java_method(view, "public boolean onTouchEvent(")
-
+def test_extera_zoom_binds_all_three_camera_backends():
+    source = (CAMERA / "CameraZoomSliderView.java").read_text(encoding="utf-8")
+    configuration = java_method(source, "public void setZoomConfiguration(")
+    assert "Float.isFinite(min)" in configuration and "max <= min" in configuration
+    assert "toggleStops = sanitizeStops(toggles, min, max)" in configuration
     slider = (CAMERA / "InstantCameraZoomSlider.java").read_text(encoding="utf-8")
-    assert "lensChoices ||" in java_method(slider, "public void bindRoundVideoZoom(")
-    assert "!lensChoices && (!showRuler || maxRatio == minRatio)" in java_method(slider, "private void tryBind(")
-    assert "rearLensChangeListener.onRearLensSelected(ratio)" in slider
-
-    camera2_ui = (COMPONENTS / "InstantCameraView2.java").read_text(encoding="utf-8")
-    assert "if (ratio == capabilities.getRearLensRatio()) setZoomProgress(0f)" in camera2_ui
-    assert "else session.selectRearLens(ratio)" in camera2_ui
-    camerax_ui = (COMPONENTS / "InstantCameraView.java").read_text(encoding="utf-8")
-    assert "setOnRearLensChangeListener(this::selectCameraXRearLens)" in camerax_ui
-    select = java_method(camerax_ui, "private void selectCameraXRearLens(")
-    assert "zoomSlider.setCameraXZoomRatio(base)" in select
-    assert "session.selectRearLens(ratio)" in select
+    for session in ("CameraXSession", "Camera2Session", "CameraSession"):
+        assert f"public void bindSession({session} session" in slider
+    binding = java_method(slider, "private void tryBind(")
+    assert all(f"case {backend}:" in binding for backend in ("CAMERA_X", "CAMERA_2", "CAMERA_1"))
+    assert "retryBinding()" in binding
 
 
 @pytest.fixture(scope="module")
@@ -397,6 +382,7 @@ def mp4_classes(tmp_path_factory):
                     throw new AssertionError("Round video must use AVC");
                 }
             }""",
+        "org/telegram/utils/recorder/round/RoundVideoDisplayLog.java": "package org.telegram.utils.recorder.round; class RoundVideoDisplayLog { void onVideoSample(long sourceUs, long outputUs) {} }",
         "org/telegram/utils/recorder/round/RoundVideoDiagnostics.java": """package org.telegram.utils.recorder.round;
             class RoundVideoDiagnostics {
                 void log(String message) {}
@@ -479,3 +465,68 @@ public class Mp4Cadence {
         writer.finish();
     }
 }"""
+
+SWITCH_TIMING_STUBS = {
+    "android/app/Activity.java": "package android.app;\npublic class Activity { public static final int MODE_PRIVATE = 0; }",
+    "android/content/Context.java": "package android.content;\npublic class Context {\n    public SharedPreferences prefs;\n    public SharedPreferences getSharedPreferences(String name, int mode) { return prefs; }\n}",
+    "android/content/SharedPreferences.java": """package android.content;
+public interface SharedPreferences {
+    String getString(String key, String def);
+    Editor edit();
+    interface Editor {
+        Editor putString(String key, String value);
+        void apply();
+    }
+}""",
+    "androidx/annotation/NonNull.java": "package androidx.annotation;\npublic @interface NonNull {}",
+    "org/telegram/messenger/ApplicationLoader.java": "package org.telegram.messenger;\nimport android.content.Context;\npublic class ApplicationLoader { public static Context applicationContext; }",
+    "org/telegram/utils/recorder/round/RoundVideoSession.java": "package org.telegram.utils.recorder.round;\npublic class RoundVideoSession { public enum CameraFacing { FRONT, BACK } }",
+    "org/telegram/utils/recorder/round/SwitchTimingSmoke.java": """package org.telegram.utils.recorder.round;
+
+import android.content.SharedPreferences;
+import java.util.HashMap;
+import java.util.Map;
+import org.telegram.messenger.ApplicationLoader;
+
+public class SwitchTimingSmoke {
+    static class Prefs implements SharedPreferences {
+        final Map<String, String> values = new HashMap<>();
+        public String getString(String key, String def) { return values.getOrDefault(key, def); }
+        public Editor edit() {
+            return new Editor() {
+                public Editor putString(String key, String value) { values.put(key, value); return this; }
+                public void apply() {}
+            };
+        }
+    }
+
+    public static void main(String[] args) {
+        Prefs prefs = new Prefs();
+        android.content.Context context = new android.content.Context();
+        context.prefs = prefs;
+        ApplicationLoader.applicationContext = context;
+
+        RoundVideoSession.CameraFacing front = RoundVideoSession.CameraFacing.FRONT;
+        RoundVideoSession.CameraFacing back = RoundVideoSession.CameraFacing.BACK;
+
+        // the Pixel 10 Pro crash: a same-facing switch (rear lens change, reopen after an error)
+        // reached the timing store and threw IllegalArgumentException on the GL thread
+        if (RoundVideoSwitchTimingStore.getAverageMs(front, front) <= 0) throw new AssertionError("same-facing estimate");
+        if (RoundVideoSwitchTimingStore.recordAndGetAverageMs(back, back, 500) <= 0) throw new AssertionError("same-facing estimate");
+
+        // real switches still measure their own directions, and same-facing runs stay out of them
+        if (RoundVideoSwitchTimingStore.recordAndGetAverageMs(front, back, 700) != 700) throw new AssertionError("front->back");
+        RoundVideoSwitchTimingStore.recordAndGetAverageMs(front, back, 800);
+        if (RoundVideoSwitchTimingStore.recordAndGetAverageMs(back, front, 400) != 400) throw new AssertionError("back->front");
+    }
+}""",
+}
+
+
+def test_switch_timing_survives_same_facing_camera_switch(tmp_path):
+    if not shutil.which("javac") or not shutil.which("java"):
+        pytest.skip("JDK needed to exercise the Java recorder")
+    root = tmp_path / "switch-timing"
+    root.mkdir()
+    compile_java(root, [RECORDER / "RoundVideoSwitchTimingStore.java"], SWITCH_TIMING_STUBS)
+    run("java", "-cp", str(root), "org.telegram.utils.recorder.round.SwitchTimingSmoke")

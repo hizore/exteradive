@@ -1,5 +1,7 @@
 package tw.nekomimi.nekogram.helpers;
 
+import org.telegram.tlgen.*;
+
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.MessageObject;
 import org.telegram.tgnet.TLRPC;
@@ -23,7 +25,7 @@ final class ForwardSourceLink {
             + "(?:(?:\\?ed1=|#ed1:)" + POST_SOURCE + ")?");
     private static final Pattern LEGACY_TG_POST = Pattern.compile("tg://(?:privatepost\\?channel=(" + ID + ")|resolve\\?domain=(" + NAME + "))&post=(" + MID + ")"
             + "(?:&ed1=" + POST_SOURCE + ")?");
-    private static final Pattern LOCAL = Pattern.compile("(?:https://t\\.me/(" + NAME + ")\\?profile|tg://openmessage\\?user_id=(" + ID + "))"
+    private static final Pattern LOCAL = Pattern.compile("(?:https://t\\.me/(" + NAME + ")(?:\\?profile)?|tg://openmessage\\?user_id=(" + ID + "))"
             + "#ed1:(?:g(" + ID + ")|d(" + HASH + ")):(" + HASH + "):(" + MID + "):(" + MID + "):(" + HASH + "):(" + ID + ")");
 
     final long chatId, authorId;
@@ -56,9 +58,9 @@ final class ForwardSourceLink {
     static final class Post {
         final long chatId;
         final int id;
-        Post(TLRPC.Peer peer, int id) { this.chatId = peer.channel_id; this.id = id; }
+        Post(TLGen_Peer peer, int id) { this.chatId = peer.channel_id; this.id = id; }
 
-        long fallbackUser(TLRPC.Message m, TLRPC.Chat sourceChat, long author) {
+        long fallbackUser(TLRPC.Message m, TLGen_Chat sourceChat, long author) {
             boolean group = sourceChat != null ? ChatObject.isMegagroup(sourceChat)
                     : !m.post && m.peer_id != null && m.peer_id.channel_id == chatId;
             return group && author > 0 ? author : 0;
@@ -67,21 +69,21 @@ final class ForwardSourceLink {
 
     // A channel_post belongs to its forward origin, not to the chat containing the forward.
     static Post postOf(TLRPC.Message m) {
-        TLRPC.MessageFwdHeader fwd = m.fwd_from;
-        if (fwd != null && fwd.channel_post > 0 && fwd.from_id instanceof TLRPC.TL_peerChannel) return new Post(fwd.from_id, fwd.channel_post);
-        if (fwd != null && fwd.saved_from_msg_id > 0 && fwd.saved_from_peer instanceof TLRPC.TL_peerChannel) return new Post(fwd.saved_from_peer, fwd.saved_from_msg_id);
-        return m.id > 0 && m.peer_id instanceof TLRPC.TL_peerChannel ? new Post(m.peer_id, m.id) : null;
+        TLGen_MessageFwdHeader fwd = m.fwd_from;
+        if (fwd != null && fwd.channel_post > 0 && fwd.from_id instanceof TLGen_Peer_peerChannel) return new Post(fwd.from_id, fwd.channel_post);
+        if (fwd != null && fwd.saved_from_msg_id > 0 && fwd.saved_from_peer instanceof TLGen_Peer_peerChannel) return new Post(fwd.saved_from_peer, fwd.saved_from_msg_id);
+        return m.id > 0 && m.peer_id instanceof TLGen_Peer_peerChannel ? new Post(m.peer_id, m.id) : null;
     }
 
     static String local(TLRPC.Message m, long owner, long author, String username) {
-        TLRPC.Peer origin = m.peer_id;
+        TLGen_Peer origin = m.peer_id;
         long dialog = MessageObject.getDialogId(m);
         int id = m.id, date = m.date;
         long sender = sender(m, owner);
-        TLRPC.MessageFwdHeader fwd = m.fwd_from;
+        TLGen_MessageFwdHeader fwd = m.fwd_from;
         // Only the account that saved it can vouch for a non-channel saved_from_msg_id.
         if (dialog == owner && fwd != null && fwd.saved_from_msg_id > 0 && fwd.date > 0
-                && (fwd.saved_from_peer instanceof TLRPC.TL_peerChat || fwd.saved_from_peer instanceof TLRPC.TL_peerUser)) {
+                && (fwd.saved_from_peer instanceof TLGen_Peer_peerChat || fwd.saved_from_peer instanceof TLGen_Peer_peerUser)) {
             origin = fwd.saved_from_peer;
             dialog = MessageObject.getPeerId(origin);
             id = fwd.saved_from_msg_id;
@@ -90,13 +92,12 @@ final class ForwardSourceLink {
         }
         if (id <= 0 || date <= 0 || owner <= 0 || author <= 0 || dialog == 0) return null;
         String peer;
-        if (origin instanceof TLRPC.TL_peerChat && dialog == -origin.chat_id) peer = "g" + origin.chat_id;
-        else if (origin instanceof TLRPC.TL_peerUser && dialog > 0) peer = "d" + accountTag(dialog, date, id);
+        if (origin instanceof TLGen_Peer_peerChat && dialog == -origin.chat_id) peer = "g" + origin.chat_id;
+        else if (origin instanceof TLGen_Peer_peerUser && dialog > 0) peer = "d" + accountTag(dialog, date, id);
         else return null;
-        // PM/basic-group IDs are account-local. Other clients get a working user link, never
-        // somebody else's message_id. Neither an anonymous forwarder nor a private interlocutor
-        // needs to be named in the link; participants can recognize their own account and dialog.
-        String base = username == null || username.isEmpty() ? "tg://openmessage?user_id=" + author : "https://t.me/" + username + "?profile";
+        // PM/basic-group IDs are account-local. Other clients get a chat link instead of a
+        // profile or a different account's message ID, including if a saved copy is forwarded.
+        String base = username != null && username.matches(NAME) ? "https://t.me/" + username : "tg://openmessage?user_id=" + author;
         return base + "#ed1:" + peer + ":" + accountTag(owner, date, id) + ":" + id + ":" + date + ":" + fingerprint(m, sender, author) + ":" + author;
     }
 
@@ -138,8 +139,8 @@ final class ForwardSourceLink {
     boolean isOwnersMessage(TLRPC.Message m) {
         if (!isMessage(m) || m.id != messageId || m.date != date) return false;
         long did = MessageObject.getDialogId(m);
-        return privatePeerTag == null ? m.peer_id instanceof TLRPC.TL_peerChat && did == -chatId
-                : m.peer_id instanceof TLRPC.TL_peerUser && isPrivatePeer(did);
+        return privatePeerTag == null ? m.peer_id instanceof TLGen_Peer_peerChat && did == -chatId
+                : m.peer_id instanceof TLGen_Peer_peerUser && isPrivatePeer(did);
     }
 
     TLRPC.Message findInHistory(List<TLRPC.Message> page, long self, long dialog, int limit) {
@@ -148,7 +149,7 @@ final class ForwardSourceLink {
         if (page.size() >= limit && page.get(page.size() - 1).date >= date) return null;
         TLRPC.Message found = null;
         for (TLRPC.Message m : page) {
-            if (isMessage(m) && (privatePeerTag == null ? m.peer_id instanceof TLRPC.TL_peerChat : m.peer_id instanceof TLRPC.TL_peerUser)
+            if (isMessage(m) && (privatePeerTag == null ? m.peer_id instanceof TLGen_Peer_peerChat : m.peer_id instanceof TLGen_Peer_peerUser)
                     && m.date == date && MessageObject.getDialogId(m) == dialog && fingerprint.equals(fingerprint(m, sender(m, self), ForwardCopyLayout.sourceId(m, self)))) {
                 if (found != null) return null;
                 found = m;

@@ -101,8 +101,9 @@ public class SpoilerEffectBitmapFactory {
                 if (backgroundBitmap == null) {
                     backgroundBitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ALPHA_8);
                     backgroundCanvas = new Canvas(backgroundBitmap);
+                } else {
+                    backgroundBitmap.eraseColor(Color.TRANSPARENT);
                 }
-                backgroundBitmap.eraseColor(Color.TRANSPARENT);
                 doDraw(backgroundCanvas);
                 Utilities.copyBitmaps(backgroundBitmap, bitmapBuffers[nextBitmapBuffer].bitmap);
                 AndroidUtilities.runOnUIThread(() -> {

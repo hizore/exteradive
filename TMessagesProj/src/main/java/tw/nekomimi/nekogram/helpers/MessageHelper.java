@@ -1,5 +1,7 @@
 package tw.nekomimi.nekogram.helpers;
 
+import org.telegram.tlgen.*;
+
 import static org.telegram.messenger.LocaleController.getString;
 import static org.telegram.messenger.TranslateController.UNKNOWN_LANGUAGE;
 
@@ -86,6 +88,8 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.CountDownLatch;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -98,7 +102,13 @@ import xyz.nextalone.nagram.NaConfig;
 public class MessageHelper extends BaseController {
 
     private static final MessageHelper[] Instance = new MessageHelper[UserConfig.MAX_ACCOUNT_COUNT];
-    private static final CharsetDecoder utf8Decoder = StandardCharsets.UTF_8.newDecoder();
+    private static final ThreadLocal<CharsetDecoder> utf8Decoder = new ThreadLocal<CharsetDecoder>() {
+        @Override
+        protected CharsetDecoder initialValue() {
+            return StandardCharsets.UTF_8.newDecoder();
+        }
+    };
+    private static final ExecutorService deleteHistorySearchExecutor = Executors.newCachedThreadPool();
 
     public MessageHelper(int num) {
         super(num);
@@ -187,7 +197,7 @@ public class MessageHelper extends BaseController {
     }
 
     public void loadLastMessageSkippingFilteredAsync(long dialogId, FilteredMessageCallback callback) {
-        Utilities.globalQueue.postRunnable(() -> {
+        getMessagesStorage().getStorageQueue().postRunnable(() -> {
             MessageObject result = getLastMessageSkippingFiltered(dialogId);
             if (callback != null) {
                 AndroidUtilities.runOnUIThread(() -> callback.onLoaded(result));
@@ -199,7 +209,7 @@ public class MessageHelper extends BaseController {
         SQLiteCursor cursor = null;
         NativeByteBuffer data = null;
         try {
-            boolean ignoreBlocked = AyuFilter.shouldHideSenders();
+            boolean ignoreBlocked = AyuFilter.shouldHideSenders() && !AyuFilter.isDialogExcluded(dialogId);
             long currentUserId = UserConfig.getInstance(currentAccount).clientUserId;
             HashMap<Long, HashMap<Long, TLRPC.Message>> replyMessageCache = ignoreBlocked ? new HashMap<>() : null;
             String query = ignoreBlocked
@@ -269,7 +279,7 @@ public class MessageHelper extends BaseController {
                     continue;
                 }
                 if (getMessagesController().getUser(obj.getSenderId()) == null) {
-                    TLRPC.User user = getMessagesStorage().getUser(obj.getSenderId());
+                    TLGen_User user = getMessagesStorage().getUser(obj.getSenderId());
                     if (user != null) {
                         getMessagesController().putUser(user, true);
                     }
@@ -435,11 +445,11 @@ public class MessageHelper extends BaseController {
         return messageObject;
     }
 
-    public void createDeleteHistoryAlert(BaseFragment fragment, TLRPC.Chat chat, TLRPC.TL_forumTopic forumTopic, long mergeDialogId, Theme.ResourcesProvider resourcesProvider) {
+    public void createDeleteHistoryAlert(BaseFragment fragment, TLGen_Chat chat, TLRPC.TL_forumTopic forumTopic, long mergeDialogId, Theme.ResourcesProvider resourcesProvider) {
         createDeleteHistoryAlert(fragment, chat, forumTopic, mergeDialogId, -1, resourcesProvider);
     }
 
-    private void createDeleteHistoryAlert(BaseFragment fragment, TLRPC.Chat chat, TLRPC.TL_forumTopic forumTopic, long mergeDialogId, int before, Theme.ResourcesProvider resourcesProvider) {
+    private void createDeleteHistoryAlert(BaseFragment fragment, TLGen_Chat chat, TLRPC.TL_forumTopic forumTopic, long mergeDialogId, int before, Theme.ResourcesProvider resourcesProvider) {
         if (fragment == null || fragment.getParentActivity() == null || chat == null) {
             return;
         }
@@ -620,7 +630,7 @@ public class MessageHelper extends BaseController {
     }
 
     private void deleteUserHistoryWithSearch(BaseFragment fragment, final long dialogId, int replyMessageId, final long mergeDialogId, int before, SearchMessagesResultCallback callback) {
-        Utilities.globalQueue.postRunnable(() -> {
+        deleteHistorySearchExecutor.execute(() -> {
             ArrayList<Integer> messageIds = new ArrayList<>();
             var latch = new CountDownLatch(1);
             var peer = getMessagesController().getInputPeer(dialogId);
@@ -657,13 +667,13 @@ public class MessageHelper extends BaseController {
         void run(int count, Runnable deleteAction);
     }
 
-    private void doSearchMessages(BaseFragment fragment, CountDownLatch latch, ArrayList<Integer> messageIds, TLRPC.InputPeer peer, int replyMessageId, TLRPC.InputPeer fromId, int before, int offsetId, long hash) {
-        var req = new TLRPC.TL_messages_search();
+    private void doSearchMessages(BaseFragment fragment, CountDownLatch latch, ArrayList<Integer> messageIds, TLGen_InputPeer peer, int replyMessageId, TLGen_InputPeer fromId, int before, int offsetId, long hash) {
+        var req = new TLMethod_messages_search();
         req.peer = peer;
         req.limit = 100;
         req.q = "";
         req.offset_id = offsetId;
-        req.filter = new TLRPC.TL_inputMessagesFilterEmpty();
+        req.filter = new TLGen_MessagesFilter_inputMessagesFilterEmpty();
         long dialogId = DialogObject.getPeerDialogId(peer);
         boolean isMonoForum = getMessagesStorage().isMonoForum(dialogId);
         if (!isMonoForum) {
@@ -681,8 +691,8 @@ public class MessageHelper extends BaseController {
         }
         req.hash = hash;
         getConnectionsManager().sendRequest(req, (response, error) -> {
-            if (response instanceof TLRPC.messages_Messages res) {
-                if (response instanceof TLRPC.TL_messages_messagesNotModified || res.messages.isEmpty()) {
+            if (response instanceof TLGen_messages_Messages res) {
+                if (response instanceof TLGen_messages_Messages_messagesNotModified || res.messages.isEmpty()) {
                     latch.countDown();
                     return;
                 }
@@ -717,7 +727,7 @@ public class MessageHelper extends BaseController {
 
     public static String getTextOrBase64(byte[] data) {
         try {
-            return utf8Decoder.decode(ByteBuffer.wrap(data)).toString();
+            return utf8Decoder.get().decode(ByteBuffer.wrap(data)).toString();
         } catch (CharacterCodingException e) {
             return Base64.encodeToString(data, Base64.NO_PADDING | Base64.NO_WRAP);
         }
@@ -742,7 +752,9 @@ public class MessageHelper extends BaseController {
 
     public ArrayList<File> getFilesToMessage(MessageObject messageObject) {
         ArrayList<File> files = new ArrayList<>();
-        files.add(new File(messageObject.messageOwner.attachPath));
+        if (!TextUtils.isEmpty(messageObject.messageOwner.attachPath)) {
+            files.add(new File(messageObject.messageOwner.attachPath));
+        }
         files.add(getFileLoader().getPathToMessage(messageObject.messageOwner));
         var document = messageObject.getDocument();
         if (document != null) {
@@ -828,7 +840,7 @@ public class MessageHelper extends BaseController {
             return null;
         }
         if (messageObject.isPoll()) {
-            TLRPC.Poll poll = ((TLRPC.TL_messageMediaPoll) messageObject.messageOwner.media).poll;
+            TLGen_Poll poll = ((TLRPC.TL_messageMediaPoll) messageObject.messageOwner.media).poll;
             StringBuilder pollText = new StringBuilder(poll.question.text).append("\n");
             for (TLRPC.PollAnswer answer : poll.answers) {
                 pollText.append("\n\uD83D\uDD18 ");
@@ -843,14 +855,17 @@ public class MessageHelper extends BaseController {
 
     public static CharSequence getMessagePlainTextFull(MessageObject messageObject, MessageObject.GroupedMessages messageGroup) {
         StringBuilder text = new StringBuilder();
-        if (messageGroup != null) {
+        if (messageGroup != null && messageGroup.messages != null) {
             for (var groupedMessage : messageGroup.messages) {
-                text.append(getMessagePlainText(groupedMessage, null));
+                CharSequence groupedText = getMessagePlainText(groupedMessage, null);
+                if (groupedText != null) {
+                    text.append(groupedText);
+                }
             }
         }
         if (messageObject != null && messageObject.messageOwner != null) {
             if (messageObject.isPoll()) {
-                TLRPC.Poll poll = ((TLRPC.TL_messageMediaPoll) messageObject.messageOwner.media).poll;
+                TLGen_Poll poll = ((TLRPC.TL_messageMediaPoll) messageObject.messageOwner.media).poll;
                 StringBuilder pollText = new StringBuilder(poll.question.text).append("\n");
                 for (TLRPC.PollAnswer answer : poll.answers) {
                     pollText.append("\n\uD83D\uDD18 ");
@@ -859,7 +874,7 @@ public class MessageHelper extends BaseController {
                 text.append(pollText);
             } else if (!TextUtils.isEmpty(messageObject.getVoiceTranscription())) {
                 text.append(messageObject.messageOwner.voiceTranscription);
-            } else {
+            } else if (messageObject.messageOwner.message != null) {
                 text.append(messageObject.messageOwner.message);
             }
         }
@@ -901,11 +916,14 @@ public class MessageHelper extends BaseController {
 
     public static void addMessageToClipboardAsSticker(MessageObject selectedObject, Runnable callback) {
         String path = getPathToMessage(selectedObject);
-        try {
-            if (!TextUtils.isEmpty(path)) {
+        if (TextUtils.isEmpty(path)) {
+            return;
+        }
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
                 Bitmap image = BitmapFactory.decodeFile(path);
                 if (image != null) {
-                    File file2 = path.endsWith(".jpg") ? new File(path.replace(".jpg", ".webp")) : new File(path + ".webp");
+                    File file2 = new File(ApplicationLoader.applicationContext.getCacheDir(), "clipboard_sticker.webp");
                     try (FileOutputStream stream = new FileOutputStream(file2)) {
                         if (Build.VERSION.SDK_INT >= 30) {
                             image.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 100, stream);
@@ -915,11 +933,11 @@ public class MessageHelper extends BaseController {
                     } finally {
                         image.recycle();
                     }
-                    addFileToClipboard(file2, callback);
+                    AndroidUtilities.runOnUIThread(() -> addFileToClipboard(file2, callback));
                 }
+            } catch (Throwable ignored) {
             }
-        } catch (Exception ignored) {
-        }
+        });
     }
 
     public static void addFileToClipboard(File file, Runnable callback) {
@@ -937,12 +955,12 @@ public class MessageHelper extends BaseController {
 
     public static String showForwardDate(MessageObject obj, String orig) {
         long date = obj.messageOwner != null && obj.messageOwner.fwd_from != null ? obj.messageOwner.fwd_from.date : 0;
-        String day = LocaleController.formatDate(date);
-        String time = LocaleController.getInstance().getFormatterDay().format(new Date(date * 1000L));
         boolean enabled = NaConfig.INSTANCE.getDateOfForwardedMsg().Bool();
         if (!enabled || date == 0) {
             return orig;
         } else {
+            String day = LocaleController.formatDate(date);
+            String time = LocaleController.getInstance().getFormatterDay().format(new Date(date * 1000L));
             if (day.equals(time)) {
                 return orig + " · " + day;
             } else {
@@ -989,7 +1007,7 @@ public class MessageHelper extends BaseController {
     public static boolean canSendAsDice(String text, ChatActivity parentFragment, long dialog_id) {
         boolean canSendGames = true;
         if (DialogObject.isChatDialog(dialog_id)) {
-            TLRPC.Chat chat = parentFragment.getMessagesController().getChat(-dialog_id);
+            TLGen_Chat chat = parentFragment.getMessagesController().getChat(-dialog_id);
             canSendGames = ChatObject.canSendStickers(chat);
         }
         // noinspection UnnecessaryUnicodeEscape
@@ -1047,7 +1065,19 @@ public class MessageHelper extends BaseController {
         if (message == null) {
             return false;
         }
-        return isBlockedOrFiltered(new MessageObject(currentAccount, message, false, false));
+        long dialogId = MessageObject.getDialogId(message);
+        long fromId = MessageObject.getFromChatId(message);
+        if (!AyuFilter.isDialogExcluded(dialogId) && (isBlockedUser(fromId) || AyuFilter.isBlockedChannel(fromId))) {
+            return true;
+        }
+        if (!AyuFilter.hasActiveFilters(dialogId)) {
+            return false;
+        }
+        TLRPC.MessageMedia media = MessageObject.getMedia(message);
+        if (TextUtils.isEmpty(message.message) && message.voiceTranscription == null && message.reply_markup == null && !(media instanceof TLRPC.TL_messageMediaPoll) && !(media instanceof TLRPC.TL_messageMediaWebPage)) {
+            return false;
+        }
+        return AyuFilter.isFiltered(new MessageObject(currentAccount, message, false, false), null);
     }
 
     public boolean isBlockedOrFiltered(MessageObject message) {
@@ -1055,7 +1085,7 @@ public class MessageHelper extends BaseController {
             return false;
         }
         long fromId = message.getFromChatId();
-        boolean blocked = isBlockedUser(fromId) || AyuFilter.isBlockedChannel(fromId);
+        boolean blocked = !AyuFilter.isDialogExcluded(message.getDialogId()) && (isBlockedUser(fromId) || AyuFilter.isBlockedChannel(fromId));
         return blocked || AyuFilter.isFiltered(message, null);
     }
 
@@ -1433,7 +1463,7 @@ public class MessageHelper extends BaseController {
         return messageObject.type == MessageObject.TYPE_TEXT || messageObject.isAnimatedEmoji() || messageObject.isSticker() || messageObject.isAnimatedSticker() || messageObject.isPhoto() || messageObject.isVideo() || messageObject.getDocument() != null || ChatActivity.getMessageCaption(messageObject, null, null) != null;
     }
 
-    public boolean shouldRepeatMessagesAsCopy(ArrayList<MessageObject> messages, TLRPC.Chat currentChat) {
+    public boolean shouldRepeatMessagesAsCopy(ArrayList<MessageObject> messages, TLGen_Chat currentChat) {
         if (getMessagesController().isChatNoForwards(currentChat)) {
             return true;
         }

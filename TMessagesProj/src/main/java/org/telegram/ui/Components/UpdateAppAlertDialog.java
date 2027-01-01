@@ -1,5 +1,7 @@
 package org.telegram.ui.Components;
 
+import org.telegram.tlgen.*;
+
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
@@ -37,7 +39,7 @@ import tw.nekomimi.nekogram.TextViewEffects;
 
 public class UpdateAppAlertDialog extends BottomSheet {
 
-    private TLRPC.TL_help_appUpdate appUpdate;
+    private TLGen_help_AppUpdate_appUpdate appUpdate;
     private int accountNum;
     private RadialProgress radialProgress;
     private FrameLayout radialProgressView;
@@ -138,7 +140,7 @@ public class UpdateAppAlertDialog extends BottomSheet {
         }
     }
 
-    public UpdateAppAlertDialog(Context context, TLRPC.TL_help_appUpdate update, int account) {
+    public UpdateAppAlertDialog(Context context, TLGen_help_AppUpdate_appUpdate update, int account) {
         super(context, false);
         appUpdate = update;
         accountNum = account;

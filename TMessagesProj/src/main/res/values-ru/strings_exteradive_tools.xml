@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="DiveUseCustomFont">Использовать кастомный шрифт</string>
+    <string name="DiveChooseFont">Выбрать шрифт (.ttf)</string>
+    <string name="DiveFontInfo">Шрифт применяется во всём клиенте после перезапуска. Поддерживаются файлы шрифтов размером до 32 МБ.</string>
+    <string name="DiveFontInvalid">Не удалось импортировать шрифт. Выберите корректный файл .ttf размером до 32 МБ.</string>
+    <string name="DiveFontRestart">Перезапустить ExteraDive, чтобы применить шрифт ко всем экранам?</string>
+    <string name="DiveFontSelectFirst">Сначала выберите файл .ttf.</string>
+    <string name="DiveCheckVirusTotal">Проверить на VirusTotal</string>
+    <string name="DiveVirusTotalApiKey">API-ключ VirusTotal</string>
+    <string name="DiveVirusTotalKeyInfo">Введите свой API-ключ VirusTotal API v3. Результаты проверки показываются в ExteraDive. Для загрузки файла потребуется отдельное подтверждение.</string>
+    <string name="DiveVirusTotalInvalidKey">Проверьте API-ключ VirusTotal и его разрешения. Ключ должен содержать 64 шестнадцатеричных символа.</string>
+    <string name="DiveVirusTotalHashing">Вычисление SHA-256 и получение отчёта…</string>
+    <string name="DiveVirusTotalDownloading">Скачивание вложения из Telegram…</string>
+    <string name="DiveVirusTotalUnknown">В VirusTotal нет отчёта об этом файле.</string>
+    <string name="DiveVirusTotalUploadPrivacy">При загрузке весь файл отправляется в VirusTotal. Сервис может сохранить его и предоставить антивирусным компаниям и исследователям. Продолжайте, только если можете делиться этим файлом.</string>
+    <string name="DiveVirusTotalUpload">Загрузить для проверки</string>
+    <string name="DiveVirusTotalUploading">Загрузка в VirusTotal…</string>
+    <string name="DiveVirusTotalAnalyzing">VirusTotal проверяет файл…</string>
+    <string name="DiveVirusTotalPending">Проверка ещё выполняется. Повторите проверку сообщения позже, чтобы получить отчёт.</string>
+    <string name="DiveVirusTotalTooLarge">Файл превышает ограничение загрузки VirusTotal — 650 МБ.</string>
+    <string name="DiveVirusTotalNetworkError">Не удалось завершить проверку. Проверьте подключение и попробуйте снова.</string>
+    <string name="DiveVirusTotalRateLimit">Достигнут лимит запросов VirusTotal. Повторите попытку позже.</string>
+    <string name="DiveVirusTotalResult">Вредоносных: %1$d\nПодозрительных: %2$d\nБезвредных: %3$d\nБез обнаружений: %4$d\nВсего результатов: %5$d</string>
+    <string name="DiveVirusTotalResultInfo">Отчёт основан на доступных результатах антивирусов и не гарантирует безопасность файла.</string>
+</resources>

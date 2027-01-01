@@ -116,21 +116,30 @@ public class OutputSurface implements SurfaceTexture.OnFrameAvailableListener {
 //            EGL14.eglDestroyContext(mEGLDisplay, mEGLContext);
 //        }
 //        }
-        if (mTextureRender != null) {
-            mTextureRender.release();
+        try {
+            if (mTextureRender != null) {
+                mTextureRender.release();
+            }
+        } finally {
+            if (mSurface != null) {
+                mSurface.release();
+            }
+            if (mSurfaceTexture != null) {
+                mSurfaceTexture.setOnFrameAvailableListener(null);
+                mSurfaceTexture.release();
+            }
+            if (frameAvailableThread != null) {
+                frameAvailableThread.quitSafely();
+                frameAvailableThread = null;
+            }
+            mEGLDisplay = null;
+            mEGLContext = null;
+            mEGLSurface = null;
+            mEGL = null;
+            mTextureRender = null;
+            mSurface = null;
+            mSurfaceTexture = null;
         }
-        mSurface.release();
-        if (frameAvailableThread != null) {
-            frameAvailableThread.quitSafely();
-            frameAvailableThread = null;
-        }
-        mEGLDisplay = null;
-        mEGLContext = null;
-        mEGLSurface = null;
-        mEGL = null;
-        mTextureRender = null;
-        mSurface = null;
-        mSurfaceTexture = null;
     }
 
 //    public void makeCurrent() {
@@ -172,8 +181,10 @@ public class OutputSurface implements SurfaceTexture.OnFrameAvailableListener {
     @Override
     public void onFrameAvailable(SurfaceTexture st) {
         synchronized (mFrameSyncObject) {
+            // Runs on frameAvailableThread, where a throw would kill the app; a frame that came after an
+            // awaitNewImage timeout lands here.
             if (mFrameAvailable) {
-                throw new RuntimeException("mFrameAvailable already set, frame could be dropped");
+                FileLog.e("mFrameAvailable already set, frame could be dropped");
             }
             mFrameAvailable = true;
             mFrameSyncObject.notifyAll();

@@ -1,5 +1,7 @@
 package app.exteraless.chats;
 
+import org.telegram.tlgen.*;
+
 import android.text.TextUtils;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -99,11 +101,11 @@ public final class MentionAllHelper {
         if (!SharedConfig.mentionAllEnabled || dialogId >= 0 || isLoaded(dialogId)) {
             return;
         }
-        TLRPC.Chat chat = MessagesController.getInstance(account).getChat(-dialogId);
+        TLGen_Chat chat = MessagesController.getInstance(account).getChat(-dialogId);
         if (chat == null || !ChatObject.isMegagroup(chat)) {
             return;
         }
-        TLRPC.ChatFull chatFull = MessagesController.getInstance(account).getChatFull(chat.id);
+        TLGen_ChatFull chatFull = MessagesController.getInstance(account).getChatFull(chat.id);
         if (chatFull == null || chatFull.participants == null) {
             // chatFull ещё не загружен — догрузим в момент отправки
             return;
@@ -149,23 +151,23 @@ public final class MentionAllHelper {
 
     private static void fetchPage(long dialogId, int account, int offset,
                                    ArrayList<ParticipantInfo> collected, HashSet<Long> seen, int page) {
-        TLRPC.Chat chat = MessagesController.getInstance(account).getChat(-dialogId);
+        TLGen_Chat chat = MessagesController.getInstance(account).getChat(-dialogId);
         if (chat == null || !ChatObject.isMegagroup(chat) || page >= MAX_PAGES) {
             finish(dialogId, account, null);
             return;
         }
-        TLRPC.TL_channels_getParticipants req = new TLRPC.TL_channels_getParticipants();
+        TLMethod_channels_getParticipants req = new TLMethod_channels_getParticipants();
         req.channel = MessagesController.getInputChannel(chat);
-        req.filter = new TLRPC.TL_channelParticipantsRecent();
+        req.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsRecent();
         req.offset = offset;
         req.limit = PAGE_SIZE;
         req.hash = 0;
         ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (!(response instanceof TLRPC.TL_channels_channelParticipants)) {
+            if (!(response instanceof TLGen_channels_ChannelParticipants_channelParticipants)) {
                 finish(dialogId, account, null);
                 return;
             }
-            TLRPC.TL_channels_channelParticipants res = (TLRPC.TL_channels_channelParticipants) response;
+            TLGen_channels_ChannelParticipants_channelParticipants res = (TLGen_channels_ChannelParticipants_channelParticipants) response;
             MessagesController controller = MessagesController.getInstance(account);
             if (res.users != null) {
                 controller.putUsers(res.users, false);
@@ -178,7 +180,7 @@ public final class MentionAllHelper {
                 pageSize = res.participants.size();
                 for (int i = 0; i < pageSize; i++) {
                     TLRPC.ChannelParticipant p = res.participants.get(i);
-                    TLRPC.User user = controller.getUser(p.peer != null ? p.peer.user_id : 0);
+                    TLGen_User user = controller.getUser(p.peer != null ? p.peer.user_id : 0);
                     if (user != null && seen.add(user.id)) {
                         collected.add(new ParticipantInfo(user, controller.getInputUser(user)));
                     }
@@ -220,11 +222,11 @@ public final class MentionAllHelper {
 
     /** Участники из уже загруженного chatFull (первая страница, обычно до 200). */
     private static ArrayList<ParticipantInfo> pageFromChatFull(long dialogId, int account) {
-        TLRPC.Chat chat = MessagesController.getInstance(account).getChat(-dialogId);
+        TLGen_Chat chat = MessagesController.getInstance(account).getChat(-dialogId);
         if (chat == null || !ChatObject.isMegagroup(chat)) {
             return null;
         }
-        TLRPC.ChatFull chatFull = MessagesController.getInstance(account).getChatFull(chat.id);
+        TLGen_ChatFull chatFull = MessagesController.getInstance(account).getChatFull(chat.id);
         if (chatFull == null || chatFull.participants == null
                 || chatFull.participants.participants == null
                 || chatFull.participants.participants.isEmpty()) {
@@ -233,7 +235,7 @@ public final class MentionAllHelper {
         ArrayList<ParticipantInfo> users = new ArrayList<>();
         for (int i = 0; i < chatFull.participants.participants.size(); i++) {
             TLRPC.ChatParticipant p = chatFull.participants.participants.get(i);
-            TLRPC.User user = MessagesController.getInstance(account).getUser(p.user_id);
+            TLGen_User user = MessagesController.getInstance(account).getUser(p.user_id);
             if (user != null) {
                 users.add(new ParticipantInfo(user, MessagesController.getInstance(account).getInputUser(user)));
             }
@@ -310,10 +312,10 @@ public final class MentionAllHelper {
     }
 
     private static final class ParticipantInfo {
-        final TLRPC.User user;
-        final TLRPC.InputUser inputUser;
+        final TLGen_User user;
+        final TLGen_InputUser inputUser;
 
-        ParticipantInfo(TLRPC.User user, TLRPC.InputUser inputUser) {
+        ParticipantInfo(TLGen_User user, TLGen_InputUser inputUser) {
             this.user = user;
             this.inputUser = inputUser;
         }

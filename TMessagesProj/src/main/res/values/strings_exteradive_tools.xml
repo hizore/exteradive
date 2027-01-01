@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="DiveUseCustomFont">Use custom font</string>
+    <string name="DiveChooseFont">Choose font (.ttf)</string>
+    <string name="DiveFontInfo">The font applies throughout the client after restarting. Font files up to 32 MB are supported.</string>
+    <string name="DiveFontInvalid">Could not import the font. Select a valid .ttf file up to 32 MB.</string>
+    <string name="DiveFontRestart">Restart ExteraDive to apply the font to all screens?</string>
+    <string name="DiveFontSelectFirst">Choose a .ttf file first.</string>
+    <string name="DiveCheckVirusTotal">Check on VirusTotal</string>
+    <string name="DiveVirusTotalApiKey">VirusTotal API key</string>
+    <string name="DiveVirusTotalKeyInfo">Enter your personal VirusTotal API v3 key. Reports appear here in ExteraDive. File uploads require separate confirmation.</string>
+    <string name="DiveVirusTotalInvalidKey">Check your VirusTotal API key and its permissions. The key must contain 64 hexadecimal characters.</string>
+    <string name="DiveVirusTotalHashing">Calculating SHA-256 and requesting a report…</string>
+    <string name="DiveVirusTotalDownloading">Downloading the attachment from Telegram…</string>
+    <string name="DiveVirusTotalUnknown">VirusTotal has no report for this file.</string>
+    <string name="DiveVirusTotalUploadPrivacy">Uploading sends the entire file to VirusTotal. VirusTotal may retain it and share it with security vendors and researchers. Continue only if you are allowed to share this file.</string>
+    <string name="DiveVirusTotalUpload">Upload for analysis</string>
+    <string name="DiveVirusTotalUploading">Uploading to VirusTotal…</string>
+    <string name="DiveVirusTotalAnalyzing">VirusTotal is analyzing the file…</string>
+    <string name="DiveVirusTotalPending">Analysis is still in progress. Check this message again later to retrieve the report.</string>
+    <string name="DiveVirusTotalTooLarge">The file exceeds the VirusTotal upload limit of 650 MB.</string>
+    <string name="DiveVirusTotalNetworkError">Could not complete the check. Check your connection and try again.</string>
+    <string name="DiveVirusTotalRateLimit">The VirusTotal request quota has been reached. Try again later.</string>
+    <string name="DiveVirusTotalResult">Malicious: %1$d\nSuspicious: %2$d\nHarmless: %3$d\nUndetected: %4$d\nTotal results: %5$d</string>
+    <string name="DiveVirusTotalResultInfo">A report is based on available engine results and does not guarantee that a file is safe.</string>
+</resources>

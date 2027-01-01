@@ -10,13 +10,13 @@ import org.telegram.messenger.NotificationCenter
 import org.telegram.messenger.R
 import org.telegram.tgnet.ConnectionsManager
 import org.telegram.tgnet.TLRPC.StickerSet
-import org.telegram.tgnet.TLRPC.StickerSetCovered
-import org.telegram.tgnet.TLRPC.TL_inputStickerSetShortName
-import org.telegram.tgnet.TLRPC.TL_messages_archivedStickers
-import org.telegram.tgnet.TLRPC.TL_messages_getArchivedStickers
-import org.telegram.tgnet.TLRPC.TL_messages_installStickerSet
-import org.telegram.tgnet.TLRPC.TL_messages_stickerSetInstallResultArchive
-import org.telegram.tgnet.TLRPC.TL_messages_stickerSetInstallResultSuccess
+import org.telegram.tlgen.TLGen_StickerSetCovered as StickerSetCovered
+import org.telegram.tlgen.TLGen_InputStickerSet_inputStickerSetShortName as TL_inputStickerSetShortName
+import org.telegram.tlgen.TLGen_messages_ArchivedStickers as TL_messages_archivedStickers
+import org.telegram.tlgen.TLMethod_messages_getArchivedStickers as TL_messages_getArchivedStickers
+import org.telegram.tlgen.TLMethod_messages_installStickerSet as TL_messages_installStickerSet
+import org.telegram.tlgen.TLGen_messages_StickerSetInstallResult_stickerSetInstallResultArchive as TL_messages_stickerSetInstallResultArchive
+import org.telegram.tlgen.TLGen_messages_StickerSetInstallResult_stickerSetInstallResultSuccess as TL_messages_stickerSetInstallResultSuccess
 import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
 import java.util.LinkedList

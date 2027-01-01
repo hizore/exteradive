@@ -1,5 +1,7 @@
 package app.exteraless.drawer;
 
+import org.telegram.tlgen.*;
+
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
@@ -115,6 +117,7 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
     private int drawerWidth;
     private float progress;
     private boolean isOpen;
+    private boolean proxyStatusDirty;
     private boolean isAnimating;
     private boolean tracking;
     private boolean startedEdgeSwipe;
@@ -186,6 +189,10 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
 
     public boolean isDrawerOpen() {
         return progress > 0.001f || isAnimating || predictiveBackInProgress;
+    }
+
+    private boolean isContentVisible() {
+        return isOpen || tracking || isDrawerOpen();
     }
 
     /** При выключенном флаге сразу закрывается. */
@@ -1026,6 +1033,10 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
         } else {
             menuView.clearMenu();
         }
+        if (proxyStatusDirty) {
+            proxyStatusDirty = false;
+            headerView.updateProxyStatus();
+        }
     }
 
     private void updateColors() {
@@ -1075,6 +1086,9 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
         drawerFrost = app.exteraless.appearance.GlassMenuHelper
             .frostPanel(this, drawerBg, 0, factor)
             .setFallbackColor(Theme.multAlpha(drawerBg, factor))
+            // exteradive: без кромки по кругу — слева, сверху и снизу она упирается в край экрана;
+            // правая кромка со списком чатов тоже убрана: блик по краю панели смотрелся плохо.
+            .setStroke(0, 0)
             .setBitmap(lastSnapshot);
         accountPickerView.setMenuBackdrop(lastSnapshot);
     }
@@ -1284,7 +1298,7 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
             return;
         }
         final int account = UserConfig.selectedAccount;
-        final TLRPC.User user = UserConfig.getInstance(account).getCurrentUser();
+        final TLGen_User user = UserConfig.getInstance(account).getCurrentUser();
         if (user == null || !MessagesController.getInstance(account).isPremiumUser(user)) {
             return;
         }
@@ -1437,32 +1451,52 @@ public class DrawerContainer extends FrameLayout implements NotificationCenter.N
         if (id == NotificationCenter.mainUserInfoChanged
                 || id == NotificationCenter.userEmojiStatusUpdated
                 || id == NotificationCenter.currentUserPremiumStatusChanged) {
-            refreshAccountViews(account, true);
+            if (isContentVisible()) {
+                refreshAccountViews(account, true);
+            }
         } else if (id == NotificationCenter.updateInterfaces) {
+            if (!isContentVisible()) {
+                return;
+            }
             if (args.length > 0 && args[0] instanceof Integer) {
                 refreshAccountViews(account, (Integer) args[0]);
             }
-            menuView.updateUnreadCounters(UserConfig.selectedAccount);
+            if (account == UserConfig.selectedAccount) {
+                menuView.updateUnreadCounters(UserConfig.selectedAccount);
+            }
         } else if (id == NotificationCenter.didSetNewTheme) {
             updateColors();
         } else if (id == NotificationCenter.themeAccentListUpdated) {
             AndroidUtilities.runOnUIThread(this::updateColors);
         } else if (id == NotificationCenter.notificationsCountUpdated) {
-            accountPickerView.updateUnreadCounters();
-            menuView.updateUnreadCounters(UserConfig.selectedAccount);
+            if (isContentVisible()) {
+                accountPickerView.updateUnreadCounters();
+                menuView.updateUnreadCounters(UserConfig.selectedAccount);
+            }
         } else if (id == NotificationCenter.reloadInterface) {
-            headerView.updateUserInfo();
-            accountPickerView.updateUnreadCounters();
-            menuView.updateUnreadCounters(UserConfig.selectedAccount);
+            if (isContentVisible()) {
+                headerView.updateUserInfo();
+                accountPickerView.updateUnreadCounters();
+                menuView.updateUnreadCounters(UserConfig.selectedAccount);
+            }
             updateColors();
         } else if (id == NotificationCenter.attachMenuBotsDidLoad || id == NotificationCenter.pluginMenuItemsUpdated) {
             if (isOpen && (id == NotificationCenter.pluginMenuItemsUpdated || account == UserConfig.selectedAccount)) {
                 refreshContents();
             }
         } else if (id == NotificationCenter.proxySettingsChanged || id == NotificationCenter.proxyPingUpdated || id == NotificationCenter.didUpdateConnectionState) {
-            headerView.updateProxyStatus();
+            if (id == NotificationCenter.didUpdateConnectionState && account != UserConfig.selectedAccount) {
+                return;
+            }
+            if (isContentVisible()) {
+                headerView.updateProxyStatus();
+            } else {
+                proxyStatusDirty = true;
+            }
         } else if (id == NotificationCenter.appDidLogout) {
-            refreshAccountViews(account, true);
+            if (isContentVisible()) {
+                refreshAccountViews(account, true);
+            }
             if (isOpen) {
                 closeDrawer(false);
             }

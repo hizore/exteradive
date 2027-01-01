@@ -115,17 +115,17 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
     @Override
     protected void onItemClick(View view, int position, float x, float y) {
         if (position == chatRow) {
-            presentFragment(new NekoChatSettingsActivity());
+            presentFragment(new app.exteraless.settings.OpenExteraChatsActivity());
         } else if (position == generalRow) {
-            presentFragment(new NekoGeneralSettingsActivity());
+            presentFragment(new app.exteraless.settings.OpenExteraGeneralActivity());
         } else if (position == passcodeRow) {
             presentFragment(new NekoPasscodeSettingsActivity());
         } else if (position == experimentRow) {
-            presentFragment(new NekoExperimentalSettingsActivity());
+            presentFragment(new app.exteraless.settings.OpenExteraOtherActivity());
         } else if (position == translatorRow) {
             presentFragment(new NekoTranslatorSettingsActivity());
         } else if (position == aboutRow) {
-            presentFragment(new NekoAboutActivity());
+            presentFragment(new app.exteraless.settings.OpenExteraSettingsActivity());
         } else if (position == importSettingsRow) {
             if (Build.VERSION.SDK_INT >= 33) {
                 openFilePicker();

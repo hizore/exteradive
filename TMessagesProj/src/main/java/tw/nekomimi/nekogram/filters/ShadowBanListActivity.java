@@ -1,5 +1,7 @@
 package tw.nekomimi.nekogram.filters;
 
+import org.telegram.tlgen.*;
+
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.formatPluralString;
 import static org.telegram.messenger.LocaleController.getString;
@@ -32,7 +34,9 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
@@ -85,6 +89,12 @@ public class ShadowBanListActivity extends BaseFragment {
     private final HashSet<Long> resolvingCustomFilteredUsers = new HashSet<>();
     private final HashSet<Long> resolvedCustomFilteredUsers = new HashSet<>();
     private final HashMap<Long, String> customFilteredUserDisplayCache = new HashMap<>();
+    private ArrayList<Long> visibleUsers = new ArrayList<>();
+    private HashSet<Long> visibleUsersSet = new HashSet<>();
+    private ArrayList<Long> visibleChannels = new ArrayList<>();
+    private int allBlockedChannelsCount;
+    private boolean channelsResolved;
+    private int channelsLoadToken;
 
     private final Paint backgroundPaint = new Paint();
     private ScrollSlidingTextTabStrip scrollSlidingTextTabStrip;
@@ -483,6 +493,7 @@ public class ShadowBanListActivity extends BaseFragment {
 
         frameLayout.addView(actionBar, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
+        reloadSnapshots();
         updateTabs();
         viewPages[0].selectedType = initialTab;
         viewPages[1].selectedType = initialTab == TAB_CHANNELS ? TAB_USERS : TAB_CHANNELS;
@@ -510,7 +521,7 @@ public class ShadowBanListActivity extends BaseFragment {
     private void onPageItemClick(ViewPage page, int position) {
         if (page.selectedType == TAB_USERS) {
             if (position >= USERS_START_ROW) {
-                ArrayList<Long> userIds = AyuFilter.getCustomFilteredUsersList();
+                ArrayList<Long> userIds = visibleUsers;
                 int userIndex = position - USERS_START_ROW;
                 if (userIndex >= userIds.size()) {
                     return;
@@ -518,7 +529,7 @@ public class ShadowBanListActivity extends BaseFragment {
                 presentFragment(ProfileActivity.of(userIds.get(userIndex)));
             }
         } else if (isBlockedChannelRow(position)) {
-            ArrayList<Long> blockedChannels = AyuFilter.getBlockedChannelsList();
+            ArrayList<Long> blockedChannels = visibleChannels;
             int channelIndex = position - CHANNELS_START_ROW;
             if (channelIndex < 0 || channelIndex >= blockedChannels.size()) {
                 return;
@@ -529,14 +540,14 @@ public class ShadowBanListActivity extends BaseFragment {
 
     private boolean onPageItemLongClick(ViewPage page, View view, int position) {
         if (page.selectedType == TAB_USERS && position >= USERS_START_ROW) {
-            ArrayList<Long> userIds = AyuFilter.getCustomFilteredUsersList();
+            ArrayList<Long> userIds = visibleUsers;
             int userIndex = position - USERS_START_ROW;
             if (userIndex < userIds.size()) {
                 showUserOptions(userIds.get(userIndex), view);
                 return true;
             }
         } else if (page.selectedType == TAB_CHANNELS && isBlockedChannelRow(position)) {
-            ArrayList<Long> blockedChannels = AyuFilter.getBlockedChannelsList();
+            ArrayList<Long> blockedChannels = visibleChannels;
             int channelIndex = position - CHANNELS_START_ROW;
             if (channelIndex >= 0 && channelIndex < blockedChannels.size()) {
                 showChannelOptions(blockedChannels.get(channelIndex), view);
@@ -630,7 +641,7 @@ public class ShadowBanListActivity extends BaseFragment {
             ArrayList<Long> updated = new ArrayList<>(idSet);
             Collections.sort(updated);
             AyuFilter.setCustomFilteredUsers(updated);
-            TLRPC.User localUser = getMessagesController().getUser(result.userId);
+            TLGen_User localUser = getMessagesController().getUser(result.userId);
             if (localUser != null) {
                 AyuFilter.updateCustomFilteredUserFromLocalUser(localUser);
             }
@@ -678,7 +689,7 @@ public class ShadowBanListActivity extends BaseFragment {
     }
 
     private boolean isCustomFilteredUserUntracked(long userId) {
-        return userId <= 0L || !AyuFilter.getCustomFilteredUsersList().contains(userId);
+        return userId <= 0L || !visibleUsersSet.contains(userId);
     }
 
     private void clearCustomFilteredUserDisplayState(long userId) {
@@ -687,7 +698,7 @@ public class ShadowBanListActivity extends BaseFragment {
         customFilteredUserDisplayCache.remove(userId);
     }
 
-    private boolean hasUsableUserIdentity(TLRPC.User user) {
+    private boolean hasUsableUserIdentity(TLGen_User user) {
         if (user == null || user.id == 0L) {
             return false;
         }
@@ -698,7 +709,7 @@ public class ShadowBanListActivity extends BaseFragment {
         return !TextUtils.isEmpty(UserObject.getPublicUsername(user));
     }
 
-    private String formatResolvedUserTitle(TLRPC.User user) {
+    private String formatResolvedUserTitle(TLGen_User user) {
         if (user == null || user.id == 0L) {
             return null;
         }
@@ -738,7 +749,7 @@ public class ShadowBanListActivity extends BaseFragment {
         return String.valueOf(userId);
     }
 
-    private boolean cacheResolvedCustomFilteredUser(long userId, TLRPC.User user, boolean notifyRow) {
+    private boolean cacheResolvedCustomFilteredUser(long userId, TLGen_User user, boolean notifyRow) {
         if (user == null || user.id != userId) {
             return false;
         }
@@ -760,7 +771,7 @@ public class ShadowBanListActivity extends BaseFragment {
     }
 
     private String getCustomFilteredUserRowTitle(long userId) {
-        TLRPC.User localUser = getMessagesController().getUser(userId);
+        TLGen_User localUser = getMessagesController().getUser(userId);
         if (cacheResolvedCustomFilteredUser(userId, localUser, false)) {
             return customFilteredUserDisplayCache.get(userId);
         }
@@ -778,7 +789,7 @@ public class ShadowBanListActivity extends BaseFragment {
         if (userId <= 0L || isCustomFilteredUserUntracked(userId)) {
             return;
         }
-        TLRPC.User localUser = getMessagesController().getUser(userId);
+        TLGen_User localUser = getMessagesController().getUser(userId);
         if (cacheResolvedCustomFilteredUser(userId, localUser, false)) {
             return;
         }
@@ -791,7 +802,7 @@ public class ShadowBanListActivity extends BaseFragment {
 
     private void resolveCustomFilteredUserFromLocalDb(long userId) {
         Utilities.globalQueue.postRunnable(() -> {
-            TLRPC.User storageUser = getMessagesStorage().getUserSync(userId);
+            TLGen_User storageUser = getMessagesStorage().getUserSync(userId);
             AndroidUtilities.runOnUIThread(() -> {
                 if (isCustomFilteredUserUntracked(userId)) {
                     clearCustomFilteredUserDisplayState(userId);
@@ -820,7 +831,7 @@ public class ShadowBanListActivity extends BaseFragment {
             resolveCustomFilteredUserById(userId);
             return;
         }
-        TLRPC.TL_contacts_resolveUsername req = new TLRPC.TL_contacts_resolveUsername();
+        TLMethod_contacts_resolveUsername req = new TLMethod_contacts_resolveUsername();
         req.username = username;
         int reqId = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (isCustomFilteredUserUntracked(userId)) {
@@ -830,15 +841,15 @@ public class ShadowBanListActivity extends BaseFragment {
             if (resolvedCustomFilteredUsers.contains(userId) && !resolvingCustomFilteredUsers.contains(userId)) {
                 return;
             }
-            if (response instanceof TLRPC.TL_contacts_resolvedPeer resolvedPeer) {
+            if (response instanceof TLGen_contacts_ResolvedPeer resolvedPeer) {
                 getMessagesController().putUsers(resolvedPeer.users, false);
                 getMessagesController().putChats(resolvedPeer.chats, false);
                 getMessagesStorage().putUsersAndChats(resolvedPeer.users, resolvedPeer.chats, true, true);
-                boolean matched = resolvedPeer.peer instanceof TLRPC.TL_peerUser && resolvedPeer.peer.user_id == userId;
+                boolean matched = resolvedPeer.peer instanceof TLGen_Peer_peerUser && resolvedPeer.peer.user_id == userId;
                 if (matched) {
-                    TLRPC.User resolvedUser = getMessagesController().getUser(userId);
+                    TLGen_User resolvedUser = getMessagesController().getUser(userId);
                     if (resolvedUser == null && resolvedPeer.users != null) {
-                        for (TLRPC.User user : resolvedPeer.users) {
+                        for (TLGen_User user : resolvedPeer.users) {
                             if (user != null && user.id == userId) {
                                 resolvedUser = user;
                                 break;
@@ -862,8 +873,8 @@ public class ShadowBanListActivity extends BaseFragment {
             onCustomFilteredUserResolveFailed(userId);
             return;
         }
-        TLRPC.TL_users_getUsers req = new TLRPC.TL_users_getUsers();
-        TLRPC.TL_inputUser inputUser = new TLRPC.TL_inputUser();
+        TLMethod_users_getUsers req = new TLMethod_users_getUsers();
+        TLGen_InputUser_inputUser inputUser = new TLGen_InputUser_inputUser();
         inputUser.user_id = userId;
         inputUser.access_hash = userData.accessHash;
         req.id.add(inputUser);
@@ -876,17 +887,17 @@ public class ShadowBanListActivity extends BaseFragment {
                 return;
             }
             if (error == null && response instanceof Vector vector) {
-                ArrayList<TLRPC.User> users = new ArrayList<>();
+                ArrayList<TLGen_User> users = new ArrayList<>();
                 for (Object object : vector.objects) {
-                    if (object instanceof TLRPC.User user) {
+                    if (object instanceof TLGen_User user) {
                         users.add(user);
                     }
                 }
                 if (!users.isEmpty()) {
                     getMessagesController().putUsers(users, false);
                     getMessagesStorage().putUsersAndChats(users, null, true, true);
-                    TLRPC.User resolvedUser = null;
-                    for (TLRPC.User user : users) {
+                    TLGen_User resolvedUser = null;
+                    for (TLGen_User user : users) {
                         if (user != null && user.id == userId) {
                             resolvedUser = user;
                             break;
@@ -900,7 +911,7 @@ public class ShadowBanListActivity extends BaseFragment {
                     }
                 }
             }
-            TLRPC.User localUser = getMessagesController().getUser(userId);
+            TLGen_User localUser = getMessagesController().getUser(userId);
             if (cacheResolvedCustomFilteredUser(userId, localUser, true)) {
                 return;
             }
@@ -922,8 +933,7 @@ public class ShadowBanListActivity extends BaseFragment {
     }
 
     private void notifyCustomFilteredUserRowChanged(long userId) {
-        ArrayList<Long> userIds = AyuFilter.getCustomFilteredUsersList();
-        int index = userIds.indexOf(userId);
+        int index = visibleUsers.indexOf(userId);
         if (index < 0) {
             return;
         }
@@ -936,11 +946,10 @@ public class ShadowBanListActivity extends BaseFragment {
     }
 
     private void maybeShowBlockedChannelsUnavailableBulletin() {
-        if (channelsUnavailableBulletinShown || viewPages[0] == null || viewPages[0].selectedType != TAB_CHANNELS) {
+        if (channelsUnavailableBulletinShown || !channelsResolved || viewPages[0] == null || viewPages[0].selectedType != TAB_CHANNELS) {
             return;
         }
-        int visibleCount = AyuFilter.getBlockedChannelsList().size();
-        if (AyuFilter.getBlockedChannelsCount() == visibleCount) {
+        if (allBlockedChannelsCount == visibleChannels.size()) {
             return;
         }
         channelsUnavailableBulletinShown = true;
@@ -1000,7 +1009,7 @@ public class ShadowBanListActivity extends BaseFragment {
     }
 
     private boolean hasCustomFilteredUsers() {
-        return !AyuFilter.getCustomFilteredUsersList().isEmpty();
+        return !visibleUsers.isEmpty();
     }
 
     private boolean hasBlockedChannels() {
@@ -1054,7 +1063,84 @@ public class ShadowBanListActivity extends BaseFragment {
         }).setMinWidth(190).show();
     }
 
+    private void reloadSnapshots() {
+        reloadUsersSnapshot();
+        reloadChannelsSnapshot();
+    }
+
+    private void reloadUsersSnapshot() {
+        ArrayList<Long> users = AyuFilter.getCustomFilteredUsersList();
+        visibleUsers = users;
+        visibleUsersSet = new HashSet<>(users);
+    }
+
+    private void reloadChannelsSnapshot() {
+        final int token = ++channelsLoadToken;
+        final ArrayList<Long> all = AyuFilter.getAllBlockedChannelsList();
+        allBlockedChannelsCount = all.size();
+        ArrayList<Long> visible = new ArrayList<>(all.size());
+        ArrayList<Long> missing = new ArrayList<>();
+        for (int i = 0, size = all.size(); i < size; i++) {
+            Long did = all.get(i);
+            if (did == null || did >= 0L) {
+                continue;
+            }
+            if (getMessagesController().getChat(-did) != null) {
+                visible.add(did);
+            } else {
+                missing.add(did);
+            }
+        }
+        visibleChannels = visible;
+        if (missing.isEmpty()) {
+            channelsResolved = true;
+            return;
+        }
+        channelsResolved = false;
+        final MessagesStorage storage = getMessagesStorage();
+        Utilities.globalQueue.postRunnable(() -> {
+            ArrayList<TLGen_Chat> loaded = new ArrayList<>(missing.size());
+            for (int i = 0, size = missing.size(); i < size; i++) {
+                try {
+                    TLGen_Chat chat = storage.getChatSync(-missing.get(i));
+                    if (chat != null) {
+                        loaded.add(chat);
+                    }
+                } catch (Exception e) {
+                    FileLog.e(e);
+                }
+            }
+            AndroidUtilities.runOnUIThread(() -> onChannelsLoaded(token, all, loaded));
+        });
+    }
+
+    @SuppressLint("NotifyDataSetChanged")
+    private void onChannelsLoaded(int token, ArrayList<Long> all, ArrayList<TLGen_Chat> loaded) {
+        if (isFinished || token != channelsLoadToken) {
+            return;
+        }
+        for (int i = 0, size = loaded.size(); i < size; i++) {
+            getMessagesController().putChat(loaded.get(i), true);
+        }
+        ArrayList<Long> visible = new ArrayList<>(all.size());
+        for (int i = 0, size = all.size(); i < size; i++) {
+            Long did = all.get(i);
+            if (did != null && did < 0L && getMessagesController().getChat(-did) != null) {
+                visible.add(did);
+            }
+        }
+        visibleChannels = visible;
+        channelsResolved = true;
+        for (ViewPage page : viewPages) {
+            if (page != null && page.adapter != null && page.selectedType == TAB_CHANNELS) {
+                page.adapter.notifyDataSetChanged();
+            }
+        }
+        maybeShowBlockedChannelsUnavailableBulletin();
+    }
+
     private void refreshAllPages() {
+        reloadSnapshots();
         for (ViewPage page : viewPages) {
             if (page != null) {
                 bindPage(page, page.selectedType);
@@ -1071,15 +1157,15 @@ public class ShadowBanListActivity extends BaseFragment {
     }
 
     private boolean isBlockedChannelRow(int position) {
-        return position >= CHANNELS_START_ROW && position < AyuFilter.getBlockedChannelsList().size();
+        return position >= CHANNELS_START_ROW && position < visibleChannels.size();
     }
 
     private int getUsersRowCount() {
-        return AyuFilter.getCustomFilteredUsersList().size();
+        return visibleUsers.size();
     }
 
     private int getBlockedChannelsRowCount() {
-        return AyuFilter.getBlockedChannelsList().size();
+        return visibleChannels.size();
     }
 
     private static class ParsedSingleIdResult {
@@ -1168,16 +1254,16 @@ public class ShadowBanListActivity extends BaseFragment {
                 return;
             }
 
-            ArrayList<Long> userIds = AyuFilter.getCustomFilteredUsersList();
+            ArrayList<Long> userIds = visibleUsers;
             int userIndex = position - USERS_START_ROW;
             if (userIndex >= 0 && userIndex < userIds.size()) {
                 long userId = userIds.get(userIndex);
-                boolean needDivider = position + 1 < getUsersRowCount();
+                boolean needDivider = position + 1 < userIds.size();
                 ManageChatUserCell userCell = (ManageChatUserCell) holder.itemView;
                 userCell.setTag(userId);
-                TLRPC.User user = getMessagesController().getUser(userId);
+                TLGen_User user = getMessagesController().getUser(userId);
                 if (user == null) {
-                    user = new TLRPC.TL_user();
+                    user = new TLGen_User_user();
                     user.id = userId;
                 }
                 userCell.setData(user, getCustomFilteredUserRowTitle(userId), getCustomFilteredUserRowSubtitle(userId), needDivider);
@@ -1186,7 +1272,7 @@ public class ShadowBanListActivity extends BaseFragment {
         }
 
         private void bindChannelsView(RecyclerView.ViewHolder holder, int position) {
-            ArrayList<Long> blockedChannels = AyuFilter.getBlockedChannelsList();
+            ArrayList<Long> blockedChannels = visibleChannels;
             if (holder.getItemViewType() == VIEW_TYPE_CHANNEL) {
                 int channelIndex = position - CHANNELS_START_ROW;
                 if (channelIndex < 0 || channelIndex >= blockedChannels.size()) {
@@ -1195,7 +1281,7 @@ public class ShadowBanListActivity extends BaseFragment {
                 long dialogId = blockedChannels.get(channelIndex);
                 ManageChatUserCell userCell = (ManageChatUserCell) holder.itemView;
                 userCell.setTag(dialogId);
-                TLRPC.Chat chat = getMessagesController().getChat(-dialogId);
+                TLGen_Chat chat = getMessagesController().getChat(-dialogId);
                 if (chat == null) {
                     return;
                 }
@@ -1209,7 +1295,7 @@ public class ShadowBanListActivity extends BaseFragment {
                 } else {
                     subtitle = ChatObject.isChannelAndNotMegaGroup(chat) ? getString(R.string.ChannelPublic) : getString(R.string.MegaPublic);
                 }
-                userCell.setData(chat, null, subtitle, position != getBlockedChannelsRowCount() - 1);
+                userCell.setData(chat, null, subtitle, position != blockedChannels.size() - 1);
             }
         }
 

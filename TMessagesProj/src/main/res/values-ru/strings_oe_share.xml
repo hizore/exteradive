@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="OEShareMediaUnreadable">Не удалось прочитать медиа. Попробуйте поделиться им ещё раз.</string>
+    <string name="OESharePickerUnavailable">Не удалось открыть выбор чата. Попробуйте поделиться ещё раз.</string>
+</resources>

@@ -1,5 +1,7 @@
 package app.exteraless.feed;
 
+import org.telegram.tlgen.*;
+
 import androidx.collection.LongSparseArray;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -76,11 +78,12 @@ public class FeedChannelRegistry implements NotificationCenter.NotificationCente
 
     private void rebuild(boolean notify) {
         MessagesController messagesController = MessagesController.getInstance(currentAccount);
-        LongSparseArray<TLRPC.Dialog> dialogs = messagesController.dialogs_dict;
+        LongSparseArray<TLGen_Dialog> dialogs = messagesController.dialogs_dict;
+        boolean includeArchived = FeedConfig.getInstance(currentAccount).getIncludeArchived();
         HashSet<Long> current = new HashSet<>();
         for (int index = 0; index < dialogs.size(); index++) {
-            TLRPC.Dialog dialog = dialogs.valueAt(index);
-            if (dialog == null || !DialogObject.isChatDialog(dialog.id)) {
+            TLGen_Dialog dialog = dialogs.valueAt(index);
+            if (dialog == null || !DialogObject.isChatDialog(dialog.id) || !includeArchived && dialog.folder_id == 1) {
                 continue;
             }
             if (FeedController.isEligibleChannel(messagesController.getChat(-dialog.id))) {

@@ -1,5 +1,7 @@
 package tw.nekomimi.nekogram.ui;
 
+import org.telegram.tlgen.*;
+
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.getString;
 
@@ -260,7 +262,7 @@ public class BookmarksActivity extends NekoDelegateFragment {
         tl.date = ConnectionsManager.getInstance(accountId).getCurrentTime();
         tl.out = true;
 
-        tl.from_id = new TLRPC.TL_peerUser();
+        tl.from_id = new TLGen_Peer_peerUser();
         tl.from_id.user_id = userId;
 
         tl.peer_id = createPeerId(dialogId);
@@ -280,20 +282,20 @@ public class BookmarksActivity extends NekoDelegateFragment {
         return new MessageObject(accountId, tl, false, true);
     }
 
-    private TLRPC.Peer createPeerId(long dialogId) {
-        TLRPC.Peer peerId = null;
+    private TLGen_Peer createPeerId(long dialogId) {
+        TLGen_Peer peerId = null;
         var peer = getMessagesController().getUserOrChat(dialogId);
-        if (peer instanceof TLRPC.User user) {
-            TLRPC.TL_peerUser p = new TLRPC.TL_peerUser();
+        if (peer instanceof TLGen_User user) {
+            TLGen_Peer_peerUser p = new TLGen_Peer_peerUser();
             p.user_id = user.id;
             peerId = p;
-        } else if (peer instanceof TLRPC.Chat chat) {
+        } else if (peer instanceof TLGen_Chat chat) {
             if (ChatObject.isChannel(chat)) {
-                TLRPC.TL_peerChannel p = new TLRPC.TL_peerChannel();
+                TLGen_Peer_peerChannel p = new TLGen_Peer_peerChannel();
                 p.channel_id = chat.id;
                 peerId = p;
             } else {
-                TLRPC.TL_peerChat p = new TLRPC.TL_peerChat();
+                TLGen_Peer_peerChat p = new TLGen_Peer_peerChat();
                 p.chat_id = chat.id;
                 peerId = p;
             }
@@ -304,15 +306,15 @@ public class BookmarksActivity extends NekoDelegateFragment {
         }
 
         if (DialogObject.isEncryptedDialog(dialogId)) {
-            TLRPC.TL_peerUser p = new TLRPC.TL_peerUser();
+            TLGen_Peer_peerUser p = new TLGen_Peer_peerUser();
             p.user_id = getUserConfig().getClientUserId();
             return p;
         } else if (dialogId > 0) {
-            TLRPC.TL_peerUser p = new TLRPC.TL_peerUser();
+            TLGen_Peer_peerUser p = new TLGen_Peer_peerUser();
             p.user_id = dialogId;
             return p;
         } else {
-            TLRPC.TL_peerChat p = new TLRPC.TL_peerChat();
+            TLGen_Peer_peerChat p = new TLGen_Peer_peerChat();
             p.chat_id = -dialogId;
             return p;
         }
@@ -324,7 +326,7 @@ public class BookmarksActivity extends NekoDelegateFragment {
         }
 
         var peer = getMessagesController().getUserOrChat(dialogId);
-        if (peer instanceof TLRPC.Chat chat) {
+        if (peer instanceof TLGen_Chat chat) {
             if (!TextUtils.isEmpty(chat.username)) {
                 return "https://t.me/" + chat.username + "/" + messageId;
             }
@@ -332,7 +334,7 @@ public class BookmarksActivity extends NekoDelegateFragment {
                 return "https://t.me/c/" + chat.id + "/" + messageId;
             }
             return "tg://openmessage?chat_id=" + chat.id + "&message_id=" + messageId;
-        } else if (peer instanceof TLRPC.User user) {
+        } else if (peer instanceof TLGen_User user) {
             return "tg://openmessage?user_id=" + user.id + "&message_id=" + messageId;
         }
 
@@ -347,8 +349,8 @@ public class BookmarksActivity extends NekoDelegateFragment {
         var peer = getMessagesController().getUserOrChat(dialogId);
         String name = switch (peer) {
             case null -> getString(R.string.BookmarksManager);
-            case TLRPC.User user -> user.first_name;
-            case TLRPC.Chat chat -> chat.title;
+            case TLGen_User user -> user.first_name;
+            case TLGen_Chat chat -> chat.title;
             default -> getString(R.string.BookmarksManager);
         };
 
@@ -651,7 +653,7 @@ public class BookmarksActivity extends NekoDelegateFragment {
                     } else if (DialogObject.isUserDialog(did)) {
                         args.putLong("user_id", did);
                     } else {
-                        TLRPC.Chat chat = getMessagesController().getChat(-did);
+                        TLGen_Chat chat = getMessagesController().getChat(-did);
                         if (chat != null && chat.migrated_to != null) {
                             args.putLong("migrated_to", did);
                             did = -chat.migrated_to.channel_id;

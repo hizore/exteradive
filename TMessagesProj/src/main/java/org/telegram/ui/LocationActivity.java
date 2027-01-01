@@ -91,7 +91,7 @@ import org.telegram.messenger.Utilities;
 import org.telegram.messenger.utils.CompassHeading;
 import org.telegram.messenger.utils.ViewOutlineProviderImpl;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
@@ -259,8 +259,8 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
     private IMapsProvider.IMarker myDirectionMarker;
     private boolean myHasRotation;
 
-    private TLRPC.TL_channelLocation chatLocation;
-    private TLRPC.TL_channelLocation initialLocation;
+    private TLGen_ChannelLocation_channelLocation chatLocation;
+    private TLGen_ChannelLocation_channelLocation initialLocation;
     private MessageObject messageObject;
     private boolean userLocationMoved;
     private boolean firstWas;
@@ -304,8 +304,8 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
     public static class LiveLocation {
         public long id;
         public TLRPC.Message object;
-        public TLRPC.User user;
-        public TLRPC.Chat chat;
+        public TLGen_User user;
+        public TLGen_Chat chat;
         public IMapsProvider.IMarker marker;
         public IMapsProvider.IMarker directionMarker;
         public boolean hasRotation;
@@ -323,10 +323,11 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
     }
 
     private SharedMediaLayout sharedMediaLayout;
+    private SharedMediaLayout.SharedMediaPreloader sharedMediaPreloader;
     private GraySectionCell sharedMediaHeader;
-    private TL_stories.MediaArea searchStoriesArea;
+    private TLGen_MediaArea searchStoriesArea;
 
-    public LocationActivity searchStories(TL_stories.MediaArea area) {
+    public LocationActivity searchStories(TLGen_MediaArea area) {
         searchStoriesArea = area;
         return this;
     }
@@ -375,6 +376,14 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         }
         if (undoView[0] != null) {
             undoView[0].hide(true, 0);
+        }
+        if (sharedMediaLayout != null) {
+            sharedMediaLayout.onDestroy();
+            sharedMediaLayout = null;
+        }
+        if (sharedMediaPreloader != null) {
+            sharedMediaPreloader.onDestroy(this);
+            sharedMediaPreloader = null;
         }
         if (adapter != null) {
             adapter.destroy();
@@ -426,6 +435,14 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         searchWas = false;
         searching = false;
         searchInProgress = false;
+        if (sharedMediaLayout != null) {
+            sharedMediaLayout.onDestroy();
+            sharedMediaLayout = null;
+        }
+        if (sharedMediaPreloader != null) {
+            sharedMediaPreloader.onDestroy(this);
+            sharedMediaPreloader = null;
+        }
         if (adapter != null) {
             adapter.destroy();
         }
@@ -727,7 +744,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
             }
             openProximityAlert();
         });
-        TLRPC.Chat chat = null;
+        TLGen_Chat chat = null;
         if (DialogObject.isChatDialog(dialogId)) {
             chat = getMessagesController().getChat(-dialogId);
         }
@@ -838,7 +855,8 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         listView.setLayoutManager(layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         if (searchStoriesArea != null) {
             sharedMediaHeader = new GraySectionCell(context, resourceProvider);
-            sharedMediaLayout = new SharedMediaLayout(context, 0, new SharedMediaLayout.SharedMediaPreloader(this), 0, null, null, null, SharedMediaLayout.TAB_STORIES, 0, this, new SharedMediaLayout.Delegate() {
+            sharedMediaPreloader = new SharedMediaLayout.SharedMediaPreloader(this);
+            sharedMediaLayout = new SharedMediaLayout(context, 0, sharedMediaPreloader, 0, null, null, null, SharedMediaLayout.TAB_STORIES, 0, this, new SharedMediaLayout.Delegate() {
                 @Override
                 public void scrollToSharedMedia() {
 
@@ -850,7 +868,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
                 }
 
                 @Override
-                public TLRPC.Chat getCurrentChat() {
+                public TLGen_Chat getCurrentChat() {
                     return null;
                 }
 
@@ -879,7 +897,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
                 }
             }, SharedMediaLayout.VIEW_TYPE_MEDIA_ACTIVITY, getResourceProvider()) {
                 @Override
-                public TL_stories.MediaArea getStoriesArea() {
+                public TLGen_MediaArea getStoriesArea() {
                     return searchStoriesArea;
                 }
 
@@ -990,10 +1008,10 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
                         finishFragment();
                     } else {
                         final AlertDialog[] progressDialog = new AlertDialog[]{new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER)};
-                        TLRPC.TL_channels_editLocation req = new TLRPC.TL_channels_editLocation();
+                        TLMethod_channels_editLocation req = new TLMethod_channels_editLocation();
                         req.address = venue.address;
                         req.channel = getMessagesController().getInputChannel(-dialogId);
-                        req.geo_point = new TLRPC.TL_inputGeoPoint();
+                        req.geo_point = new TLGen_InputGeoPoint_inputGeoPoint();
                         req.geo_point.lat = venue.geo.lat;
                         req.geo_point._long = venue.geo._long;
                         int requestId = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -1021,7 +1039,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
             } else if (position == 1 && locationType != 2) {
                 if (delegate != null && userLocation != null) {
                     TLRPC.TL_messageMediaGeo location = new TLRPC.TL_messageMediaGeo();
-                    location.geo = new TLRPC.TL_geoPoint();
+                    location.geo = new TLGen_GeoPoint_geoPoint();
                     location.geo.lat = AndroidUtilities.fixLocationCoord(userLocation.getLatitude());
                     location.geo._long = AndroidUtilities.fixLocationCoord(userLocation.getLongitude());
                     if (parentFragment != null && parentFragment.isInScheduleMode()) {
@@ -1803,7 +1821,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
             previousRadius = proximityCircle.getRadius();
         }
 
-        TLRPC.User user;
+        TLGen_User user;
         if (DialogObject.isUserDialog(dialogId)) {
             user = getMessagesController().getUser(dialogId);
         } else {
@@ -1824,7 +1842,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
                 if (location.object == null || UserObject.isUserSelf(location.user)) {
                     continue;
                 }
-                TLRPC.GeoPoint point = location.object.media.geo;
+                TLGen_GeoPoint point = location.object.media.geo;
                 Location loc = new Location("network");
                 loc.setLatitude(point.lat);
                 loc.setLongitude(point._long);
@@ -1872,7 +1890,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         if (delegate == null || disablePermissionCheck() || getParentActivity() == null || myLocation == null || !checkGpsEnabled()) {
             return;
         }
-        TLRPC.User user;
+        TLGen_User user;
         if (DialogObject.isUserDialog(dialogId)) {
             user = getMessagesController().getUser(dialogId);
         } else {
@@ -1882,13 +1900,12 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
             if (expand) {
                 LocationController.SharingLocationInfo info = getLocationController().getSharingLocationInfo(dialogId);
                 if (info != null) {
-                    TLRPC.TL_messages_editMessage req = new TLRPC.TL_messages_editMessage();
+                    TLMethod_messages_editMessage req = new TLMethod_messages_editMessage();
                     req.peer = getMessagesController().getInputPeer(info.did);
                     req.id = info.mid;
-                    req.flags |= 16384;
                     req.media = new TLRPC.TL_inputMediaGeoLive();
                     req.media.stopped = false;
-                    req.media.geo_point = new TLRPC.TL_inputGeoPoint();
+                    req.media.geo_point = new TLGen_InputGeoPoint_inputGeoPoint();
                     Location lastKnownLocation = LocationController.getInstance(currentAccount).getLastKnownLocation();
                     req.media.geo_point.lat = AndroidUtilities.fixLocationCoord(lastKnownLocation.getLatitude());
                     req.media.geo_point._long = AndroidUtilities.fixLocationCoord(lastKnownLocation.getLongitude());
@@ -1920,9 +1937,9 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         }, null));
     }
 
-    private void shareLiveLocation(TLRPC.User user, int period, int radius) {
+    private void shareLiveLocation(TLGen_User user, int period, int radius) {
         TLRPC.TL_messageMediaGeoLive location = new TLRPC.TL_messageMediaGeoLive();
-        location.geo = new TLRPC.TL_geoPoint();
+        location.geo = new TLGen_GeoPoint_geoPoint();
         location.geo.lat = AndroidUtilities.fixLocationCoord(myLocation.getLatitude());
         location.geo._long = AndroidUtilities.fixLocationCoord(myLocation.getLongitude());
         location.heading = LocationController.getHeading(myLocation);
@@ -1945,8 +1962,8 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
     private void setupAvatarReceiver(LiveLocation liveLocation) {
         if (liveLocation.avatarReceiver != null) return;
-        final TLRPC.User user = liveLocation.user;
-        final TLRPC.Chat chat = liveLocation.chat;
+        final TLGen_User user = liveLocation.user;
+        final TLGen_Chat chat = liveLocation.chat;
         if (user == null && chat == null) return;
 
         AvatarDrawable avatarDrawable = new AvatarDrawable();
@@ -1977,7 +1994,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         if ((liveLocation = markersMap.get(MessageObject.getFromChatId(message))) == null) {
             liveLocation = new LiveLocation();
             liveLocation.object = message;
-            if (liveLocation.object.from_id instanceof TLRPC.TL_peerUser) {
+            if (liveLocation.object.from_id instanceof TLGen_Peer_peerUser) {
                 liveLocation.user = getMessagesController().getUser(liveLocation.object.from_id.user_id);
                 liveLocation.id = liveLocation.object.from_id.user_id;
             } else {
@@ -2040,7 +2057,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         return liveLocation;
     }
 
-    private LiveLocation addUserMarker(TLRPC.TL_channelLocation location) {
+    private LiveLocation addUserMarker(TLGen_ChannelLocation_channelLocation location) {
         IMapsProvider.LatLng latLng = new IMapsProvider.LatLng(location.geo_point.lat, location.geo_point._long);
         LiveLocation liveLocation = new LiveLocation();
         if (DialogObject.isUserDialog(dialogId)) {
@@ -2299,7 +2316,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         if (val < 3) {
             preferences.edit().putInt("proximityhint", ++val).commit();
             if (DialogObject.isUserDialog(dialogId)) {
-                TLRPC.User user = getMessagesController().getUser(dialogId);
+                TLGen_User user = getMessagesController().getUser(dialogId);
                 hintView.setText(LocaleController.formatString("ProximityTooltioUser", R.string.ProximityTooltioUser, UserObject.getFirstName(user)));
             } else {
                 hintView.setText(getString(R.string.ProximityTooltioGroup));
@@ -2582,7 +2599,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         dialogId = messageObject.getDialogId();
     }
 
-    public void setChatLocation(long chatId, TLRPC.TL_channelLocation location) {
+    public void setChatLocation(long chatId, TLGen_ChannelLocation_channelLocation location) {
         dialogId = -chatId;
         chatLocation = location;
     }
@@ -2591,7 +2608,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         dialogId = did;
     }
 
-    public void setInitialLocation(TLRPC.TL_channelLocation location) {
+    public void setInitialLocation(TLGen_ChannelLocation_channelLocation location) {
         initialLocation = location;
     }
 
@@ -2739,12 +2756,12 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
             messages = null;
         }
         if (DialogObject.isChatDialog(dialogId)) {
-            TLRPC.Chat chat = getMessagesController().getChat(-dialogId);
+            TLGen_Chat chat = getMessagesController().getChat(-dialogId);
             if (ChatObject.isChannel(chat) && !chat.megagroup) {
                 return false;
             }
         }
-        TLRPC.TL_messages_getRecentLocations req = new TLRPC.TL_messages_getRecentLocations();
+        TLMethod_messages_getRecentLocations req = new TLMethod_messages_getRecentLocations();
         final long dialog_id = messageObject.getDialogId();
         req.peer = getMessagesController().getInputPeer(dialog_id);
         req.limit = 100;
@@ -2754,7 +2771,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
                     if (map == null) {
                         return;
                     }
-                    TLRPC.messages_Messages res = (TLRPC.messages_Messages) response;
+                    TLGen_messages_Messages res = (TLGen_messages_Messages) response;
                     for (int a = 0; a < res.messages.size(); a++) {
                         if (!(res.messages.get(a).media instanceof TLRPC.TL_messageMediaGeoLive)) {
                             res.messages.remove(a);
@@ -2840,7 +2857,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
                 if (messageObject.isLiveLocation()) {
                     addUserMarker(messageObject.messageOwner);
                     added = true;
-                } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGeoProximityReached) {
+                } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGeoProximityReached) {
                     if (DialogObject.isUserDialog(messageObject.getDialogId())) {
                         proximityButton.setImageResource(R.drawable.msg_location_alert);
                         if (proximityCircle != null) {

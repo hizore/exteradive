@@ -1,5 +1,7 @@
 package app.exteraless.chats;
 
+import org.telegram.tlgen.*;
+
 import android.net.Uri;
 import android.text.TextUtils;
 
@@ -9,12 +11,15 @@ import com.radolyn.ayugram.database.entities.DeletedMessageFull;
 import com.radolyn.ayugram.messages.AyuMessagesController;
 import com.radolyn.ayugram.proprietary.AyuHistoryHook;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
+import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.SerializedData;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
@@ -31,11 +36,11 @@ public final class DeletedReplyQuote {
     private static final class Author {
 
         final String name;
-        final TLRPC.User user;
-        final TLRPC.Chat chat;
+        final TLGen_User user;
+        final TLGen_Chat chat;
         final int messageId;
 
-        Author(String name, TLRPC.User user, TLRPC.Chat chat, int messageId) {
+        Author(String name, TLGen_User user, TLGen_Chat chat, int messageId) {
             this.name = name;
             this.user = user;
             this.chat = chat;
@@ -123,8 +128,23 @@ public final class DeletedReplyQuote {
         CharSequence quoted = replyQuote != null ? replyQuote.getText() : source.messageText;
         String body = quoted == null ? "" : quoted.toString();
         String header = author.name;
-        String quote = header + "\n" + body;
         String reply = params.message != null ? params.message : params.caption;
+        MessagesController controller = MessagesController.getInstance(currentAccount);
+        int limit = params.message != null ? controller.getMaxMessageLength() : controller.getCaptionMaxLengthLimit();
+        int room = limit - header.length() - 1 - (TextUtils.isEmpty(reply) ? 0 : reply.length() + 1);
+        if (room < 0) {
+            params.replyToMsg = params.replyToTopMsg;
+            params.replyQuote = null;
+            return;
+        }
+        if (body.length() > room) {
+            int cut = room;
+            if (cut > 0 && Character.isHighSurrogate(body.charAt(cut - 1))) {
+                cut--;
+            }
+            body = body.substring(0, cut);
+        }
+        String quote = header + "\n" + body;
         String prefix = TextUtils.isEmpty(reply) ? quote : quote + "\n";
 
         if (params.entities == null) {
@@ -182,6 +202,27 @@ public final class DeletedReplyQuote {
         return quote.length;
     }
 
+    public static boolean hasQuote(MessageObject messageObject) {
+        return quoteLength(messageObject) > 0;
+    }
+
+    public static void findOriginalAsync(int currentAccount, MessageObject messageObject, Utilities.Callback<Integer> callback) {
+        if (callback == null) {
+            return;
+        }
+        AyuMessagesController.getIoQueue().postRunnable(() -> {
+            int id;
+            try {
+                id = findOriginal(currentAccount, messageObject);
+            } catch (Exception e) {
+                FileLog.e(e);
+                id = 0;
+            }
+            final int result = id;
+            AndroidUtilities.runOnUIThread(() -> callback.run(result));
+        });
+    }
+
     public static int findOriginal(int currentAccount, MessageObject messageObject) {
         int length = quoteLength(messageObject);
         if (length <= 0) {
@@ -208,10 +249,10 @@ public final class DeletedReplyQuote {
                     postId = (int) parseLong(uri.getQueryParameter("post"));
                 } else if ("resolve".equals(uri.getHost())) {
                     TLObject peer = controller.getUserOrChat(uri.getQueryParameter("domain"));
-                    if (peer instanceof TLRPC.User) {
-                        author = ((TLRPC.User) peer).id;
-                    } else if (peer instanceof TLRPC.Chat) {
-                        author = -((TLRPC.Chat) peer).id;
+                    if (peer instanceof TLGen_User) {
+                        author = ((TLGen_User) peer).id;
+                    } else if (peer instanceof TLGen_Chat) {
+                        author = -((TLGen_Chat) peer).id;
                     }
                 }
             }
@@ -321,8 +362,8 @@ public final class DeletedReplyQuote {
 
     private static TLRPC.MessageEntity copyForSend(MessagesController controller, TLRPC.MessageEntity entity) {
         if (entity instanceof TLRPC.TL_messageEntityMentionName) {
-            TLRPC.InputUser inputUser = controller.getInputUser(((TLRPC.TL_messageEntityMentionName) entity).user_id);
-            if (inputUser == null || inputUser instanceof TLRPC.TL_inputUserEmpty) {
+            TLGen_InputUser inputUser = controller.getInputUser(((TLRPC.TL_messageEntityMentionName) entity).user_id);
+            if (inputUser == null || inputUser instanceof TLGen_InputUser_inputUserEmpty) {
                 return null;
             }
             TLRPC.TL_inputMessageEntityMentionName mention = new TLRPC.TL_inputMessageEntityMentionName();
@@ -362,7 +403,7 @@ public final class DeletedReplyQuote {
     private static TLRPC.MessageEntity authorEntity(Author author, int length) {
         if (author.user != null) {
             TLRPC.TL_inputMessageEntityMentionName mention = new TLRPC.TL_inputMessageEntityMentionName();
-            TLRPC.TL_inputUser inputUser = new TLRPC.TL_inputUser();
+            TLGen_InputUser_inputUser inputUser = new TLGen_InputUser_inputUser();
             inputUser.user_id = author.user.id;
             inputUser.access_hash = author.user.access_hash;
             mention.user_id = inputUser;
@@ -381,7 +422,7 @@ public final class DeletedReplyQuote {
         return entity;
     }
 
-    private static String chatUrl(TLRPC.Chat chat, int messageId) {
+    private static String chatUrl(TLGen_Chat chat, int messageId) {
         if (chat == null) {
             return null;
         }
@@ -402,7 +443,7 @@ public final class DeletedReplyQuote {
         if (author != null) {
             return author;
         }
-        if (message.post && message.peer_id instanceof TLRPC.TL_peerChannel) {
+        if (message.post && message.peer_id instanceof TLGen_Peer_peerChannel) {
             author = chatAuthor(controller.getChat(message.peer_id.channel_id), message.id);
             if (author != null) {
                 return author;
@@ -434,20 +475,20 @@ public final class DeletedReplyQuote {
                 message.id);
     }
 
-    private static Author peerAuthor(MessagesController controller, TLRPC.Peer peer, int messageId) {
-        if (peer instanceof TLRPC.TL_peerUser) {
+    private static Author peerAuthor(MessagesController controller, TLGen_Peer peer, int messageId) {
+        if (peer instanceof TLGen_Peer_peerUser) {
             return userAuthor(controller.getUser(peer.user_id), messageId);
         }
-        if (peer instanceof TLRPC.TL_peerChannel) {
+        if (peer instanceof TLGen_Peer_peerChannel) {
             return chatAuthor(controller.getChat(peer.channel_id), messageId);
         }
-        if (peer instanceof TLRPC.TL_peerChat) {
+        if (peer instanceof TLGen_Peer_peerChat) {
             return chatAuthor(controller.getChat(peer.chat_id), messageId);
         }
         return null;
     }
 
-    private static Author userAuthor(TLRPC.User user, int messageId) {
+    private static Author userAuthor(TLGen_User user, int messageId) {
         if (user == null) {
             return null;
         }
@@ -455,7 +496,7 @@ public final class DeletedReplyQuote {
         return TextUtils.isEmpty(name) ? null : new Author(name, user, null, messageId);
     }
 
-    private static Author chatAuthor(TLRPC.Chat chat, int messageId) {
+    private static Author chatAuthor(TLGen_Chat chat, int messageId) {
         if (chat == null || TextUtils.isEmpty(chat.title)) {
             return null;
         }

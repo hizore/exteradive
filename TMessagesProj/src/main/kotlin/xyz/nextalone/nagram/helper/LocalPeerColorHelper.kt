@@ -1,9 +1,12 @@
 package xyz.nextalone.nagram.helper
 
+import org.telegram.tlgen.*
+
 import androidx.core.content.edit
 import com.google.gson.Gson
 import org.telegram.messenger.UserConfig
 import org.telegram.tgnet.TLRPC
+import java.util.concurrent.ConcurrentHashMap
 import tw.nekomimi.nekogram.NekoConfig
 import xyz.nextalone.nagram.NaConfig
 
@@ -14,11 +17,12 @@ data class LocalQuoteColorData(
 object LocalPeerColorHelper {
     const val KEY_PREFIX = "useLocalQuoteColorData_"
 
-    private val dataMap = mutableMapOf<Long, LocalQuoteColorData?>()
-    private val loadedUsers = mutableSetOf<Long>()
+    private val GSON = Gson()
+    private val dataMap = ConcurrentHashMap<Long, LocalQuoteColorData>()
+    private val loadedUsers: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
     @JvmStatic
-    fun getColorId(user: TLRPC.User): Int? {
+    fun getColorId(user: TLGen_User): Int? {
         if (!NekoConfig.localPremium.Bool()) return null
         if (!isLocalUser(user.id)) return null
         val data = getDataForUser(user.id) ?: return null
@@ -26,7 +30,7 @@ object LocalPeerColorHelper {
     }
 
     @JvmStatic
-    fun getEmojiId(user: TLRPC.User?): Long? {
+    fun getEmojiId(user: TLGen_User?): Long? {
         if (!NekoConfig.localPremium.Bool()) return null
         if (user == null || !isLocalUser(user.id)) return null
         val data = getDataForUser(user.id) ?: return null
@@ -34,7 +38,7 @@ object LocalPeerColorHelper {
     }
 
     @JvmStatic
-    fun getProfileColorId(user: TLRPC.User): Int? {
+    fun getProfileColorId(user: TLGen_User): Int? {
         if (!NekoConfig.localPremium.Bool()) return null
         if (!isLocalUser(user.id)) return null
         val data = getDataForUser(user.id) ?: return null
@@ -42,7 +46,7 @@ object LocalPeerColorHelper {
     }
 
     @JvmStatic
-    fun getProfileEmojiId(user: TLRPC.User?): Long? {
+    fun getProfileEmojiId(user: TLGen_User?): Long? {
         if (!NekoConfig.localPremium.Bool()) return null
         if (user == null || !isLocalUser(user.id)) return null
         val data = getDataForUser(user.id) ?: return null
@@ -72,11 +76,9 @@ object LocalPeerColorHelper {
 
     @JvmStatic
     fun initForUser(userId: Long, force: Boolean = false) {
-        if (!force && loadedUsers.contains(userId)) return
-        loadedUsers.add(userId)
+        if (!loadedUsers.add(userId) && !force) return
 
         try {
-            val gson = Gson()
             val userKey = KEY_PREFIX + userId
 
             var jsonStr = NaConfig.getPreferences().getString(userKey, null)
@@ -89,13 +91,18 @@ object LocalPeerColorHelper {
                 }
             }
 
-            dataMap[userId] = if (!jsonStr.isNullOrEmpty()) {
-                gson.fromJson(jsonStr, LocalQuoteColorData::class.java)
+            val parsed = if (!jsonStr.isNullOrEmpty()) {
+                GSON.fromJson(jsonStr, LocalQuoteColorData::class.java)
             } else {
                 null
             }
+            if (parsed != null) {
+                dataMap[userId] = parsed
+            } else {
+                dataMap.remove(userId)
+            }
         } catch (_: Exception) {
-            dataMap[userId] = null
+            dataMap.remove(userId)
         }
     }
 
@@ -110,6 +117,6 @@ object LocalPeerColorHelper {
         dataMap[userId] = localData
 
         val userKey = KEY_PREFIX + userId
-        NaConfig.getPreferences().edit { putString(userKey, Gson().toJson(localData)) }
+        NaConfig.getPreferences().edit { putString(userKey, GSON.toJson(localData)) }
     }
 }

@@ -11,9 +11,9 @@ package org.telegram.ui.Components;
 import static org.telegram.messenger.AndroidUtilities.dp;
 
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorFilter;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -70,7 +70,7 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
     private int lastTimeStamp;
     private int invalidateAfter = 50;
     private final int[] metaData = new int[8];
-    private Runnable loadFrameTask;
+    private volatile Runnable loadFrameTask;
     private boolean isStaticVideoDetected;
 
     private final ArrayList<AnimatedFileBuffer> unusedBuffers = new ArrayList<>();
@@ -79,7 +79,7 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
     private AnimatedFileBuffer nextRenderingBuffer2;
     private AnimatedFileBuffer backgroundBuffer;
 
-    private boolean destroyWhenDone;
+    private volatile boolean destroyWhenDone;
     private boolean decoderCreated;
     private boolean decodeSingleFrame;
     private boolean singleFrameDecoded;
@@ -95,6 +95,8 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
     private int pendingRemoveLoadingFramesReset;
     private boolean isRestarted;
     private final Object sync = new Object();
+    private final Object decoderLock = new Object();
+    private int decoderUsers;
 
     private boolean invalidateParentViewWithSecond;
 
@@ -103,8 +105,8 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
     private final RectF actualDrawRect = new RectF();
     private final int[] roundRadius = new int[4];
     private int[] roundRadiusBackup;
-    private final Matrix[] shaderMatrix = new Matrix[1 + DrawingInBackgroundThreadDrawable.THREAD_COUNT];
-    private final Path[] roundPath = new Path[1 + DrawingInBackgroundThreadDrawable.THREAD_COUNT];
+    private final Matrix shaderMatrix = new Matrix();
+    private final Path roundPath = new Path();
     private static final float[] radii = new float[8];
 
     private float scaleX = 1.0f;
@@ -125,8 +127,6 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
     private float scaleFactor = 1f;
     public boolean isWebmSticker;
     private final TLRPC.Document document;
-    private final RectF[] dstRectBackground = new RectF[DrawingInBackgroundThreadDrawable.THREAD_COUNT];
-    private final Paint[] backgroundPaint = new Paint[DrawingInBackgroundThreadDrawable.THREAD_COUNT];
 
     private @Nullable WeakReference<View> parentView;
 
@@ -150,6 +150,9 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
 
     @UiThread
     private void uiRunnableNoFrameImpl() {
+        if (releaseIfRecycled()) {
+            return;
+        }
         chekDestroyDecoder();
         loadFrameTask = null;
         if (pendingSeekToUI >= 0 && pendingSeekTo == -1) {
@@ -196,6 +199,10 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
 
     @UiThread
     private void chekDestroyDecoder() {
+        if (isRecycled) {
+            releaseRecycledBuffers();
+            return;
+        }
         if (!canLoadFrames()) {
             if (renderingBuffer != null) {
                 renderingBuffer.recycle();
@@ -231,7 +238,103 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
     private final Runnable uiRunnable = this::uiRunnableImpl;
 
     @UiThread
+    private boolean releaseIfRecycled() {
+        if (!isRecycled) {
+            return false;
+        }
+        loadFrameTask = null;
+        releaseRecycledBuffers();
+        return true;
+    }
+
+    @UiThread
+    private void releaseRecycledBuffers() {
+        final boolean decoderBusy;
+        synchronized (decoderLock) {
+            decoderBusy = decoderUsers > 0;
+        }
+        if (!decoderBusy) {
+            final ArrayList<Bitmap> bitmapToRecycle = new ArrayList<>();
+            if (renderingBuffer != null) {
+                bitmapToRecycle.add(renderingBuffer.bitmap);
+            }
+            if (nextRenderingBuffer != null) {
+                bitmapToRecycle.add(nextRenderingBuffer.bitmap);
+            }
+            if (nextRenderingBuffer2 != null) {
+                bitmapToRecycle.add(nextRenderingBuffer2.bitmap);
+            }
+            if (backgroundBuffer != null) {
+                bitmapToRecycle.add(backgroundBuffer.bitmap);
+            }
+            for (AnimatedFileBuffer buffer : unusedBuffers) {
+                if (buffer != null) {
+                    bitmapToRecycle.add(buffer.bitmap);
+                }
+            }
+
+          //  unusedBuffers.remove(backgroundBuffer);
+            unusedBuffers.clear();
+            renderingBuffer = null;
+            nextRenderingBuffer = null;
+            nextRenderingBuffer2 = null;
+            backgroundBuffer = null;
+            if (decodeQueue != null) {
+                decodeQueue.recycle();
+                decodeQueue = null;
+            }
+            getPaint().setShader(null);
+            AndroidUtilities.recycleBitmaps(bitmapToRecycle);
+        }
+        invalidateInternal();
+    }
+
+    @AnyThread
+    private boolean acquireDecodeSlot() {
+        synchronized (decoderLock) {
+            if (isRecycled) {
+                return false;
+            }
+            decoderUsers++;
+            return true;
+        }
+    }
+
+    @AnyThread
+    @Nullable
+    private AnimatedFileNative acquireDecoder() {
+        synchronized (decoderLock) {
+            final AnimatedFileNative decoder = mDecoder;
+            if (isRecycled || decoder == null) {
+                return null;
+            }
+            decoderUsers++;
+            return decoder;
+        }
+    }
+
+    @AnyThread
+    private void releaseDecoder() {
+        final AnimatedFileNative decoder;
+        synchronized (decoderLock) {
+            decoderUsers--;
+            if (decoderUsers > 0 || !isRecycled) {
+                return;
+            }
+            decoder = mDecoder;
+            mDecoder = null;
+        }
+        if (decoder != null) {
+            Utilities.globalQueue.postRunnable(decoder::recycle);
+        }
+        AndroidUtilities.runOnUIThread(this::releaseRecycledBuffers);
+    }
+
+    @UiThread
     private void uiRunnableImpl() {
+        if (releaseIfRecycled()) {
+            return;
+        }
         chekDestroyDecoder();
         if (stream != null && pendingRemoveLoading) {
             FileLoader.getInstance(currentAccount).removeLoadingVideo(stream.getDocument(), false, false);
@@ -325,18 +428,27 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
 
     @WorkerThread
     private void loadFrameRunnableImpl() {
-        if (isRecycled) {
-            AndroidUtilities.runOnUIThread(uiRunnable);
-            return;
-        }
-
-        if (!decoderCreated && mDecoder == null) {
-            mDecoder = AnimatedFileNative.createDecoderFrom(path.getAbsolutePath(), metaData, currentAccount, streamFileSize, stream, false);
-            ptrFail = mDecoder == null && (!isWebmSticker || decoderTryCount > MAX_TRIES);
-            if (mDecoder != null && (metaData[0] > 3840 || metaData[1] > 3840)) {
-                mDecoder.recycle();
-                mDecoder = null;
+        Runnable uiTask = uiRunnable;
+        if (acquireDecodeSlot()) {
+            try {
+                uiTask = loadFrame();
+            } finally {
+                releaseDecoder();
             }
+        }
+        AndroidUtilities.runOnUIThread(uiTask);
+    }
+
+    @WorkerThread
+    private Runnable loadFrame() {
+        if (!decoderCreated && mDecoder == null) {
+            AnimatedFileNative decoder = AnimatedFileNative.createDecoderFrom(path.getAbsolutePath(), metaData, currentAccount, streamFileSize, stream, false);
+            ptrFail = decoder == null && (!isWebmSticker || decoderTryCount > MAX_TRIES);
+            if (decoder != null && (metaData[0] > 3840 || metaData[1] > 3840)) {
+                decoder.recycle();
+                decoder = null;
+            }
+            mDecoder = decoder;
             adaptRenderingSize();
             updateScaleFactor();
             decoderCreated = !isWebmSticker || mDecoder != null || (decoderTryCount++) > MAX_TRIES;
@@ -366,12 +478,7 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
                 if (bitmapsCache.needGenCache()) {
                     AndroidUtilities.runOnUIThread(uiRunnableGenerateCache);
                 }
-                if (result == -1) {
-                    AndroidUtilities.runOnUIThread(uiRunnableNoFrame);
-                } else {
-                    AndroidUtilities.runOnUIThread(uiRunnable);
-                }
-                return;
+                return result == -1 ? uiRunnableNoFrame : uiRunnable;
             }
 
             if (mDecoder != null || metaData[0] == 0 || metaData[1] == 0) {
@@ -403,8 +510,7 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
                     lastFrameDecodeTime = System.currentTimeMillis();
 
                     if (mDecoder.getVideoFrame(backgroundBuffer.bitmap, false, startTime, endTime, loop) == 0) {
-                        AndroidUtilities.runOnUIThread(uiRunnableNoFrame);
-                        return;
+                        return uiRunnableNoFrame;
                     }
                     if (!isStaticVideoDetected) {
                         isStaticVideoDetected = mDecoder.isStaticVideoDetected();
@@ -420,13 +526,12 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
                     backgroundBuffer.opaque = mDecoder.isLastFrameOpaque();
                 }
             } else {
-                AndroidUtilities.runOnUIThread(uiRunnableNoFrame);
-                return;
+                return uiRunnableNoFrame;
             }
         } catch (Throwable e) {
             FileLog.e(e);
         }
-        AndroidUtilities.runOnUIThread(uiRunnable);
+        return uiRunnable;
     }
 
 
@@ -547,28 +652,36 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
     @AnyThread
     @Nullable
     public Bitmap getFrameAtTime(long ms, boolean precise) {
-        if (!decoderCreated || mDecoder == null) {
+        if (!decoderCreated) {
             return null;
         }
-        if (stream != null) {
-            stream.cancel(false);
-            stream.reset();
-        }
-        if (!precise) {
-            mDecoder.seekToMs(ms, precise);
-        }
-        Bitmap backgroundBitmap = Bitmap.createBitmap(metaData[0], metaData[1], Bitmap.Config.ARGB_8888);
-        int result;
-        if (precise) {
-            result = mDecoder.getFrameAtTime(ms, backgroundBitmap);
-        } else {
-            result = mDecoder.getVideoFrame(backgroundBitmap, true, (float) 0, (float) 0, true);
-        }
-        if (result != 0) {
-            return backgroundBitmap;
-        } else {
-            backgroundBitmap.recycle();
+        final AnimatedFileNative decoder = acquireDecoder();
+        if (decoder == null) {
             return null;
+        }
+        try {
+            if (stream != null) {
+                stream.cancel(false);
+                stream.reset();
+            }
+            if (!precise) {
+                decoder.seekToMs(ms, precise);
+            }
+            Bitmap backgroundBitmap = Bitmap.createBitmap(metaData[0], metaData[1], Bitmap.Config.ARGB_8888);
+            int result;
+            if (precise) {
+                result = decoder.getFrameAtTime(ms, backgroundBitmap);
+            } else {
+                result = decoder.getVideoFrame(backgroundBitmap, true, (float) 0, (float) 0, true);
+            }
+            if (result != 0) {
+                return backgroundBitmap;
+            } else {
+                backgroundBitmap.recycle();
+                return null;
+            }
+        } finally {
+            releaseDecoder();
         }
     }
 
@@ -656,8 +769,13 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
             pendingSeekTo = ms;
             pendingSeekToUI = ms;
             scheduledForSeek = false;
-            if (mDecoder != null) {
-                mDecoder.prepareToSeek();
+            final AnimatedFileNative decoder = acquireDecoder();
+            if (decoder != null) {
+                try {
+                    decoder.prepareToSeek();
+                } finally {
+                    releaseDecoder();
+                }
             }
             if (decoderCreated && stream != null) {
                 stream.cancel(removeLoading);
@@ -676,8 +794,13 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
     }
 
     public void seekToSync(long ms) {
-        if (mDecoder == null) return;
-        mDecoder.seekToMs(ms, true);
+        final AnimatedFileNative decoder = acquireDecoder();
+        if (decoder == null) return;
+        try {
+            decoder.seekToMs(ms, true);
+        } finally {
+            releaseDecoder();
+        }
     }
 
     public void recycle() {
@@ -686,72 +809,48 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
             return;
         }
         isRunning = false;
-        isRecycled = true;
+        AnimatedFileNative decoder = null;
+        synchronized (decoderLock) {
+            isRecycled = true;
+            destroyWhenDone = true;
+            if (decoderUsers == 0) {
+                decoder = mDecoder;
+                mDecoder = null;
+            } else if (mDecoder != null && !mDecoder.isDestroyed()) {
+                mDecoder.stopDecoder();
+            }
+        }
+        if (decoder != null) {
+            Utilities.globalQueue.postRunnable(decoder::recycle);
+        }
         checkChoreographer();
         if (cacheGenRunnable != null) {
             BitmapsCache.decrementTaskCounter();
             RLottieDrawable.lottieCacheGenerateQueue.cancelRunnable(cacheGenRunnable);
             cacheGenRunnable = null;
         }
-        if (loadFrameTask == null) {
-            final AnimatedFileNative decoder = mDecoder;
-            if (decoder != null) {
-                mDecoder = null;
-                Utilities.globalQueue.postRunnable(decoder::recycle);
-            }
-
-            ArrayList<Bitmap> bitmapToRecycle = new ArrayList<>();
-            if (renderingBuffer != null) {
-                bitmapToRecycle.add(renderingBuffer.bitmap);
-            }
-            if (nextRenderingBuffer != null) {
-                bitmapToRecycle.add(nextRenderingBuffer.bitmap);
-            }
-            if (nextRenderingBuffer2 != null) {
-                bitmapToRecycle.add(nextRenderingBuffer2.bitmap);
-            }
-            if (backgroundBuffer != null) {
-                bitmapToRecycle.add(backgroundBuffer.bitmap);
-            }
-            for (AnimatedFileBuffer buffer : unusedBuffers) {
-                if (buffer != null) {
-                    bitmapToRecycle.add(buffer.bitmap);
-                }
-            }
-
-          //  unusedBuffers.remove(backgroundBuffer);
-            unusedBuffers.clear();
-            renderingBuffer = null;
-            nextRenderingBuffer = null;
-            nextRenderingBuffer2 = null;
-            backgroundBuffer = null;
-
-            if (decodeQueue != null) {
-                decodeQueue.recycle();
-                decodeQueue = null;
-            }
-            getPaint().setShader(null);
-            AndroidUtilities.recycleBitmaps(bitmapToRecycle);
-        } else {
-            destroyWhenDone = true;
-        }
         if (stream != null) {
             stream.cancel(true);
             stream = null;
         }
         // recycle() is also called from ImageLoader / finalizer threads, parents may only be invalidated on the UI thread
-        AndroidUtilities.executeOnUIThread(this::invalidateInternal);
+        AndroidUtilities.executeOnUIThread(this::releaseRecycledBuffers);
     }
 
     public void resetStream(boolean stop) {
         if (stream != null) {
             stream.cancel(true);
         }
-        if (mDecoder != null) {
-            if (stop) {
-                mDecoder.stopDecoder();
-            } else {
-                mDecoder.prepareToSeek();
+        final AnimatedFileNative decoder = acquireDecoder();
+        if (decoder != null) {
+            try {
+                if (stop) {
+                    decoder.stopDecoder();
+                } else {
+                    decoder.prepareToSeek();
+                }
+            } finally {
+                releaseDecoder();
             }
         }
     }
@@ -835,6 +934,7 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
             || renderingBuffer != null && isStaticVideoDetected
             || !canLoadFrames()
             || destroyWhenDone
+            || isRecycled
             || !isRunning && (!decodeSingleFrame || singleFrameDecoded)
             || parents.isEmpty()
             || generatingCache;
@@ -911,26 +1011,13 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
     @Override
     @AnyThread
     public void draw(Canvas canvas) {
-        drawInternal(canvas, false, System.currentTimeMillis(), 0);
-    }
-
-    @WorkerThread
-    public void drawInBackground(Canvas canvas, float x, float y, float w, float h, int alpha, ColorFilter colorFilter, int threadIndex) {
-        if (dstRectBackground[threadIndex] == null) {
-            dstRectBackground[threadIndex] = new RectF();
-            backgroundPaint[threadIndex] = new Paint();
-            backgroundPaint[threadIndex].setFilterBitmap(true);
-        }
-        backgroundPaint[threadIndex].setAlpha(alpha);
-        backgroundPaint[threadIndex].setColorFilter(colorFilter);
-        dstRectBackground[threadIndex].set(x, y, x + w, y + h);
-        drawInternal(canvas, true, 0, threadIndex);
+        drawInternal(canvas, System.currentTimeMillis());
     }
 
     private static final Xfermode SRC_XFERMODE = new PorterDuffXfermode(PorterDuff.Mode.SRC);
 
     @AnyThread
-    public void drawInternal(Canvas canvas, boolean drawInBackground, long currentTime, int threadIndex) {
+    public void drawInternal(Canvas canvas, long currentTime) {
         if (!canLoadFrames() || destroyWhenDone) {
             return;
         }
@@ -939,38 +1026,29 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
             currentTime = System.currentTimeMillis();
         }
 
-        final RectF rect = drawInBackground ? dstRectBackground[threadIndex] : dstRect;
-        final Paint paint = drawInBackground ? backgroundPaint[threadIndex] : getPaint();
+        final RectF rect = dstRect;
+        final Paint paint = getPaint();
 
-        if (!drawInBackground) {
-            updateCurrentFrame(currentTime, false);
-        }
+        updateCurrentFrame(currentTime, false);
 
         if (renderingBuffer == null) {
             return;
         }
 
+        if (framePainter != null) {
+            framePainter.paintFrame(canvas, renderingBuffer.bitmap, renderingBuffer.getShader(), renderingBuffer.time, paint);
+            return;
+        }
+
         final boolean hasRoundRadius = hasRoundRadius();
-        if (!drawInBackground) {
-            final Xfermode xfermodeToSet = !hasRoundRadius && renderingBuffer.opaque && paint.getAlpha() == 255 ? SRC_XFERMODE : null;
-            if (paint.getXfermode() != xfermodeToSet) {
-                paint.setXfermode(xfermodeToSet);
-            }
+        final Xfermode xfermodeToSet = !hasRoundRadius && renderingBuffer.opaque && paint.getAlpha() == 255 ? SRC_XFERMODE : null;
+        if (paint.getXfermode() != xfermodeToSet) {
+            paint.setXfermode(xfermodeToSet);
         }
 
         float scaleX = this.scaleX;
         float scaleY = this.scaleY;
-        if (drawInBackground) {
-            int bitmapW = renderingBuffer.width;
-            int bitmapH = renderingBuffer.height;
-            if (metaData[2] == 90 || metaData[2] == 270) {
-                int temp = bitmapW;
-                bitmapW = bitmapH;
-                bitmapH = temp;
-            }
-            scaleX = rect.width() / bitmapW;
-            scaleY = rect.height() / bitmapH;
-        } else if (applyTransformation) {
+        if (applyTransformation) {
             int bitmapW = renderingBuffer.width;
             int bitmapH = renderingBuffer.height;
             if (metaData[2] == 90 || metaData[2] == 270) {
@@ -985,14 +1063,10 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
         }
 
         if (hasRoundRadius) {
-            int index = drawInBackground ? threadIndex + 1 : 0;
             if (USE_BITMAP_SHADER) {
-                final Shader shader = renderingBuffer.getShader(index);
+                final Shader shader = renderingBuffer.getShader();
                 paint.setShader(shader);
-                Matrix matrix = shaderMatrix[index];
-                if (matrix == null) {
-                    matrix = shaderMatrix[index] = new Matrix();
-                }
+                final Matrix matrix = shaderMatrix;
                 matrix.reset();
                 matrix.setTranslate(rect.left, rect.top);
                 if (metaData[2] == 90) {
@@ -1009,24 +1083,19 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
                 shader.setLocalMatrix(matrix);
             }
 
-            Path path = roundPath[index];
-            if (path == null) {
-                path = roundPath[index] = new Path();
-            }
-            if (invalidatePath || drawInBackground) {
-                if (!drawInBackground) {
-                    invalidatePath = false;
-                }
+            final Path path = roundPath;
+            if (invalidatePath) {
+                invalidatePath = false;
                 for (int a = 0; a < roundRadius.length; a++) {
                     radii[a * 2] = roundRadius[a];
                     radii[a * 2 + 1] = roundRadius[a];
                 }
                 path.rewind();
-                path.addRoundRect(drawInBackground ? rect : actualDrawRect, radii, Path.Direction.CW);
+                path.addRoundRect(actualDrawRect, radii, Path.Direction.CW);
             }
             if (USE_BITMAP_SHADER) {
                 if (isRoundRadiusSame()) {
-                    canvas.drawRoundRect(drawInBackground ? rect : actualDrawRect, roundRadius[0], roundRadius[0], paint);
+                    canvas.drawRoundRect(actualDrawRect, roundRadius[0], roundRadius[0], paint);
                 } else {
                     canvas.drawPath(path, paint);
                 }
@@ -1062,6 +1131,30 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
 
     public long getLastFrameTimestamp() {
         return lastTimeStamp;
+    }
+
+    /** Draws the decoded frame in place of the drawable's own blit; frame updates stay with the drawable. */
+    public interface FramePainter {
+        /** {@code timeMs} is the frame's time in the video; {@code shader} is a CLAMP shader of {@code frame}. */
+        void paintFrame(Canvas canvas, Bitmap frame, BitmapShader shader, int timeMs, Paint paint);
+    }
+
+    private FramePainter framePainter;
+
+    @UiThread
+    public void setFramePainter(FramePainter painter) {
+        framePainter = painter;
+    }
+
+    @UiThread
+    public FramePainter getFramePainter() {
+        return framePainter;
+    }
+
+    /** Time of the frame draw() shows now, or -1 before the first one. */
+    @UiThread
+    public int getRenderingTimeMs() {
+        return renderingBuffer != null ? renderingBuffer.time : -1;
     }
 
     @Override
@@ -1194,25 +1287,35 @@ public final class AnimatedFileDrawable extends BitmapDrawable implements Animat
 
     @AnyThread
     public Bitmap getNextFrame(boolean loop) {
-        if (mDecoder == null) {
+        final AnimatedFileNative decoder = acquireDecoder();
+        if (decoder == null) {
             return backgroundBuffer != null ? backgroundBuffer.bitmap : null;
         }
-        if (backgroundBuffer == null) {
-            if (!unusedBuffers.isEmpty()) {
-                backgroundBuffer = unusedBuffers.remove(0);
-            } else {
-                backgroundBuffer = AnimatedFileBuffer.of((int) (metaData[0] * scaleFactor), (int) (metaData[1] * scaleFactor));
+        try {
+            if (backgroundBuffer == null) {
+                if (!unusedBuffers.isEmpty()) {
+                    backgroundBuffer = unusedBuffers.remove(0);
+                } else {
+                    backgroundBuffer = AnimatedFileBuffer.of((int) (metaData[0] * scaleFactor), (int) (metaData[1] * scaleFactor));
+                }
             }
+            decoder.getVideoFrame(backgroundBuffer.bitmap, false, startTime, endTime, loop);
+            return backgroundBuffer.bitmap;
+        } finally {
+            releaseDecoder();
         }
-        mDecoder.getVideoFrame(backgroundBuffer.bitmap, false, startTime, endTime, loop);
-        return backgroundBuffer.bitmap;
     }
 
     public void skipNextFrame(boolean loop) {
-        if (mDecoder == null) {
+        final AnimatedFileNative decoder = acquireDecoder();
+        if (decoder == null) {
             return;
         }
-        mDecoder.getVideoFrame(null, false, startTime, endTime, loop);
+        try {
+            decoder.getVideoFrame(null, false, startTime, endTime, loop);
+        } finally {
+            releaseDecoder();
+        }
     }
 
     public boolean hasParents() {

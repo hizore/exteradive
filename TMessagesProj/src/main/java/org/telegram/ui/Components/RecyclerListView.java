@@ -38,6 +38,7 @@ import android.text.SpannableStringBuilder;
 import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.util.Pair;
+import android.util.SparseArray;
 import android.util.SparseIntArray;
 import android.util.StateSet;
 import android.view.HapticFeedbackConstants;
@@ -1281,13 +1282,14 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
                     }
                 }
                 if (currentChildView instanceof ViewGroup) {
-                    float x = event.getX() - currentChildView.getLeft();
-                    float y = event.getY() - currentChildView.getTop();
+                    // A moving row's click targets follow its visual position, not its final layout bounds.
+                    float x = event.getX() - currentChildView.getX();
+                    float y = event.getY() - currentChildView.getY();
                     ViewGroup viewGroup = (ViewGroup) currentChildView;
                     final int count = viewGroup.getChildCount();
                     for (int i = count - 1; i >= 0; i--) {
                         final View child = viewGroup.getChildAt(i);
-                        if (x >= child.getLeft() && x <= child.getRight() && y >= child.getTop() && y <= child.getBottom()) {
+                        if (child.getVisibility() == VISIBLE && x >= child.getLeft() && x < child.getRight() && y >= child.getTop() && y < child.getBottom()) {
                             if (child.isClickable()) {
                                 // todo: recursion search ???
 
@@ -1300,7 +1302,7 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
                 currentChildPosition = -1;
                 if (currentChildView != null) {
                     currentChildPosition = getClickChildPosition(currentChildView);
-                    MotionEvent childEvent = MotionEvent.obtain(0, 0, event.getActionMasked(), event.getX() - currentChildView.getLeft(), event.getY() - currentChildView.getTop(), 0);
+                    MotionEvent childEvent = MotionEvent.obtain(0, 0, event.getActionMasked(), event.getX() - currentChildView.getX(), event.getY() - currentChildView.getY(), 0);
                     if (currentChildView.onTouchEvent(childEvent)) {
                         interceptedByChild = true;
                     }
@@ -2797,12 +2799,23 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
         }
 
 //        drawSectionsBackgrounds(canvas);
-        if (drawSelection && drawSelectorBehind) {
-            drawSelectors2(canvas);
+        final boolean ownsDrawPositions = (sectionsItemDecoration != null || bitmapSectionsItemDecoration != null) && !drawPositionsValid;
+        if (ownsDrawPositions) {
+            buildDrawPositions();
         }
-        super.dispatchDraw(canvas);
-        if (drawSelection && !drawSelectorBehind) {
-            drawSelectors2(canvas);
+        try {
+            if (drawSelection && drawSelectorBehind) {
+                drawSelectors2(canvas);
+            }
+            super.dispatchDraw(canvas);
+            if (drawSelection && !drawSelectorBehind) {
+                drawSelectors2(canvas);
+            }
+        } finally {
+            if (ownsDrawPositions) {
+                drawPositionsValid = false;
+                drawPositions.clear();
+            }
         }
         if (overlayContainer != null) {
             overlayContainer.draw(canvas);
@@ -3357,6 +3370,45 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
         }
     }
 
+    private final SparseArray<View> drawPositions = new SparseArray<>();
+    private boolean drawPositionsValid;
+
+    private void buildDrawPositions() {
+        drawPositions.clear();
+        for (int i = 0; i < getChildCount(); ++i) {
+            final View child = getChildAt(i);
+            final int childPosition = getChildAdapterPosition(child);
+            if (childPosition != NO_POSITION && drawPositions.get(childPosition) == null) {
+                drawPositions.put(childPosition, child);
+            }
+        }
+        drawPositionsValid = true;
+    }
+
+    boolean beginDrawPositions() {
+        if (drawPositionsValid) return false;
+        buildDrawPositions();
+        return true;
+    }
+
+    void endDrawPositions(boolean owned) {
+        if (owned) {
+            drawPositionsValid = false;
+            drawPositions.clear();
+        }
+    }
+
+    View findDrawnViewByPosition(int position) {
+        if (position == NO_POSITION) return null;
+        if (drawPositionsValid) {
+            final View child = drawPositions.get(position);
+            if (child == null || child.getParent() == this && getChildAdapterPosition(child) == position) {
+                return child;
+            }
+        }
+        return findViewByPosition(position);
+    }
+
     public View findViewByPosition(int position) {
         if (position == NO_POSITION) return null;
         for (int i = 0; i < getChildCount(); ++i) {
@@ -3410,14 +3462,19 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
     public boolean applyPaddingToSections = false;
     /**
      * A section item showing content of its own above its top, e.g. pages scrolled under the header: the top of its section
-     * has no rounded corners there.
+     * has no rounded corners there, and that content covers the corners of the rows behind it.
      */
     public interface SectionContentAboveTop {
-        boolean hasSectionContentAboveTop();
+        /** How far above its top the item draws its content, 0 if it does not. */
+        int getSectionContentAboveTop();
+    }
+
+    static int getSectionContentAboveTop(View child) {
+        return child instanceof SectionContentAboveTop && child.getVisibility() == View.VISIBLE ? Math.max(0, ((SectionContentAboveTop) child).getSectionContentAboveTop()) : 0;
     }
 
     static boolean hasSectionContentAboveTop(View child) {
-        return child instanceof SectionContentAboveTop && ((SectionContentAboveTop) child).hasSectionContentAboveTop();
+        return getSectionContentAboveTop(child) > 0;
     }
 
     private int sectionsOverscanTop;
@@ -3571,6 +3628,19 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
         invalidate();
     }
 
+    private boolean ownSectionsBackground;
+
+    public void setSectionsBackgroundDrawer(@Nullable Utilities.Callback5<Canvas, RectF, Float, Float, Float> drawer) {
+        if (isSectionView == null) {
+            return;
+        }
+        ownSectionsBackground = drawer != null;
+        drawSectionBackground = drawer != null ? drawer : this::drawBackgroundRect;
+        installSectionsDecoration();
+        invalidateItemDecorations();
+        invalidate();
+    }
+
     private void installSectionsDecoration() {
         if (sectionsItemDecoration != null) {
             removeItemDecoration(sectionsItemDecoration);
@@ -3601,6 +3671,15 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
             addItemDecoration(sectionsItemDecoration);
         }
     }
+
+    
+
+    /**
+     * The cards of the sections drawn by drawer, with their own rounded corners (canvas, rect, top radius, bottom radius,
+     * alpha): for a background that is not one colour, where the corners can't be cut out of the background colour.
+     * Null: the default white cards. After {@link #setSections}.
+     */
+    
 
     /**
      * Радиус карточек-секций берётся из настроек внешнего вида openExtera, чтобы слайдер
@@ -4117,8 +4196,8 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
         if (position == RecyclerView.NO_POSITION) {
             prev = next = false;
         } else {
-            final View prevChild = findViewByPosition(position - 1);
-            final View nextChild = findViewByPosition(position + 1);
+            final View prevChild = findDrawnViewByPosition(position - 1);
+            final View nextChild = findDrawnViewByPosition(position + 1);
             prev = isSectionNeighbour(prevChild, true);
             next = isSectionNeighbour(nextChild, false);
         }
@@ -4179,8 +4258,8 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
         if (position == RecyclerView.NO_POSITION) {
             prev = next = false;
         } else {
-            final View prevChild = findViewByPosition(position - 1);
-            final View nextChild = findViewByPosition(position + 1);
+            final View prevChild = findDrawnViewByPosition(position - 1);
+            final View nextChild = findDrawnViewByPosition(position + 1);
             prev = isSectionNeighbour(prevChild, true);
             next = isSectionNeighbour(nextChild, false);
         }

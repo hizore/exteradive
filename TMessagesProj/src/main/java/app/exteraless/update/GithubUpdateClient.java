@@ -77,14 +77,18 @@ final class GithubUpdateClient {
     }
 
     static final class HttpStatusException extends IOException {
-        final boolean retryable;
+        final boolean canUseAlternateRoute;
+        final boolean apiQuotaExhausted;
 
         HttpStatusException(Response response) {
             super("GitHub HTTP " + response.code());
             int code = response.code();
             String retryAfter = response.header("Retry-After");
-            retryable = (code == 408 || code == 500 || code == 502 || code == 503 || code == 504)
-                    && (retryAfter == null || retryAfter.equals("0"));
+            boolean retryAllowed = retryAfter == null || retryAfter.equals("0");
+            boolean quotaExhausted = "0".equals(response.header("X-RateLimit-Remaining"));
+            apiQuotaExhausted = retryAllowed && (code == 403 || code == 429) && quotaExhausted;
+            canUseAlternateRoute = retryAllowed && !quotaExhausted
+                    && (code == 403 || code == 408 || code == 451 || code == 500 || code == 502 || code == 503 || code == 504);
         }
     }
 
@@ -106,33 +110,58 @@ final class GithubUpdateClient {
         long startedAt = System.nanoTime();
         String metadata;
         try {
-            // Leave time for one retry within this check, not a new check later in the session.
-            metadata = readLatestMetadata(operation, budget * 2 / 3);
-        } catch (IOException error) {
+            // Reserve part of this check's deadline for the public release page on github.com.
+            metadata = readMetadata(request(GithubRelease.LATEST_URL).header("Accept", "application/vnd.github+json").build(),
+                    operation, startedAt + budget / 2);
+        } catch (IOException primaryError) {
             operation.ensureActive();
-            long remaining = budget - (System.nanoTime() - startedAt);
-            if (remaining <= 0 || !isRetryable(error)) {
-                throw error;
+            // Going to the public release page does not make another REST request on an exhausted API quota.
+            boolean canUseWeb = canUseAlternateRoute(primaryError)
+                    || primaryError instanceof HttpStatusException status && status.apiQuotaExhausted;
+            if (!canUseWeb || System.nanoTime() - startedAt >= budget) {
+                throw primaryError;
             }
-            metadata = readLatestMetadata(operation, remaining);
+            try {
+                return checkWeb(abi, versionCode, operation, startedAt + budget);
+            } catch (IOException webError) {
+                if (webError != primaryError) webError.addSuppressed(primaryError);
+                throw webError;
+            }
         }
+        // An authoritative API response with no eligible release or invalid metadata is not retried.
         return GithubRelease.select(metadata, abi, versionCode);
     }
 
-    private static boolean isRetryable(IOException error) {
+    private static boolean canUseAlternateRoute(IOException error) {
         if (error instanceof HttpStatusException status) {
-            return status.retryable;
+            return status.canUseAlternateRoute;
         }
         return error instanceof InterruptedIOException || error instanceof SocketException
                 || error instanceof UnknownHostException || error instanceof EOFException || error instanceof ProtocolException;
     }
 
-    private static String readLatestMetadata(Operation operation, long timeoutNanos) throws IOException {
-        Call call = operation.prepare(request(GithubRelease.LATEST_URL)
-                .header("Accept", "application/vnd.github+json")
-                .build());
-        call.timeout().timeout(timeoutNanos, TimeUnit.NANOSECONDS);
-        try (Response response = call.execute()) {
+    private static GithubRelease checkWeb(GithubRelease.Abi abi, long installedVersionCode, Operation operation, long deadline) throws IOException {
+        String tag;
+        try (Response response = execute(request(GithubRelease.WEB_LATEST_URL).build(), operation, deadline)) {
+            if (!response.isRedirect() || response.header("Location") == null) throw new HttpStatusException(response);
+            tag = GithubRelease.tagFromWebRedirect(response.header("Location"));
+        }
+        if (GithubRelease.versionCode(tag) <= installedVersionCode) return null;
+        String html = readMetadata(request(GithubRelease.expandedAssetsUrl(tag)).build(), operation, deadline);
+        byte[] digest = GithubRelease.webDigest(html, tag, abi);
+        // The release page rounds the size. Probe the exact byte count without downloading the APK.
+        try (Response response = openAsset(GithubRelease.assetUrl(tag, abi), false, true, operation, deadline)) {
+            requireBody(response);
+            try {
+                return GithubRelease.fromWeb(tag, abi, Long.parseLong(response.header("Content-Length")), digest);
+            } catch (NumberFormatException error) {
+                throw new IOException("Missing exact APK size on GitHub", error);
+            }
+        }
+    }
+
+    private static String readMetadata(Request request, Operation operation, long deadline) throws IOException {
+        try (Response response = execute(request, operation, deadline)) {
             ResponseBody body = requireBody(response);
             ByteArrayOutputStream json = new ByteArrayOutputStream();
             InputStream input = body.byteStream();
@@ -177,14 +206,7 @@ final class GithubUpdateClient {
 
         File partial = File.createTempFile("pending-", ".apk", directory);
         try {
-            try (Response response = openAsset(release.url, operation);
-                 FileOutputStream output = new FileOutputStream(partial)) {
-                ResponseBody body = requireBody(response);
-                if (body.contentLength() != -1 && body.contentLength() != release.size) {
-                    throw new GithubRelease.InvalidApkException();
-                }
-                release.copyVerified(body.byteStream(), output, progress);
-            }
+            downloadAsset(release, operation, partial, progress);
             operation.ensureActive();
             verifyPackage(manager, installed, flags, release, partial);
             operation.ensureActive();
@@ -195,6 +217,41 @@ final class GithubUpdateClient {
             return ready;
         } finally {
             partial.delete();
+        }
+    }
+
+    static void downloadAsset(GithubRelease release, Operation operation, File partial, IntConsumer progress) throws IOException {
+        try {
+            downloadAssetOnce(release, operation, partial, progress, false);
+        } catch (IOException primaryError) {
+            operation.ensureActive();
+            if (!canUseAlternateRoute(primaryError) && !(primaryError instanceof GithubRelease.IncompleteApkException)) {
+                throw primaryError;
+            }
+            if (progress != null) progress.accept(0);
+            try {
+                // Start fresh. The REST asset endpoint can issue a new CDN redirect when github.com is unreachable.
+                downloadAssetOnce(release, operation, partial, progress, release.apiAssetUrl != null);
+            } catch (IOException retryError) {
+                if (retryError != primaryError) retryError.addSuppressed(primaryError);
+                throw retryError;
+            }
+        }
+    }
+
+    private static void downloadAssetOnce(GithubRelease release, Operation operation, File partial, IntConsumer progress, boolean useApi) throws IOException {
+        try (Response response = openAsset(useApi ? release.apiAssetUrl : release.url, useApi, false, operation, 0)) {
+            ResponseBody body = requireBody(response);
+            final long length = body.contentLength();
+            if (length >= 0 && length < release.size) {
+                throw new GithubRelease.IncompleteApkException();
+            }
+            if (length > release.size) {
+                throw new GithubRelease.InvalidApkException();
+            }
+            try (FileOutputStream output = new FileOutputStream(partial)) {
+                release.copyVerified(body.byteStream(), output, progress);
+            }
         }
     }
 
@@ -215,6 +272,7 @@ final class GithubUpdateClient {
         PackageInfo candidate = manager.getPackageArchiveInfo(apk.getPath(), flags);
         if (candidate == null || !installed.packageName.equals(candidate.packageName) || hasSplits(candidate)
                 || PackageInfoCompat.getLongVersionCode(candidate) != release.versionCode
+                || !release.version.equals(candidate.versionName)
                 || !sameSigners(signers(installed), signers(candidate)) || GithubRelease.Abi.read(apk) != release.abi) {
             throw new GithubRelease.InvalidApkException();
         }
@@ -236,10 +294,22 @@ final class GithubUpdateClient {
         return new Request.Builder().url(url).header("User-Agent", "ExteraDive-Updater");
     }
 
-    private static Response openAsset(String url, Operation operation) throws IOException {
+    private static Response execute(Request request, Operation operation, long deadline) throws IOException {
+        Call call = operation.prepare(request);
+        if (deadline != 0) {
+            if (deadline - System.nanoTime() <= 0) throw new InterruptedIOException("GitHub update check timed out");
+            call.timeout().deadlineNanoTime(deadline);
+        }
+        return call.execute();
+    }
+
+    private static Response openAsset(String url, boolean api, boolean head, Operation operation, long deadline) throws IOException {
         URI current = URI.create(url);
         for (int i = 0; i < 5; ++i) {
-            Response response = operation.prepare(request(current.toString()).build()).execute();
+            Request.Builder request = request(current.toString()).header("Accept-Encoding", "identity");
+            if (head) request.head();
+            if (api && i == 0) request.header("Accept", "application/octet-stream");
+            Response response = execute(request.build(), operation, deadline);
             if (!response.isRedirect()) {
                 return response;
             }

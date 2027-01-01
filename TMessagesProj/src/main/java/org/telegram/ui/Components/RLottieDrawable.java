@@ -14,7 +14,6 @@ import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
@@ -48,8 +47,14 @@ import org.telegram.messenger.utils.Choreographer60FpsContent;
 import org.telegram.ui.BubbleActivity;
 import org.telegram.ui.LaunchActivity;
 
+import java.io.BufferedInputStream;
 import java.io.File;
-import java.io.FileReader;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -57,6 +62,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.GZIPInputStream;
 
 import tw.nekomimi.nekogram.NekoConfig;
 import me.vkryl.core.reference.ReferenceList;
@@ -118,8 +124,6 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
     private boolean applyTransformation;
     private boolean needScale;
     private final RectF dstRect = new RectF();
-    private final RectF[] dstRectBackground = new RectF[DrawingInBackgroundThreadDrawable.THREAD_COUNT];
-    private final Paint[] backgroundPaint = new Paint[DrawingInBackgroundThreadDrawable.THREAD_COUNT];
     protected volatile boolean isRunning;
     protected volatile boolean isRecycled;
     protected volatile RLottieNative nativePtr;
@@ -587,7 +591,7 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
             double fr = 30.0;
             double ip = 0;
             double op = 0;
-            try (JsonReader reader = new JsonReader(new FileReader(file.getAbsoluteFile()))) {
+            try (JsonReader reader = openLottieJsonReader(file, json)) {
                 reader.beginObject();
                 while (reader.hasNext()) {
                     String name = reader.nextName();
@@ -612,7 +616,7 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
                 }
                 reader.endObject();
             }
-            metaData[0] = (int) (op - ip);
+            metaData[0] = (int) ((long) op - (long) ip);
             metaData[1] = (int) fr;
         } catch (Exception e) {
             // ignore app center, try handle by old method
@@ -629,6 +633,24 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
             if (lottieNative != null) {
                 lottieNative.recycle();
             }
+        }
+    }
+
+    private static JsonReader openLottieJsonReader(File file, String json) throws IOException {
+        if (json != null && !json.isEmpty()) {
+            return new JsonReader(new StringReader(json));
+        }
+        final BufferedInputStream input = new BufferedInputStream(new FileInputStream(file.getAbsoluteFile()));
+        try {
+            input.mark(2);
+            final int b0 = input.read();
+            final int b1 = input.read();
+            input.reset();
+            final InputStream stream = b0 == 0x1F && b1 == 0x8B ? new BufferedInputStream(new GZIPInputStream(input)) : input;
+            return new JsonReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
+        } catch (IOException | RuntimeException e) {
+            input.close();
+            throw e;
         }
     }
 
@@ -704,6 +726,11 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
 
     public final void multiplySpeed(float multiplier) {
         speedMultiply *= multiplier;
+    }
+
+    // call before the animation starts: the frame step and the Choreographer rate are taken when it starts
+    public final void setLimitFps(boolean limitFps) {
+        shouldLimitFps = limitFps && metaData[1] >= 60;
     }
 
     public final int getCurrentFrame() {
@@ -1128,35 +1155,21 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
 
     @Override
     public final void draw(Canvas canvas) {
-        drawInternal(canvas, null, false, 0, 0);
-    }
-
-    public final void drawInBackground(Canvas canvas, float x, float y, float w, float h, int alpha, ColorFilter colorFilter, int threadIndex) {
-        if (dstRectBackground[threadIndex] == null) {
-            dstRectBackground[threadIndex] = new RectF();
-            backgroundPaint[threadIndex] = new Paint(Paint.ANTI_ALIAS_FLAG);
-            backgroundPaint[threadIndex].setFilterBitmap(true);
-        }
-        backgroundPaint[threadIndex].setAlpha(alpha);
-        backgroundPaint[threadIndex].setColorFilter(colorFilter);
-        dstRectBackground[threadIndex].set(x, y, x + w, y + h);
-        drawInternal(canvas, null,true, 0, threadIndex);
+        drawInternal(canvas, null, 0);
     }
 
     public final void draw(Canvas canvas, Paint paint) {
-        drawInternal(canvas, paint, false, 0, 0);
+        drawInternal(canvas, paint, 0);
     }
 
-    public final void drawInternal(Canvas canvas, Paint overridePaint, boolean drawInBackground, long time, int threadIndex) {
+    public final void drawInternal(Canvas canvas, Paint overridePaint, long time) {
         if (!canLoadFrames() || destroyWhenDone) {
             return;
         }
-        if (!drawInBackground) {
-            updateCurrentFrame(time, false);
-        }
+        updateCurrentFrame(time, false);
 
-        RectF rect = drawInBackground ? dstRectBackground[threadIndex] : dstRect;
-        Paint paint = overridePaint != null ? overridePaint : (drawInBackground ? backgroundPaint[threadIndex] : getPaint());
+        RectF rect = dstRect;
+        Paint paint = overridePaint != null ? overridePaint : getPaint();
 
         if (paint.getAlpha() == 0) {
             return;
@@ -1166,22 +1179,11 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
             return;
         }
 
-        float scaleX, scaleY;
-        boolean needScale;
-        if (!drawInBackground) {
-            rect.set(getBounds());
-            if (applyTransformation) {
-                this.scaleX = rect.width() / width;
-                this.scaleY = rect.height() / height;
-                applyTransformation = false;
-                this.needScale = !(Math.abs(rect.width() - width) < AndroidUtilities.dp(1) && Math.abs(rect.height() - height) < AndroidUtilities.dp(1));
-            }
-            scaleX = this.scaleX;
-            scaleY = this.scaleY;
-            needScale = this.needScale;
-        } else {
+        rect.set(getBounds());
+        if (applyTransformation) {
             scaleX = rect.width() / width;
             scaleY = rect.height() / height;
+            applyTransformation = false;
             needScale = !(Math.abs(rect.width() - width) < AndroidUtilities.dp(1) && Math.abs(rect.height() - height) < AndroidUtilities.dp(1));
         }
 
@@ -1194,10 +1196,6 @@ public class RLottieDrawable extends BitmapDrawable implements Animatable, Bitma
             canvas.drawBitmap(renderingBitmap, 0, 0, paint);
             canvas.restore();
         }
-
-        //if (isRunning && !drawInBackground) {
-        //    invalidateInternal();
-        //}
     }
 
     @UiThread
