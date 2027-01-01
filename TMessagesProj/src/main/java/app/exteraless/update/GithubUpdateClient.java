@@ -23,6 +23,7 @@ import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
 
@@ -150,31 +151,47 @@ final class GithubUpdateClient {
         String html = readMetadata(request(GithubRelease.expandedAssetsUrl(tag)).build(), operation, deadline);
         byte[] digest = GithubRelease.webDigest(html, tag, abi);
         // The release page rounds the size. Probe the exact byte count without downloading the APK.
+        long size;
         try (Response response = openAsset(GithubRelease.assetUrl(tag, abi), false, true, operation, deadline)) {
             requireBody(response);
             try {
-                return GithubRelease.fromWeb(tag, abi, Long.parseLong(response.header("Content-Length")), digest);
+                size = Long.parseLong(response.header("Content-Length"));
             } catch (NumberFormatException error) {
                 throw new IOException("Missing exact APK size on GitHub", error);
             }
+        }
+        return GithubRelease.fromWeb(tag, abi, size, digest, readWebNotes(tag, operation, deadline));
+    }
+
+    private static List<String> readWebNotes(String tag, Operation operation, long deadline) throws IOException {
+        // README доступен через тот же CDN, что и APK, без обращения к REST API.
+        // Отсутствующий README у старого релиза не должен мешать обновлению.
+        try (Response response = openAsset(GithubRelease.readmeUrl(tag), false, false, operation, deadline)) {
+            return GithubReleaseNotes.summarize(readMetadataBody(requireBody(response)));
+        } catch (IOException error) {
+            operation.ensureActive();
+            return List.of();
         }
     }
 
     private static String readMetadata(Request request, Operation operation, long deadline) throws IOException {
         try (Response response = execute(request, operation, deadline)) {
-            ResponseBody body = requireBody(response);
-            ByteArrayOutputStream json = new ByteArrayOutputStream();
-            InputStream input = body.byteStream();
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                if (json.size() + count > MAX_METADATA_BYTES) {
-                    throw new IOException("Release response is too large");
-                }
-                json.write(buffer, 0, count);
-            }
-            return new String(json.toByteArray(), StandardCharsets.UTF_8);
+            return readMetadataBody(requireBody(response));
         }
+    }
+
+    private static String readMetadataBody(ResponseBody body) throws IOException {
+        ByteArrayOutputStream json = new ByteArrayOutputStream();
+        InputStream input = body.byteStream();
+        byte[] buffer = new byte[8192];
+        int count;
+        while ((count = input.read(buffer)) != -1) {
+            if (json.size() + count > MAX_METADATA_BYTES) {
+                throw new IOException("Release response is too large");
+            }
+            json.write(buffer, 0, count);
+        }
+        return new String(json.toByteArray(), StandardCharsets.UTF_8);
     }
 
     static File download(Context context, GithubRelease release, Operation operation, IntConsumer progress)

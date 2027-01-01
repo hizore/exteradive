@@ -199,6 +199,10 @@ final class GithubRelease {
         return WEB_ROOT + "download/" + tag + "/" + abi.assetName();
     }
 
+    static String readmeUrl(String tag) {
+        return WEB_ROOT + "download/" + tag + "/README.md";
+    }
+
     static byte[] webDigest(String html, String tag, Abi abi) throws IOException {
         // GitHub's expanded_assets fragment binds the full SHA-256 to the exact asset in its own row.
         // Do not accept rounded sizes, source archives or an adjacent ABI's digest.
@@ -227,11 +231,11 @@ final class GithubRelease {
         return digest;
     }
 
-    static GithubRelease fromWeb(String tag, Abi abi, long size, byte[] digest) throws IOException {
+    static GithubRelease fromWeb(String tag, Abi abi, long size, byte[] digest, List<String> notes) throws IOException {
         Matcher tagParts = requireTag(tag);
         if (digest.length != 32) throw new IOException("Invalid APK digest");
         return new GithubRelease(abi, tagParts.group(1), Long.parseLong(tagParts.group(2)), assetUrl(tag, abi), null,
-                requireSize(size), digest, List.of());
+                requireSize(size), digest, List.copyOf(notes));
     }
 
     private static Matcher requireTag(String tag) throws IOException {

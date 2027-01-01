@@ -68,3 +68,16 @@ def test_version_cards_have_independent_heights_and_data_sources():
     # A wrap-content row must measure both cards' text, not just the fixed-height arrow.
     assert arrange.count("LayoutHelper.createLinear(0, WRAP_CONTENT, 1f)") == 2
     assert "LayoutHelper.createLinear(0, MATCH_PARENT, 1f)" not in arrange
+
+
+def test_web_fallback_fetches_release_readme_without_using_the_rest_api():
+    client = source("app/exteraless/update/GithubUpdateClient.java")
+    web = client.split("private static GithubRelease checkWeb(", 1)[1].split("private static String readMetadata(", 1)[0]
+    assert "readWebNotes(tag, operation, deadline)" in web
+    assert "openAsset(GithubRelease.readmeUrl(tag), false, false, operation, deadline)" in web
+    assert "GithubReleaseNotes.summarize(readMetadataBody(requireBody(response)))" in web
+    assert "operation.ensureActive();" in web
+    release = source("app/exteraless/update/GithubRelease.java")
+    factory = release.split("static GithubRelease fromWeb(", 1)[1].split("private static Matcher requireTag", 1)[0]
+    assert "List.copyOf(notes)" in factory
+    assert "List.of()" not in factory

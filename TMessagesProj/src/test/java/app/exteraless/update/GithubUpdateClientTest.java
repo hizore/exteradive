@@ -12,6 +12,7 @@ import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.Interceptor;
@@ -71,15 +72,70 @@ public class GithubUpdateClientTest {
                         assertEquals("HEAD", chain.request().method());
                         yield response(chain, 200, "").header("Content-Length", "3").build();
                     }
+                    case 5 -> {
+                        assertUrl(chain, GithubRelease.readmeUrl(TAG));
+                        yield redirect(chain, CDN + "/readme");
+                    }
+                    case 6 -> {
+                        assertUrl(chain, CDN + "/readme");
+                        yield response(chain, 200, "## Что нового\n- Описание через резервный путь").build();
+                    }
                     default -> throw new AssertionError("Unexpected request");
                 };
             }), 1296);
-            assertEquals(5, calls.get());
+            assertEquals(7, calls.get());
+            assertEquals(List.of("Описание через резервный путь"), release.notes);
             assertEquals(1297, release.versionCode);
             assertEquals(3, release.size);
             assertEquals(APK_URL, release.url);
             release.copyVerified(new ByteArrayInputStream(APK_BYTES), null, null);
         }
+    }
+
+    @Test
+    public void missingBrokenOrOversizedReadmeDoesNotBlockWebUpdate() throws IOException {
+        for (int mode = 0; mode < 5; mode++) {
+            final int scenario = mode;
+            AtomicInteger calls = new AtomicInteger();
+            GithubRelease release = check(operation(chain -> switch (calls.getAndIncrement()) {
+                case 0 -> response(chain, 403, "").header("X-RateLimit-Remaining", "0").build();
+                case 1 -> redirect(chain, TAG_PATH);
+                case 2 -> response(chain, 200, assetRow(ABI.assetName())).build();
+                case 3 -> response(chain, 200, "").header("Content-Length", "3").build();
+                case 4 -> {
+                    assertUrl(chain, GithubRelease.readmeUrl(TAG));
+                    if (scenario == 0) yield response(chain, 404, "").build();
+                    if (scenario == 1) throw new SocketTimeoutException();
+                    if (scenario == 2) yield response(chain, 200, "x".repeat(1024 * 1024 + 1)).build();
+                    if (scenario == 3) yield redirect(chain, "https://example.net/README.md");
+                    yield response(chain, 200, "").build();
+                }
+                default -> throw new AssertionError("Unexpected request");
+            }), 1296);
+            assertTrue(release.notes.isEmpty());
+            assertEquals(5, calls.get());
+            assertEquals(1297, release.versionCode);
+            release.copyVerified(new ByteArrayInputStream(APK_BYTES), null, null);
+        }
+    }
+
+    @Test
+    public void cancellingReadmeRequestCancelsTheCheck() {
+        AtomicInteger calls = new AtomicInteger();
+        GithubUpdateClient.Operation[] running = new GithubUpdateClient.Operation[1];
+        running[0] = operation(chain -> switch (calls.getAndIncrement()) {
+            case 0 -> response(chain, 503, "").build();
+            case 1 -> redirect(chain, TAG_PATH);
+            case 2 -> response(chain, 200, assetRow(ABI.assetName())).build();
+            case 3 -> response(chain, 200, "").header("Content-Length", "3").build();
+            case 4 -> {
+                running[0].cancel();
+                throw new SocketTimeoutException();
+            }
+            default -> throw new AssertionError("Unexpected request");
+        });
+        assertThrows(InterruptedIOException.class, () -> check(running[0], 1296));
+        assertEquals(5, calls.get());
     }
 
     @Test
