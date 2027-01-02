@@ -6497,7 +6497,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             }
         } else if (captionMessage != null && (captionMessage.caption != null || captionMessage.hasSavedTranscription())) {
             MessageObject message = captionMessage;
-            CharSequence mess = MessageHelper.zalgoFilter(message.caption.toString());
+            // Saved voice and round-video transcriptions live in messageOwner.message, with no caption.
+            CharSequence previewText = message.hasSavedTranscription() ? message.messageOwner.message : message.caption;
+            CharSequence mess = MessageHelper.zalgoFilter(previewText.toString());
             String emoji;
             if (!needEmoji) {
                 emoji = "";
